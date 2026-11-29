@@ -141,7 +141,7 @@ internal sealed class MainWindowController : NSWindowController
 
         // However it's shut or opened: the menu, the toolbar, or the divider dragged shut.
         _detail.Open = false;
-        _collapsing = _inspectorItem.AddObserver("collapsed", NSKeyValueObservingOptions.New, _ => _detail.Open = !_inspectorItem.Collapsed);
+        _collapsing = _inspectorItem.AddObserver("collapsed", NSKeyValueObservingOptions.New, _ => InspectorCollapsedChanged());
         split.SplitView.AutosaveName = "MainSplit";
 
         _toolbar = new Toolbar(() => _tasks.Style, _search.Field);
@@ -775,6 +775,38 @@ internal sealed class MainWindowController : NSWindowController
         // inspector comes back.
         _detail.DescriptionPane.StopWriting();
     }
+
+    /// <summary>
+    /// The inspector shut or opened, however it was: the menu, the toolbar, or its divider dragged
+    /// shut. Shut, it's put away as the menu puts it away, so the keyboard isn't left in a view
+    /// that's gone and what was being written is saved.
+    /// </summary>
+    private void InspectorCollapsedChanged()
+    {
+        if (_inspectorItem.Collapsed)
+        {
+            // Hidden before this hears of it, AppKit has already taken the keyboard out of the
+            // inspector and given it to the window, where it types into nothing.
+            var fellOff = Window.FirstResponder == Window;
+
+            PutInspectorAway();
+
+            if (fellOff)
+                Window.MakeFirstResponder(_tasks.FocusView);
+        }
+
+        _detail.Open = !_inspectorItem.Collapsed;
+    }
+
+    /// <summary>Shuts the inspector as dragging its divider does, with nothing put away first, for a test.</summary>
+    internal void DragInspectorShutForTest() => _inspectorItem.Collapsed = true;
+
+    /// <summary>
+    /// Waits for a file the comments pane was moving to have stopped, once <see cref="Stop"/> has
+    /// stopped it.
+    /// </summary>
+    /// <returns>False when one was still going at the end of it</returns>
+    public bool WaitForTransfers(TimeSpan timeout) => _detail.CommentsPane.WaitForTransfers(timeout);
 
     [Export(ShowDescription)]
     private void ShowDescriptionClicked(NSObject sender) => ViewHalf(comments: false);

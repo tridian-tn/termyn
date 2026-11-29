@@ -76,9 +76,18 @@ internal sealed class CommentsPane : NSViewController
 
     /// <summary>
     /// Set while a file is being taken off a comment. Not a transfer Esc can stop, since the comment
-    /// has already changed by then, but one at a time all the same.
+    /// has already changed by then, but one at a time all the same, and stopped with the window.
     /// </summary>
-    private bool _removing;
+    private CancellationTokenSource? _removal;
+
+    /// <summary>What the pane has going: a file moving or being taken off, for the window to wait on as it goes.</summary>
+    private Task _work = Task.CompletedTask;
+
+    /// <summary>
+    /// Set once the window's stopped. Anything still coming back after that is for a session that's
+    /// been let go of, and says nothing and changes nothing here.
+    /// </summary>
+    private bool _stopped;
 
     /// <summary>
     /// New comments typed and not sent, kept for the task or project they were typed on while the
@@ -165,13 +174,13 @@ internal sealed class CommentsPane : NSViewController
     internal NSTableView List => _table;
 
     /// <summary>Whether a file is on its way, or being taken off.</summary>
-    internal bool Transferring => Busy;
+    internal bool Transferring => _transfer is not null || _removal is not null;
 
     /// <summary>Whether the box takes typing.</summary>
     internal bool BoxEditable => _compose.Editable;
 
     /// <summary>Whether a file is moving or being removed, which is one at a time.</summary>
-    private bool Busy => _transfer is not null || _removing;
+    private bool Busy => _stopped || _transfer is not null || _removal is not null;
 
     /// <summary>Selects a comment, as a click would.</summary>
     internal void Select(string id)
@@ -690,7 +699,7 @@ internal sealed class CommentsPane : NSViewController
     }
 
     /// <summary>Fetches a comment's file if it isn't here already, and hands it to the app that opens it.</summary>
-    internal void OpenAttachment(string id) => _ = OpenAttachmentAsync(id);
+    internal void OpenAttachment(string id) => Track(OpenAttachmentAsync(id));
 
     /// <summary>
     /// The same, for a test to wait on.
@@ -729,7 +738,7 @@ internal sealed class CommentsPane : NSViewController
     }
 
     /// <summary>Saves a copy of a comment's file in Downloads, under the name it has on the account.</summary>
-    internal void SaveAttachment(string id) => _ = SaveAttachmentAsync(id);
+    internal void SaveAttachment(string id) => Track(SaveAttachmentAsync(id));
 
     /// <summary>
     /// The same, for a test to wait on.
@@ -799,6 +808,9 @@ internal sealed class CommentsPane : NSViewController
 
             var result = await fetch(file, progress, transfer.Token);
 
+            if (_stopped)
+                return null;
+
             switch (result.Outcome)
             {
                 case FetchOutcome.Ready when result.Path is { } path:
@@ -814,7 +826,9 @@ internal sealed class CommentsPane : NSViewController
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Report(ex);
+            if (!_stopped)
+                Report(ex);
+
             return null;
         }
         finally
@@ -830,7 +844,7 @@ internal sealed class CommentsPane : NSViewController
         if (Busy || _owner is null || !_canComment)
             return;
 
-        PickFile?.Invoke(path => _ = AttachAsync(path));
+        PickFile?.Invoke(path => Track(AttachAsync(path)));
     }
 
     /// <summary>
@@ -870,7 +884,12 @@ internal sealed class CommentsPane : NSViewController
             _compose.Editable = false;
             Progress = string.Format(CultureInfo.CurrentCulture, Strings.Uploading, name);
 
-            if (!await _presenter.AddCommentWithFileAsync(owner, Draft, path, transfer.Token))
+            var posted = await _presenter.AddCommentWithFileAsync(owner, Draft, path, transfer.Token);
+
+            if (_stopped)
+                return;
+
+            if (!posted)
                 Tell?.Invoke(string.Format(CultureInfo.CurrentCulture, Strings.AttachOwnerGone, name), string.Empty);
             else if (_filledFor == owner || _presenter.CurrentIdOf(owner) == _filledFor)
                 ClearDraft();
@@ -886,6 +905,10 @@ internal sealed class CommentsPane : NSViewController
         {
             // Stopped with Esc. Nothing was posted and the box still holds the words, which is what
             // was asked for, so there's nothing to say.
+        }
+        catch (Exception ex) when (_stopped && ex is not OutOfMemoryException)
+        {
+            // For a session that's gone: nothing to say it to.
         }
         catch (Exception ex) when (ex is TodoistNetworkException or TodoistAuthException or IOException or UnauthorizedAccessException)
         {
@@ -925,7 +948,7 @@ internal sealed class CommentsPane : NSViewController
                 string.Format(CultureInfo.CurrentCulture, Strings.RemoveAttachmentTitle, DownloadName.Safe(file.FileName)),
                 Strings.RemoveAttachmentDetail,
                 Strings.RemoveAttachmentGo),
-            () => _ = DetachAsync(id));
+            () => Track(DetachAsync(id)));
     }
 
     /// <summary>Takes the file off, once it's been agreed to, for a test to wait on.</summary>
@@ -934,13 +957,27 @@ internal sealed class CommentsPane : NSViewController
         if (Busy || _presenter.CommentsOn(_owner).FirstOrDefault(c => c.Id == id)?.Attachment is not { } file)
             return;
 
-        _removing = true;
+        // Asked again now it's been agreed to: the token can have been turned away while the
+        // question was up, and the pane gone read-only under it.
+        if (_owner is null || !_presenter.CanCommentOn(_owner))
+        {
+            Refill();
+            return;
+        }
+
+        using var removal = new CancellationTokenSource();
+        _removal = removal;
         Progress = string.Format(CultureInfo.CurrentCulture, Strings.RemovingAttachment, DownloadName.Safe(file.FileName));
 
         string? trouble = null;
         try
         {
-            trouble = await _presenter.DetachFileAsync(id);
+            trouble = await _presenter.DetachFileAsync(id, removal.Token);
+        }
+        catch (Exception ex) when (_stopped && ex is not OutOfMemoryException)
+        {
+            // Stopped with the window: the comment's change is queued, and the upload's delete was
+            // given up on rather than taken across to whatever account comes next.
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -948,17 +985,60 @@ internal sealed class CommentsPane : NSViewController
         }
         finally
         {
-            _removing = false;
+            _removal = null;
             Progress = null;
-            Refill();
+
+            if (!_stopped)
+                Refill();
         }
 
-        if (trouble is not null)
+        if (trouble is not null && !_stopped)
             Tell?.Invoke(trouble, string.Empty);
     }
 
-    /// <summary>Stops a transfer that's running, as the window closes.</summary>
-    public void Stop() => _transfer?.Cancel();
+    /// <summary>
+    /// Stops whatever's moving, as the window goes or the account's let go of, and has nothing more
+    /// start. <see cref="WaitForTransfers"/> waits for it to have stopped.
+    /// </summary>
+    public void Stop()
+    {
+        _stopped = true;
+        _transfer?.Cancel();
+        _removal?.Cancel();
+    }
+
+    /// <summary>
+    /// Waits for what <see cref="Stop"/> stopped to finish stopping, keeping the main run loop turning
+    /// meanwhile, since that's where it comes back to.
+    /// </summary>
+    /// <remarks>
+    /// An upload whose answer is on its way back would otherwise land after the account had been let
+    /// go of: on sign-out a comment queued on an account that's gone, on switching one possibly on
+    /// a task of the same id in the next.
+    /// </remarks>
+    /// <param name="timeout">How long to wait at most</param>
+    /// <returns>False when something was still going at the end of it</returns>
+    public bool WaitForTransfers(TimeSpan timeout)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+
+        while (!_work.IsCompleted)
+        {
+            if (waited.Elapsed >= timeout)
+                return false;
+
+            NSRunLoop.Current.RunUntil(NSDate.FromTimeIntervalSinceNow(0.05));
+        }
+
+        return true;
+    }
+
+    /// <summary>Keeps hold of what's been started, for <see cref="WaitForTransfers"/>.</summary>
+    private void Track(Task work)
+    {
+        if (!work.IsCompleted)
+            _work = work;
+    }
 
     /// <summary>Says what went wrong the way a change that fails says it, through the window's guard.</summary>
     private void Report(Exception ex) => _guarded(() => ExceptionDispatchInfo.Throw(ex));

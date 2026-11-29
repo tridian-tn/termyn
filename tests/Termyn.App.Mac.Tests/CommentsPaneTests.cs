@@ -602,6 +602,76 @@ public sealed class CommentsPaneTests : IDisposable
     }
 
     [AppKitFact]
+    public async Task A_file_agreed_to_go_after_the_token_was_turned_away_stays()
+    {
+        var api = new FakeApi();
+        var (pane, presenter, window) = Pane(api);
+        using var _ = window;
+        var asked = new List<Action>();
+        pane.Confirm = (_, go) => asked.Add(go);
+        pane.Show(TaskSubject(presenter, "a"));
+        pane.Detach("n2");
+
+        // Turned away while the question was up.
+        api.Throw = new TodoistAuthException("rejected");
+        await Assert.ThrowsAsync<TodoistAuthException>(() => presenter.SyncAsync(TestContext.Current.CancellationToken));
+        var told = new List<string>();
+        pane.Tell = (message, _) => told.Add(message);
+        Assert.Single(asked)();
+        Assert.True(pane.WaitForTransfers(TimeSpan.FromSeconds(5)));
+
+        // Turned down here, quietly, as the pane goes read-only, rather than by the presenter.
+        Assert.Empty(told);
+        Assert.False(pane.CanComment);
+        Assert.NotNull(presenter.CommentsOn("a").Single(c => c.Id == "n2").Attachment);
+        Assert.Empty(api.DeletedUploads);
+    }
+
+    [AppKitFact]
+    public void Stopping_the_pane_stops_a_file_being_taken_off_and_says_nothing_after()
+    {
+        // As the window goes, or the account's let go of: the upload's delete isn't carried across
+        // to whatever comes next.
+        var api = new FakeApi { TransferHold = new TaskCompletionSource().Task };
+        var (pane, presenter, window) = Pane(api);
+        using var _ = window;
+        var told = new List<string>();
+        pane.Tell = (message, _) => told.Add(message);
+        pane.Confirm = (_, go) => go();
+        pane.Show(TaskSubject(presenter, "a"));
+        pane.Detach("n2");
+        Assert.True(pane.Transferring);
+
+        pane.Stop();
+
+        Assert.True(pane.WaitForTransfers(TimeSpan.FromSeconds(5)));
+        Assert.Empty(told);
+    }
+
+    [AppKitFact]
+    public void Stopping_the_pane_calls_off_an_upload_and_nothing_is_posted()
+    {
+        var api = new FakeApi { TransferHold = new TaskCompletionSource().Task };
+        var (pane, presenter, window) = Pane(api);
+        using var _ = window;
+        var told = new List<string>();
+        var file = Path.Combine(_folder, "notes.txt");
+        File.WriteAllText(file, "hello");
+        pane.Tell = (message, _) => told.Add(message);
+        pane.PickFile = picked => picked(file);
+        pane.Show(TaskSubject(presenter, "c"));
+        pane.Box.Value = "The notes";
+        pane.Attach();
+        Assert.True(pane.Transferring);
+
+        pane.Stop();
+
+        Assert.True(pane.WaitForTransfers(TimeSpan.FromSeconds(5)));
+        Assert.Empty(presenter.CommentsOn("c"));
+        Assert.Empty(told);
+    }
+
+    [AppKitFact]
     public async Task Removing_a_file_asks_then_takes_it_off_and_deletes_the_upload()
     {
         var api = new FakeApi();
@@ -729,6 +799,50 @@ public sealed class CommentsPaneTests : IDisposable
 
         window.ViewHalf(comments: false, animate: false);
         window.ToggleInspectorForTest();
+    }
+
+    [AppKitFact]
+    public void Letting_go_of_the_account_waits_for_an_upload_to_have_stopped()
+    {
+        // Without the wait the upload's answer comes back after the account has gone, and posts on
+        // whatever the engine holds by then.
+        var api = new FakeApi { TransferHold = new TaskCompletionSource().Task };
+        var (presenter, engine, secrets) = FakeAccount.Session(api, prepare: store => Prepare(store, null), attachments: Path.Combine(_folder, "cache"));
+        var scheduler = new SyncScheduler(_ => Task.CompletedTask);
+        using var window = new MainWindowController(presenter, scheduler, new AuthPresenter(api, secrets), new RecordingLog(), _ => { });
+        var file = Path.Combine(_folder, "notes.txt");
+        File.WriteAllText(file, "hello");
+        var pane = window.CommentsPane;
+        pane.PickFile = picked => picked(file);
+        _ = pane.View;
+        pane.Showing = true;
+        pane.Show(TaskSubject(presenter, "c"));
+        pane.Attach();
+        Assert.True(pane.Transferring);
+
+        Assert.True(AccountChange.Stop(window, engine, scheduler, presenter, TimeSpan.FromSeconds(5)));
+
+        Assert.False(pane.Transferring);
+        Assert.Empty(presenter.CommentsOn("c"));
+    }
+
+    [AppKitFact]
+    public void Dragging_the_inspector_shut_puts_it_away_as_the_menu_does()
+    {
+        var (window, presenter) = Window();
+        using var _ = window;
+        presenter.Select(ViewSelection.OfProject("p1"));
+        window.RenderForTest();
+        window.ViewHalf(comments: false, animate: false);
+        var description = window.DescriptionPane;
+        description.BeginWriting();
+        description.Editor.InsertText(new NSString("About work"), new NSRange(NSRange.NotFound, 0));
+
+        window.DragInspectorShutForTest();
+
+        Assert.Same(window.ListFocusForTest, window.Window.FirstResponder);
+        Assert.Equal("About work", presenter.DescriptionOf(SubjectKind.Project, "p1"));
+        Assert.False(description.Writing);
     }
 
     [AppKitFact]
@@ -865,7 +979,9 @@ public sealed class CommentsPaneTests : IDisposable
     private MainPresenter Presenter(FakeApi? api, string? planLimits) => FakeAccount.Presenter(
         api,
         attachments: Path.Combine(_folder, "cache"),
-        prepare: store =>
+        prepare: store => Prepare(store, planLimits));
+
+    private static void Prepare(InMemorySnapshotStore store, string? planLimits)
         {
             // Whose account it is, so a token taken back for it goes on with the cache.
             store.PutResource("user", "user", """{"id":"u1"}""");
@@ -878,7 +994,7 @@ public sealed class CommentsPaneTests : IDisposable
             store.PutResource("notes", "n4", """{"id":"n4","item_id":"b","content":"","posted_at":"2026-07-30T11:00:00Z","file_attachment":{"file_name":"setup.pkg","file_size":4,"file_url":"https://files.todoist.test/setup.pkg","upload_state":"completed"}}""");
             store.PutResource("notes", "n5", """{"id":"n5","item_id":"b","content":"coming","posted_at":"2026-07-30T12:00:00Z","file_attachment":{"file_name":"movie.mov","file_url":"","upload_state":"pending"}}""");
             store.PutResource("project_notes", "pn1", """{"id":"pn1","project_id":"p1","content":"About the project","posted_at":"2026-07-29T09:00:00Z"}""");
-        });
+        }
 
     private static PanelSubject TaskSubject(MainPresenter presenter, string id)
         => PanelSubject.Of(presenter.Rows.First(r => r.Id == id), null, 1);
