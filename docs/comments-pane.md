@@ -137,6 +137,29 @@ rather than after. Unlike reminders, an unknown limit permits the attempt: refus
 until the first sync lands would make attachments unusable on a fresh install, so the server gets to
 be the one that says no.
 
+## On the Mac
+
+The same decisions, in the inspector beside the list rather than a panel under it. A switch at the
+top of the inspector puts the description or the comments in front, one at a time, as the Windows
+tabs do: the inspector is taller than the Windows panel, but each still wants the whole of it, and a
+box to write in halfway down would be in nobody's way but the reader's. The switch carries the count.
+
+- **Keys.** ⌥⌘I shows and hides the inspector, the key Mac apps give theirs. View → Description and
+  View → Comments are ⌃⌥⌘1 and ⌃⌥⌘2, numbered as Xcode numbers its inspector's, with ⌃ added because
+  ⌥⌘1–4 are the priorities. From the menu the keyboard stays in the list, as F6 and F7 leave it;
+  clicking the switch to the comments takes it to the box.
+- **The box.** ⌘↩ posts or saves, Esc gives up an edit or stops a transfer. ⌘↩ is also Complete in
+  the Task menu, so the box takes it first while it has the keyboard: views are asked for a key
+  equivalent before the menus are.
+- **The list.** Return or a double-click edits, ⌫ deletes, having asked in a sheet. The row menu
+  offers Open Attachment, Save to Downloads and Remove Attachment… only on a comment with a file.
+- **Downloads** are marked with `com.apple.quarantine`, so Gatekeeper asks before an app or installer
+  from one first runs; a kind that runs code is asked about here first as well. The cache is in
+  `~/Library/Caches/Termyn/attachments`, which the system may empty when it wants the room. A saved
+  copy goes to Downloads, and Finder shows it unless **Show attachments after downloading** is off.
+  The Mac's Settings window doesn't offer that or the cache's caps yet, so they're read from the
+  settings file.
+
 ## What isn't here
 
 - Comments aren't rendered as markdown (above).

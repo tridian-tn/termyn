@@ -300,21 +300,21 @@ public class DescriptionPaneTests
             _ => { });
         presenter.Select(ViewSelection.OfProject("p1"));
         window.RenderForTest();
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
         window.DescriptionPane.BeginWriting();
         Assert.Same(window.DescriptionPane.Editor, window.Window.FirstResponder);
 
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
 
         Assert.False(window.DescriptionShown);
         Assert.Same(window.ListFocusForTest, window.Window.FirstResponder);
 
         // Opened again, it's on the rendering rather than the markdown it was put away in.
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
         Assert.False(window.DescriptionPane.Writing);
 
         // Put away again: the split's layout is saved under its name, and the next window reads it.
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
     }
 
     [AppKitFact]
@@ -349,14 +349,14 @@ public class DescriptionPaneTests
             _ => { });
         presenter.Select(ViewSelection.OfProject("p1"));
         window.RenderForTest();
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
         Assert.True(window.DescriptionPane.Writing);
 
-        window.ToggleDescriptionForTest();
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
+        window.ToggleInspectorForTest();
 
         Assert.False(window.DescriptionPane.Writing);
-        window.ToggleDescriptionForTest();
+        window.ToggleInspectorForTest();
     }
 
     // ---- Helpers -------------------------------------------------------------------------------

@@ -860,22 +860,6 @@
     <value>Couldn't open the release page.</value>
     <comment>Said when the browser couldn't be asked to open the release page.</comment>
   </data>
-  <data name="MenuShowDescription" xml:space="preserve">
-    <value>Show Description</value>
-    <comment>View menu item that opens the description pane beside the list.</comment>
-  </data>
-  <data name="MenuHideDescription" xml:space="preserve">
-    <value>Hide Description</value>
-    <comment>View menu item that closes the description pane.</comment>
-  </data>
-  <data name="ToolbarDescription" xml:space="preserve">
-    <value>Description</value>
-    <comment>Label of the toolbar button that shows or hides the description pane.</comment>
-  </data>
-  <data name="ToolbarDescriptionTip" xml:space="preserve">
-    <value>Show or hide the description</value>
-    <comment>Tooltip on the toolbar button that shows or hides the description pane.</comment>
-  </data>
   <data name="EditDescriptionTip" xml:space="preserve">
     <value>Edit Description (Return)</value>
     <comment>Tooltip on the pencil, over the rendered description.</comment>
@@ -899,5 +883,181 @@
   <data name="DescriptionWriteHint" xml:space="preserve">
     <value>No description. Press Return to write one.</value>
     <comment>In the description pane over a task or project that has no description yet.</comment>
+  </data>
+  <data name="InspectorDescriptionTab" xml:space="preserve">
+    <value>Description</value>
+    <comment>The inspector's switch to the selected task's description.</comment>
+  </data>
+  <data name="InspectorCommentsTab" xml:space="preserve">
+    <value>Comments</value>
+    <comment>The inspector's switch to the selected task's comments, when it has none.</comment>
+  </data>
+  <data name="InspectorCommentsTabCount" xml:space="preserve">
+    <value>Comments ({0})</value>
+    <comment>The inspector's switch to the selected task's comments. {0} is how many there are.</comment>
+  </data>
+  <data name="MenuShowInspector" xml:space="preserve">
+    <value>Show Inspector</value>
+    <comment>View menu item that opens the inspector beside the list, where the description and comments are.</comment>
+  </data>
+  <data name="MenuHideInspector" xml:space="preserve">
+    <value>Hide Inspector</value>
+    <comment>View menu item that closes the inspector.</comment>
+  </data>
+  <data name="MenuDescription" xml:space="preserve">
+    <value>Description</value>
+    <comment>View menu item that opens the inspector on the description.</comment>
+  </data>
+  <data name="MenuComments" xml:space="preserve">
+    <value>Comments</value>
+    <comment>View menu item that opens the inspector on the comments.</comment>
+  </data>
+  <data name="ToolbarInspector" xml:space="preserve">
+    <value>Inspector</value>
+    <comment>Label of the toolbar button that shows or hides the inspector.</comment>
+  </data>
+  <data name="ToolbarInspectorTip" xml:space="preserve">
+    <value>Show or hide the description and comments</value>
+    <comment>Tooltip on the toolbar button that shows or hides the inspector.</comment>
+  </data>
+  <data name="CommentsNothingSelected" xml:space="preserve">
+    <value>Select a task or a project to see its comments.</value>
+    <comment>In the comments pane when nothing is selected.</comment>
+  </data>
+  <data name="CommentsNone" xml:space="preserve">
+    <value>No comments yet.</value>
+    <comment>In the comments pane when there are none.</comment>
+  </data>
+  <data name="CommentsReadOnly" xml:space="preserve">
+    <value>This task's comments can't be added to here.</value>
+    <comment>In the comments pane when they're read-only.</comment>
+  </data>
+  <data name="CommentNotSent" xml:space="preserve">
+    <value>The comment couldn't be saved, as what it was on has gone. What you typed is still in the box.</value>
+    <comment>Window subtitle when posting or editing a comment is turned down because its task, project or comment is no longer there.</comment>
+  </data>
+  <data name="DeleteCommentTitle" xml:space="preserve">
+    <value>Delete this comment?</value>
+    <comment>Heading of the question before a comment is deleted.</comment>
+  </data>
+  <data name="DeleteCommentDetail" xml:space="preserve">
+    <value>It can't be brought back. Todoist has no undelete.</value>
+    <comment>Under the question before a comment is deleted.</comment>
+  </data>
+  <data name="DeleteCommentGo" xml:space="preserve">
+    <value>Delete</value>
+    <comment>The button that deletes a comment.</comment>
+  </data>
+  <data name="CommentsAttach" xml:space="preserve">
+    <value>Attach File…</value>
+    <comment>Button under the comment box that picks a file to post on a new comment.</comment>
+  </data>
+  <data name="CommentsOpenAttachment" xml:space="preserve">
+    <value>Open Attachment</value>
+    <comment>Menu item on a comment with a file.</comment>
+  </data>
+  <data name="CommentsSaveAttachment" xml:space="preserve">
+    <value>Save to Downloads</value>
+    <comment>Menu item on a comment with a file. Saves a copy of it in the Downloads folder.</comment>
+  </data>
+  <data name="CommentsRemoveAttachment" xml:space="preserve">
+    <value>Remove Attachment…</value>
+    <comment>Menu item on a comment with a file. Asks before taking it off.</comment>
+  </data>
+  <data name="CommentsEdit" xml:space="preserve">
+    <value>Edit Comment</value>
+    <comment>Menu item on a comment.</comment>
+  </data>
+  <data name="CommentsDelete" xml:space="preserve">
+    <value>Delete Comment…</value>
+    <comment>Menu item on a comment. Asks before deleting it.</comment>
+  </data>
+  <data name="CommentsPostHint" xml:space="preserve">
+    <value>⌘↩ to post</value>
+    <comment>Under the comment box while writing a new comment.</comment>
+  </data>
+  <data name="CommentsEditHint" xml:space="preserve">
+    <value>Editing. ⌘↩ to save, Esc to cancel</value>
+    <comment>Under the comment box while changing an existing comment.</comment>
+  </data>
+  <data name="FileOpenFailed" xml:space="preserve">
+    <value>The file couldn't be opened.</value>
+    <comment>When a downloaded attachment couldn't be had to open, with nothing more particular to say.</comment>
+  </data>
+  <data name="FileSaveFailed" xml:space="preserve">
+    <value>The file couldn't be saved.</value>
+    <comment>When an attachment couldn't be saved to Downloads, with nothing more particular to say.</comment>
+  </data>
+  <data name="OpenRunnableTitle" xml:space="preserve">
+    <value>Open “{0}”?</value>
+    <comment>Heading of the question before opening an attachment that's an app, script, installer or disk image. {0} is the file's name.</comment>
+  </data>
+  <data name="OpenRunnableDetail" xml:space="preserve">
+    <value>It's a kind of file that can run programs on this Mac. Only open it if you know who attached it and were expecting it.</value>
+    <comment>Under the question before opening an attachment that can run programs.</comment>
+  </data>
+  <data name="OpenRunnableGo" xml:space="preserve">
+    <value>Open</value>
+    <comment>The button that opens an attachment that can run programs.</comment>
+  </data>
+  <data name="FileNotOpened" xml:space="preserve">
+    <value>{0} was downloaded, but no app would open it.</value>
+    <comment>Window subtitle when a downloaded attachment couldn't be handed to any app. {0} is the file's name.</comment>
+  </data>
+  <data name="AttachmentSaved" xml:space="preserve">
+    <value>Saved {0} to Downloads.</value>
+    <comment>Window subtitle once an attachment's been saved. {0} is the name it was saved under, which may have a number added if Downloads had one by that name.</comment>
+  </data>
+  <data name="DownloadStarting" xml:space="preserve">
+    <value>Downloading {0}…  Esc to stop</value>
+    <comment>Under the comments. {0} is the file's name.</comment>
+  </data>
+  <data name="DownloadPercent" xml:space="preserve">
+    <value>Downloading {0}… {1}%  Esc to stop</value>
+    <comment>Under the comments. {0} is the file's name and {1} how far through it is, as a percentage.</comment>
+  </data>
+  <data name="DownloadKilobytes" xml:space="preserve">
+    <value>Downloading {0}… {1} KB  Esc to stop</value>
+    <comment>Under the comments when the file's size isn't known. {0} is the file's name and {1} how many kilobytes have arrived.</comment>
+  </data>
+  <data name="Uploading" xml:space="preserve">
+    <value>Uploading {0}…  Esc to stop</value>
+    <comment>Under the comments. {0} is the file's name.</comment>
+  </data>
+  <data name="AttachPickerMessage" xml:space="preserve">
+    <value>Choose a file to post on a new comment, with what's in the box.</value>
+    <comment>Message at the top of the panel that picks a file to attach.</comment>
+  </data>
+  <data name="AttachPickerGo" xml:space="preserve">
+    <value>Attach</value>
+    <comment>The button in the panel that picks a file to attach.</comment>
+  </data>
+  <data name="AttachTooBig" xml:space="preserve">
+    <value>{0} is {1} MB, and this Todoist plan takes files up to {2} MB.</value>
+    <comment>When the picked file is too big to attach. {0} is the file's name, {1} its size and {2} the plan's limit.</comment>
+  </data>
+  <data name="AttachOwnerGone" xml:space="preserve">
+    <value>{0} was uploaded, but the task or project it was going on has gone, so nothing was posted. What you typed is still in the box.</value>
+    <comment>When the task or project a file was going on was deleted while it uploaded. {0} is the file's name.</comment>
+  </data>
+  <data name="UploadFailed" xml:space="preserve">
+    <value>{0} couldn't be uploaded, so nothing was posted. What you typed is still in the box.</value>
+    <comment>When an attachment's upload fails. {0} is the file's name. The error's own words go under it.</comment>
+  </data>
+  <data name="RemoveAttachmentTitle" xml:space="preserve">
+    <value>Remove “{0}” from this comment?</value>
+    <comment>Heading of the question before a file is taken off a comment. {0} is the file's name.</comment>
+  </data>
+  <data name="RemoveAttachmentDetail" xml:space="preserve">
+    <value>The file is deleted from Todoist as well, and that can't be undone. What the comment says stays.</value>
+    <comment>Under the question before a file is taken off a comment.</comment>
+  </data>
+  <data name="RemoveAttachmentGo" xml:space="preserve">
+    <value>Remove</value>
+    <comment>The button that takes a file off a comment.</comment>
+  </data>
+  <data name="RemovingAttachment" xml:space="preserve">
+    <value>Removing {0}…</value>
+    <comment>Under the comments while a file is being taken off one. {0} is the file's name.</comment>
   </data>
 </root>

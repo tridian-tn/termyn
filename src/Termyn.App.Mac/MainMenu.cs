@@ -131,8 +131,12 @@ internal static class MainMenu
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuShowSidebar, "toggleSidebar:", "s", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
 
-            // ⌥⌘I, the key Mac apps give an inspector. Titled Show or Hide as it's validated.
-            Item(Strings.MenuShowDescription, MainWindowController.ToggleDescription, "i", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.AlternateKeyMask));
+            // ⌥⌘I, the key Mac apps give an inspector. Titled Show or Hide as it's validated. The
+            // two halves under it are ⌃⌥⌘1 and 2, numbered as Xcode numbers its inspector's, with ⌃
+            // added because ⌥⌘1–4 are the priorities.
+            Item(Strings.MenuShowInspector, MainWindowController.ToggleInspector, "i", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.AlternateKeyMask),
+            Item(Strings.MenuDescription, MainWindowController.ShowDescription, "1", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.ControlKeyMask),
+            Item(Strings.MenuComments, MainWindowController.ShowComments, "2", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.ControlKeyMask));
 
         // What can be done to the selected task, between View and Window as an app's own menus are.
         var task = TaskMenu.Build(Strings.MenuTask);

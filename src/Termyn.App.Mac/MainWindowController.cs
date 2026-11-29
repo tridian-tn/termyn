@@ -29,10 +29,16 @@ internal sealed class MainWindowController : NSWindowController
     private const string StyleItemId = "ViewStyle";
     private const string SortItemId = "Sort";
     private const string SearchItemId = "Search";
-    private const string DescriptionItemId = "Description";
+    private const string InspectorItemId = "Inspector";
 
-    /// <summary>What shows and hides the description pane, from the View menu and the toolbar.</summary>
-    public const string ToggleDescription = "toggleDescription:";
+    /// <summary>What shows and hides the inspector, from the View menu and the toolbar.</summary>
+    public const string ToggleInspector = "toggleInspector:";
+
+    /// <summary>What opens the inspector on the description, from the View menu.</summary>
+    public const string ShowDescription = "showDescription:";
+
+    /// <summary>What opens the inspector on the comments, from the View menu.</summary>
+    public const string ShowComments = "showComments:";
 
     /// <summary>What the toolbar's list-or-table control sends when one of its two is chosen.</summary>
     private const string StyleChosen = "styleChosen:";
@@ -47,8 +53,9 @@ internal sealed class MainWindowController : NSWindowController
     private readonly SidebarController _sidebar;
     private readonly TaskListController _tasks;
     private readonly SearchSync _search;
-    private readonly DescriptionPane _description;
-    private readonly NSSplitViewItem _descriptionItem;
+    private readonly DetailPane _detail;
+    private readonly NSSplitViewItem _inspectorItem;
+    private readonly IDisposable _collapsing;
     private readonly Toolbar _toolbar;
     private readonly CancellationTokenSource _cts = new();
 
@@ -63,7 +70,16 @@ internal sealed class MainWindowController : NSWindowController
     private NSObject? _woke;
 
     /// <param name="switchAccount">Forgets this account for another's token, once the user has agreed</param>
-    public MainWindowController(MainPresenter presenter, SyncScheduler scheduler, AuthPresenter auth, ILog log, Action<TokenCheck> switchAccount)
+    /// <param name="downloads">The folder a saved attachment goes in, or null for the user's Downloads</param>
+    /// <param name="showAfterDownloading">Whether Finder shows a saved attachment, read as each lands; null for always</param>
+    public MainWindowController(
+        MainPresenter presenter,
+        SyncScheduler scheduler,
+        AuthPresenter auth,
+        ILog log,
+        Action<TokenCheck> switchAccount,
+        Func<string>? downloads = null,
+        Func<bool>? showAfterDownloading = null)
         : base(new NSWindow(
             new CGRect(0, 0, 1180, 640),
             NSWindowStyle.Titled | NSWindowStyle.Closable | NSWindowStyle.Miniaturizable
@@ -94,7 +110,17 @@ internal sealed class MainWindowController : NSWindowController
         _search = new SearchSync(presenter, _commands.Guarded);
         _sidebar = new SidebarController(key => OpenView(() => _presenter.SelectByKey(key)), _commands, _edits);
         _tasks = new TaskListController(_commands);
-        _description = new DescriptionPane(presenter, _commands.Guarded);
+        _detail = new DetailPane(presenter, _commands.Guarded) { Switched = comments => ViewHalf(comments, clicked: true) };
+
+        var comments = _detail.CommentsPane;
+        comments.Confirm = Confirm;
+        comments.Tell = Tell;
+        comments.Say = Say;
+        comments.PickFile = PickFile;
+        if (downloads is not null)
+            comments.DownloadsFolder = downloads;
+        if (showAfterDownloading is not null)
+            comments.ShowAfterDownloading = showAfterDownloading;
 
         // The pane follows the task picked out as it's picked, not only at the next render.
         _tasks.SelectionChanged = FollowSelection;
@@ -107,11 +133,15 @@ internal sealed class MainWindowController : NSWindowController
         split.AddSplitViewItem(NSSplitViewItem.FromViewController(_tasks));
 
         // An inspector beside the list, as Mail and Notes keep theirs, shut until asked for.
-        _descriptionItem = NSSplitViewItem.CreateInspector(_description);
-        _descriptionItem.MinimumThickness = 240;
-        _descriptionItem.MaximumThickness = 520;
-        _descriptionItem.Collapsed = true;
-        split.AddSplitViewItem(_descriptionItem);
+        _inspectorItem = NSSplitViewItem.CreateInspector(_detail);
+        _inspectorItem.MinimumThickness = 240;
+        _inspectorItem.MaximumThickness = 520;
+        _inspectorItem.Collapsed = true;
+        split.AddSplitViewItem(_inspectorItem);
+
+        // However it's shut or opened: the menu, the toolbar, or the divider dragged shut.
+        _detail.Open = false;
+        _collapsing = _inspectorItem.AddObserver("collapsed", NSKeyValueObservingOptions.New, _ => _detail.Open = !_inspectorItem.Collapsed);
         split.SplitView.AutosaveName = "MainSplit";
 
         _toolbar = new Toolbar(() => _tasks.Style, _search.Field);
@@ -138,10 +168,10 @@ internal sealed class MainWindowController : NSWindowController
 
     /// <summary>Shows the cache straight away, then syncs, then hands over to the background loop.</summary>
     /// <param name="savedKey">The view the last session ended on</param>
-    /// <param name="showDescription">Whether the description pane was open when the app last closed</param>
+    /// <param name="showDescription">Whether the inspector was open when the app last closed</param>
     public async void Start(string? savedKey, bool showDescription = false)
     {
-        _descriptionItem.Collapsed = !showDescription;
+        _inspectorItem.Collapsed = !showDescription;
         _presenter.RestoreView(savedKey);
         _presenter.RowsChanged += OnRowsChanged;
         _presenter.StatusChanged += OnStatusChanged;
@@ -184,8 +214,9 @@ internal sealed class MainWindowController : NSWindowController
     /// <summary>Stops listening, so nothing arrives for a window on its way out.</summary>
     public void Stop()
     {
-        // What's being written goes before anything else does.
-        _description.Save();
+        // What's being written goes before anything else does, and a file on its way stops.
+        _detail.DescriptionPane.Save();
+        _detail.CommentsPane.Stop();
         _cts.Cancel();
         _ticker?.Invalidate();
         _lingering?.Invalidate();
@@ -196,6 +227,14 @@ internal sealed class MainWindowController : NSWindowController
         _presenter.RowsChanged -= OnRowsChanged;
         _presenter.StatusChanged -= OnStatusChanged;
         _scheduler.SyncFailed -= OnSyncFailed;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            _collapsing.Dispose();
+
+        base.Dispose(disposing);
     }
 
     [Export(TaskMenu.Action)]
@@ -420,6 +459,30 @@ internal sealed class MainWindowController : NSWindowController
         });
     }
 
+    /// <summary>Says something that needs saying in a sheet, with what more there is to say under it.</summary>
+    private void Tell(string message, string detail)
+    {
+        var alert = new NSAlert { MessageText = message, InformativeText = detail };
+        alert.BeginSheetForResponse(Window, _ => { });
+    }
+
+    /// <summary>Asks for a file to attach in a sheet, and hands on the one picked.</summary>
+    private void PickFile(Action<string> picked)
+    {
+        var panel = NSOpenPanel.OpenPanel;
+        panel.CanChooseFiles = true;
+        panel.CanChooseDirectories = false;
+        panel.AllowsMultipleSelection = false;
+        panel.Message = Strings.AttachPickerMessage;
+        panel.Prompt = Strings.AttachPickerGo;
+
+        panel.BeginSheet(Window, response =>
+        {
+            if (response == (nint)(long)NSModalResponse.OK && panel.Url?.Path is { } path)
+                picked(path);
+        });
+    }
+
     /// <summary>Asks for a name in a sheet, and hands it on unless it was left blank or cancelled.</summary>
     private void AskName(SidebarCommands.NameRequest request, Action<string> named)
     {
@@ -518,8 +581,15 @@ internal sealed class MainWindowController : NSWindowController
                 return _presenter.ReconnectNeeded;
 
             // Named for what it'll do, as AppKit names Show Sidebar.
-            case ToggleDescription:
-                item.Title = _descriptionItem.Collapsed ? Strings.MenuShowDescription : Strings.MenuHideDescription;
+            case ToggleInspector:
+                item.Title = _inspectorItem.Collapsed ? Strings.MenuShowInspector : Strings.MenuHideInspector;
+                return true;
+
+            // Ticked for the half in front while the inspector's open.
+            case ShowDescription:
+            case ShowComments:
+                var front = !_inspectorItem.Collapsed && _detail.ShowingComments == (item.Action.Name == ShowComments);
+                item.State = front ? NSCellStateValue.On : NSCellStateValue.Off;
                 return true;
 
             case MainMenu.NewProject:
@@ -660,56 +730,105 @@ internal sealed class MainWindowController : NSWindowController
     }
 
     /// <summary>
-    /// Puts the description pane on the task the list is on, or the project the sidebar is on when
-    /// it's on no task, as the Windows panel reads it.
+    /// Puts the inspector on the task the list is on, or the project the sidebar is on when it's on
+    /// no task, as the Windows panel reads it.
     /// </summary>
     private void FollowSelection()
     {
         var id = _tasks.SelectedId;
-        _description.Show(PanelSubject.Of(_commands.Row(id), _sidebar.SelectedNode, id is null ? 0 : 1));
+        _detail.Show(PanelSubject.Of(_commands.Row(id), _sidebar.SelectedNode, id is null ? 0 : 1));
     }
 
-    /// <summary>Whether the description pane is open, for the settings to remember.</summary>
-    public bool DescriptionShown => !_descriptionItem.Collapsed;
+    /// <summary>Whether the inspector is open, for the settings to remember.</summary>
+    public bool DescriptionShown => !_inspectorItem.Collapsed;
 
     /// <summary>The description pane, for a test.</summary>
-    internal DescriptionPane DescriptionPane => _description;
+    internal DescriptionPane DescriptionPane => _detail.DescriptionPane;
 
-    /// <summary>Shows or hides the description pane, as the View menu and the toolbar ask.</summary>
-    [Export(ToggleDescription)]
-    private void ToggleDescriptionClicked(NSObject sender)
+    /// <summary>The comments pane, for a test.</summary>
+    internal CommentsPane CommentsPane => _detail.CommentsPane;
+
+    /// <summary>The inspector, for a test.</summary>
+    internal DetailPane Inspector => _detail;
+
+    /// <summary>Shows or hides the inspector, as the View menu and the toolbar ask.</summary>
+    [Export(ToggleInspector)]
+    private void ToggleInspectorClicked(NSObject sender)
     {
-        if (!_descriptionItem.Collapsed)
-            PutDescriptionAway();
+        if (!_inspectorItem.Collapsed)
+            PutInspectorAway();
 
-        ((NSSplitViewItem)_descriptionItem.Animator).Collapsed = !_descriptionItem.Collapsed;
+        ((NSSplitViewItem)_inspectorItem.Animator).Collapsed = !_inspectorItem.Collapsed;
     }
 
     /// <summary>
-    /// Gets the pane ready to be put away: what's being written is saved rather than left to the
-    /// timer, and the keyboard goes back to the list, rather than wherever AppKit's next key view
-    /// happens to be.
+    /// Gets the inspector ready to be put away: what's being written is saved rather than left to
+    /// the timer, and the keyboard goes back to the list, rather than wherever AppKit's next key
+    /// view happens to be.
     /// </summary>
-    private void PutDescriptionAway()
+    private void PutInspectorAway()
     {
-        if (Window.FirstResponder is NSView focused && focused.IsDescendantOf(_description.View))
+        if (Window.FirstResponder is NSView focused && focused.IsDescendantOf(_detail.View))
             Window.MakeFirstResponder(_tasks.FocusView);
 
         // Back to the rendering whether or not it had the keyboard, so it's what's shown when the
-        // pane comes back.
-        _description.StopWriting();
+        // inspector comes back.
+        _detail.DescriptionPane.StopWriting();
+    }
+
+    [Export(ShowDescription)]
+    private void ShowDescriptionClicked(NSObject sender) => ViewHalf(comments: false);
+
+    [Export(ShowComments)]
+    private void ShowCommentsClicked(NSObject sender) => ViewHalf(comments: true);
+
+    /// <summary>
+    /// View → Description or View → Comments, or the switch at the top of the inspector: opens the
+    /// inspector if it's shut and puts that half in front.
+    /// </summary>
+    /// <remarks>
+    /// From the menu the keyboard stays where it is, which is nearly always the list, so moving
+    /// between tasks carries on with the inspector following, as F6 and F7 leave it on Windows. The
+    /// exception is the keyboard being in the half going behind: left there, it'd be in something no
+    /// longer showing, so it goes to the half coming forward. Clicking the switch to the comments
+    /// takes the keyboard to them, ready to write one, as clicking the Windows tab does.
+    /// </remarks>
+    /// <param name="comments">True for the comments, false for the description</param>
+    /// <param name="clicked">True when it was the switch, rather than the menu</param>
+    /// <param name="animate">False to open the inspector at once, for a test</param>
+    internal void ViewHalf(bool comments, bool clicked = false, bool animate = true)
+    {
+        var leaving = Window.FirstResponder is NSView focused
+            && focused.IsDescendantOf(_detail.View)
+            && _detail.ShowingComments != comments;
+
+        if (_inspectorItem.Collapsed)
+        {
+            if (animate)
+                ((NSSplitViewItem)_inspectorItem.Animator).Collapsed = false;
+            else
+                _inspectorItem.Collapsed = false;
+        }
+
+        _detail.ShowHalf(comments);
+
+        if (leaving || (clicked && comments))
+            Window.MakeFirstResponder(comments ? _detail.CommentsPane.FocusView : _detail.DescriptionPane.FocusView);
     }
 
     /// <summary>The view that has the keyboard when the list does, for a test.</summary>
     internal NSView ListFocusForTest => _tasks.FocusView;
 
-    /// <summary>Shows or hides the description pane at once, without the animation, for a test.</summary>
-    internal void ToggleDescriptionForTest()
-    {
-        if (!_descriptionItem.Collapsed)
-            PutDescriptionAway();
+    /// <summary>Validates a menu item as AppKit would before showing it, for a test.</summary>
+    internal bool ValidateForTest(NSMenuItem item) => ValidateMenuItem(item);
 
-        _descriptionItem.Collapsed = !_descriptionItem.Collapsed;
+    /// <summary>Shows or hides the inspector at once, without the animation, for a test.</summary>
+    internal void ToggleInspectorForTest()
+    {
+        if (!_inspectorItem.Collapsed)
+            PutInspectorAway();
+
+        _inspectorItem.Collapsed = !_inspectorItem.Collapsed;
     }
 
     /// <summary>The toolbar's search, for a test.</summary>
@@ -935,7 +1054,7 @@ internal sealed class MainWindowController : NSWindowController
             SyncItemId,
             NewTaskItemId,
             SearchItemId,
-            DescriptionItemId,
+            InspectorItemId,
         ];
 
         /// <summary>The + item, once the toolbar has made it, for the new-task popover to point from.</summary>
@@ -974,8 +1093,8 @@ internal sealed class MainWindowController : NSWindowController
                     return SearchItem;
 
                 // At the very end, over the pane it opens, as Mail's and Notes' are.
-                case DescriptionItemId:
-                    return Item(DescriptionItemId, "sidebar.right", Strings.ToolbarDescription, Strings.ToolbarDescriptionTip, ToggleDescription);
+                case InspectorItemId:
+                    return Item(InspectorItemId, "sidebar.right", Strings.ToolbarInspector, Strings.ToolbarInspectorTip, ToggleInspector);
 
                 // A pair to choose between, in the order of the View menu's, as Finder's view
                 // control is.

@@ -1,3 +1,4 @@
+using Termyn.Core.Attachments;
 using Termyn.Core.Capture;
 using Termyn.Core.Model;
 using Termyn.Core.Sync;
@@ -20,12 +21,15 @@ internal static class FakeAccount
     /// <param name="api">The server to answer the presenter, for a test that means to sync</param>
     /// <param name="plan">The plan the account is on, as a sync would say it, or null for none said yet</param>
     /// <param name="prepare">Anything more the account should hold</param>
-    public static MainPresenter Presenter(FakeApi? api = null, (string Name, bool Reminders)? plan = null, Action<InMemorySnapshotStore>? prepare = null)
-        => Session(api, plan, prepare).Presenter;
+    /// <param name="attachments">A folder to keep downloaded files in, for a test that fetches them; null for none</param>
+    public static MainPresenter Presenter(FakeApi? api = null, (string Name, bool Reminders)? plan = null, Action<InMemorySnapshotStore>? prepare = null, string? attachments = null)
+        => Session(api, plan, prepare, attachments).Presenter;
 
     /// <summary>The same account, with the engine and the token store under the presenter, for a test that needs them.</summary>
-    public static (MainPresenter Presenter, SyncEngine Engine, FakeSecrets Secrets) Session(FakeApi? api = null, (string Name, bool Reminders)? plan = null, Action<InMemorySnapshotStore>? prepare = null)
+    public static (MainPresenter Presenter, SyncEngine Engine, FakeSecrets Secrets) Session(FakeApi? api = null, (string Name, bool Reminders)? plan = null, Action<InMemorySnapshotStore>? prepare = null, string? attachments = null)
     {
+        api ??= new FakeApi();
+
         var store = new InMemorySnapshotStore();
         if (plan is { } said)
             store.PutResource("user_plan_limits", "user_plan_limits", $$$"""{"current":{"plan_name":"{{{said.Name}}}","reminders":{{{(said.Reminders ? "true" : "false")}}}}}""");
@@ -39,10 +43,11 @@ internal static class FakeAccount
 
         var clock = new FixedClock(Today);
         var secrets = new FakeSecrets { Stored = "tok" };
-        var engine = new SyncEngine(api ?? new FakeApi(), store, secrets, clock);
+        var engine = new SyncEngine(api, store, secrets, clock);
         engine.Load();
 
-        var presenter = new MainPresenter(engine, new QuickAddParser(clock), clock);
+        var fetcher = attachments is null ? null : new AttachmentFetcher(api, secrets, new AttachmentCache(attachments));
+        var presenter = new MainPresenter(engine, new QuickAddParser(clock), clock, fetcher);
         presenter.Select(ViewSelection.Of(SmartView.All));
         return (presenter, engine, secrets);
     }

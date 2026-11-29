@@ -91,6 +91,9 @@ internal sealed class DescriptionPane : NSViewController
     /// <summary>The rendering's text view, for a test that presses keys in it.</summary>
     internal NSTextView Reader => _reading;
 
+    /// <summary>Where the keyboard goes when the description comes forward: whichever half is showing.</summary>
+    public NSView FocusView => _isWriting ? _writing : _reading;
+
     public override void LoadView()
     {
         _heading.Font = NSFont.BoldSystemFontOfSize(NSFont.SystemFontSize)!;
