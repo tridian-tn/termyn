@@ -40,6 +40,10 @@ internal sealed class SearchSync
             SendsSearchStringImmediately = true,
             SendsWholeSearchString = false,
         };
+        // Each edit, which is what typing raises. The action alone is sent by Return and by the
+        // cross that empties the field, so both are listened to: hearing one change twice only
+        // starts the same pause again.
+        Field.Changed += (_, _) => Changed();
         Field.Activated += (_, _) => Changed();
     }
 

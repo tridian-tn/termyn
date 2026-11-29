@@ -32,6 +32,22 @@ public class SearchSyncTests
     }
 
     [AppKitFact]
+    public void Typing_in_the_field_itself_starts_a_search()
+    {
+        // Through the field editor, as keys do, rather than by telling the class: the field has
+        // to be listened to for its edits, which its action alone doesn't carry.
+        var (search, presenter) = Search();
+        using var window = InWindow(search);
+        var editor = Assert.IsAssignableFrom<NSTextView>(search.Field.CurrentEditor);
+
+        editor.InsertText(new NSString("ship"), new NSRange(NSRange.NotFound, 0));
+
+        Assert.True(search.Pending);
+        Wait();
+        Assert.Equal("ship", presenter.SearchQuery);
+    }
+
+    [AppKitFact]
     public void Emptying_the_field_stops_the_search_at_once()
     {
         var (search, presenter) = Search();
@@ -126,7 +142,76 @@ public class SearchSyncTests
         Assert.True(presenter.GroupBySection);
     }
 
+    // ---- Fetching completed tasks --------------------------------------------------------------
+
+    [AppKitFact]
+    public void Fetching_is_said_for_as_long_as_the_fetch_is_out_whatever_publishes_meanwhile()
+    {
+        var hold = new TaskCompletionSource();
+        var api = new FakeApi { CompletedHold = hold.Task };
+        var presenter = FakeAccount.Presenter(api);
+        using var window = Window(presenter);
+
+        window.ToggleCompleted();
+        Assert.True(window.SayingFetching);
+        Assert.Equal("Fetching completed tasks…", window.Window.Subtitle);
+
+        // A publish halfway, as a sync landing would make.
+        presenter.Search("x");
+        presenter.Search(string.Empty);
+        Until(() => false, 0.1);
+        Assert.Equal("Fetching completed tasks…", window.Window.Subtitle);
+
+        hold.SetResult();
+        Until(() => !window.SayingFetching);
+
+        Assert.True(presenter.ShowingCompleted);
+        Assert.NotEqual("Fetching completed tasks…", window.Window.Subtitle);
+    }
+
+    [AppKitFact]
+    public void A_retry_says_fetching_over_what_the_last_try_said()
+    {
+        var api = new FakeApi { CompletedThrow = new TodoistNetworkException("offline") };
+        var presenter = FakeAccount.Presenter(api);
+        using var window = Window(presenter);
+
+        window.ToggleCompleted();
+        Until(() => !window.SayingFetching);
+        Assert.Equal("Completed tasks need a connection.", window.Window.Subtitle);
+
+        var hold = new TaskCompletionSource();
+        api.CompletedThrow = null;
+        api.CompletedHold = hold.Task;
+        window.ToggleCompleted();
+
+        Assert.Equal("Fetching completed tasks…", window.Window.Subtitle);
+        hold.SetResult();
+        Until(() => !window.SayingFetching);
+    }
+
+    [AppKitFact]
+    public void A_rate_limit_isnt_called_a_lost_connection()
+    {
+        var api = new FakeApi { CompletedThrow = new TodoistRateLimitException("slow down", TimeSpan.FromSeconds(30)) };
+        var presenter = FakeAccount.Presenter(api);
+        using var window = Window(presenter);
+
+        window.ToggleCompleted();
+        Until(() => !window.SayingFetching);
+
+        Assert.NotEqual("Completed tasks need a connection.", window.Window.Subtitle);
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------
+
+    /// <summary>Lets the run loop go round until something holds, or the time's up.</summary>
+    private static void Until(Func<bool> done, double seconds = 2)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (!done() && DateTime.UtcNow < deadline)
+            NSRunLoop.Current.RunUntil(NSDate.FromTimeIntervalSinceNow(0.02));
+    }
 
     private static (SearchSync Search, MainPresenter Presenter) Search()
     {

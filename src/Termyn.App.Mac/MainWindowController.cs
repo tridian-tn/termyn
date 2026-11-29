@@ -299,22 +299,25 @@ internal sealed class MainWindowController : NSWindowController
     /// for a press that calls a fetch off, which isn't one starting; and "fetching" is taken down
     /// again then, since the fetch called off says nothing more.
     /// </remarks>
-    private async void ToggleCompleted()
+    internal async void ToggleCompleted()
     {
         // Held for as long as this fetch is out rather than said like a notice, which the next
         // publish takes down: a sync landing halfway took it down with the tasks still to come.
+        // What was said about the last try is over: this is a new one.
         var starting = !_presenter.ShowingCompleted && !_presenter.FetchingCompleted;
         if (starting)
         {
             _fetches++;
+            _notice = null;
             RenderStatus();
         }
 
         try
         {
-            // Not for a rate limit, which isn't a lost connection: the status already says Todoist
-            // asked to wait.
-            if (!await _presenter.ToggleCompletedAsync(_cts.Token) && _presenter.SyncStatus.State != SyncState.Paused)
+            // Not for a rate limit, which isn't a lost connection: the status says Todoist asked to
+            // wait. Asked of this fetch rather than of the status, which can still be showing a
+            // pause from an earlier one when this one finds the network gone.
+            if (await _presenter.ShowOrHideCompletedAsync(_cts.Token) == CompletedToggle.Offline)
                 Say(Strings.CompletedOffline);
         }
         catch (OperationCanceledException)
@@ -619,7 +622,8 @@ internal sealed class MainWindowController : NSWindowController
     {
         var crumbs = _presenter.Breadcrumbs;
         Window.Title = crumbs.Count > 0 ? crumbs[^1].Label : "Termyn";
-        Window.Subtitle = _notice ?? (_fetches > 0 ? Strings.CompletedFetching : _presenter.Status);
+        // The fetch first, for as long as it's out: a notice from before it would make it look idle.
+        Window.Subtitle = _fetches > 0 ? Strings.CompletedFetching : _notice ?? _presenter.Status;
         RenderBanner();
     }
 

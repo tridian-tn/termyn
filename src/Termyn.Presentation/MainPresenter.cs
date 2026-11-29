@@ -989,8 +989,20 @@ public sealed class MainPresenter
     /// and its answer dropped. Otherwise a second press — Ctrl+H twice, quickly — started a second
     /// fetch rather than changing its mind, and both landed showing them.
     /// </remarks>
-    /// <returns>False when the fetch couldn't be made, so the caller can say why.</returns>
+    /// <returns>False when the fetch couldn't be made. <see cref="ShowOrHideCompletedAsync"/> says why.</returns>
     public async Task<bool> ToggleCompletedAsync(CancellationToken ct = default)
+        => await ShowOrHideCompletedAsync(ct) == CompletedToggle.Done;
+
+    /// <summary>
+    /// <see cref="ToggleCompletedAsync"/>, saying why when the fetch couldn't be made.
+    /// </summary>
+    /// <remarks>
+    /// The reason is this fetch's own rather than read off the status afterwards. A pause from an
+    /// earlier rate limit can still be standing when a later fetch finds the network gone, and the
+    /// status alone would have called that one a rate limit too.
+    /// </remarks>
+    /// <returns>What came of it</returns>
+    public async Task<CompletedToggle> ShowOrHideCompletedAsync(CancellationToken ct = default)
     {
         CancellationTokenSource? fetching = null;
 
@@ -1000,7 +1012,7 @@ public sealed class MainPresenter
             {
                 underway.Cancel();
                 _fetchingCompleted = null;
-                return true;
+                return CompletedToggle.Done;
             }
 
             if (ShowingCompleted)
@@ -1019,7 +1031,7 @@ public sealed class MainPresenter
         {
             _engine.ClearCompleted();
             Publish();
-            return true;
+            return CompletedToggle.Done;
         }
 
         try
@@ -1047,7 +1059,7 @@ public sealed class MainPresenter
             // Being refused is not being unreachable: the cached view is current and the network is
             // fine. Reported as offline it would have read as "showing cached", which is wrong.
             Pause(ex);
-            return false;
+            return CompletedToggle.RateLimited;
         }
         catch (TodoistNetworkException)
         {
@@ -1056,7 +1068,7 @@ public sealed class MainPresenter
             lock (_publishing)
                 NoteReachable(false);
 
-            return false;
+            return CompletedToggle.Offline;
         }
         finally
         {
@@ -1080,7 +1092,7 @@ public sealed class MainPresenter
             Publish();
         }
 
-        return true;
+        return CompletedToggle.Done;
     }
 
     /// <summary>The fetch of completed tasks still on its way, or null when there's none.</summary>

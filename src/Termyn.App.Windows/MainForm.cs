@@ -4395,8 +4395,10 @@ internal sealed class MainForm : Form
         await GuardedAsync(async () =>
         {
             // Not for a rate limit, which isn't a lost connection: the status the publish put up
-            // already says Todoist asked to wait.
-            if (!await _presenter.ToggleCompletedAsync(_cts.Token) && _presenter.SyncStatus.State != SyncState.Paused)
+            // already says Todoist asked to wait. Asked of this fetch rather than of the status,
+            // which can still be showing a pause from an earlier one when this one finds the
+            // network gone.
+            if (await _presenter.ShowOrHideCompletedAsync(_cts.Token) == CompletedToggle.Offline)
                 _status.Text = Strings.CompletedOffline;
         });
 

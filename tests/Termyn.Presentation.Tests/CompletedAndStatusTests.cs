@@ -257,6 +257,27 @@ public class CompletedViewTests
     }
 
     [Fact]
+    public async Task A_fetch_says_whether_it_was_refused_or_couldnt_reach_Todoist()
+    {
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            CompletedThrow = new TodoistRateLimitException("slow down", TimeSpan.FromSeconds(30)),
+        };
+        var presenter = await Loaded(api);
+
+        Assert.Equal(CompletedToggle.RateLimited, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+
+        // Asked again while that pause still stands, and the network's gone now: it says so,
+        // whatever the status left by the first one says.
+        api.CompletedThrow = new TodoistNetworkException("offline");
+        Assert.Equal(CompletedToggle.Offline, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+
+        api.CompletedThrow = null;
+        Assert.Equal(CompletedToggle.Done, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task A_truncated_history_says_so_in_the_status_line()
     {
         var api = new FakeApi
