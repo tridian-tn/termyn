@@ -63,6 +63,36 @@ public class SettingsAndHistoryTests
     }
 
     [AppKitFact]
+    public void Clear_History_reads_the_list_in_once()
+    {
+        var presenter = FakeAccount.Presenter();
+        presenter.Complete("a");
+        using var history = new HistoryController(presenter.History);
+        var before = history.Fills;
+
+        history.ClearHistory();
+        Spin();
+
+        Assert.Equal(before + 1, history.Fills);
+        Assert.Empty(history.Lines);
+    }
+
+    [AppKitFact]
+    public void A_refill_queued_as_the_window_goes_does_nothing_once_it_has_gone()
+    {
+        // Queued by a change just before sign-out lets go of the window, and run after.
+        var presenter = FakeAccount.Presenter();
+        var history = new HistoryController(presenter.History);
+        var before = history.Fills;
+
+        presenter.Complete("a");
+        history.Dispose();
+        Spin();
+
+        Assert.Equal(before, history.Fills);
+    }
+
+    [AppKitFact]
     public void Today_is_the_time_alone_and_another_day_has_its_date_too()
     {
         var at = new DateTimeOffset(2026, 7, 31, 9, 30, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 7, 31)));

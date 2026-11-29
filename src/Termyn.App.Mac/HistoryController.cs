@@ -53,11 +53,7 @@ internal sealed class HistoryController : NSWindowController
         };
 
         _empty.TextColor = NSColor.SecondaryLabel;
-        _clear = NSButton.CreateButton(Strings.HistoryClear, () =>
-        {
-            _history.Clear();
-            Fill();
-        });
+        _clear = NSButton.CreateButton(Strings.HistoryClear, ClearHistory);
 
         var content = new NSView();
         foreach (var view in new NSView[] { intro, scroll, _empty, _clear })
@@ -94,6 +90,12 @@ internal sealed class HistoryController : NSWindowController
 
     /// <summary>The lines the window shows, newest first, for a test.</summary>
     internal IReadOnlyList<string> Lines => _lines;
+
+    /// <summary>
+    /// Empties the history. The list follows from the history's own word that it changed, rather
+    /// than being read in here as well, which read it twice for every clear.
+    /// </summary>
+    internal void ClearHistory() => _history.Clear();
 
     /// <summary>
     /// One entry as the list shows it: the time, then what was done.
@@ -145,9 +147,16 @@ internal sealed class HistoryController : NSWindowController
         BeginInvokeOnMainThread(() =>
         {
             Interlocked.Exchange(ref _refilling, 0);
-            Fill();
+
+            // Queued before the window was let go of, and come round after: the table it would
+            // fill has gone with it.
+            if (!_closed)
+                Fill();
         });
     }
+
+    /// <summary>Set once the window's been let go of, before the history is, so a refill queued just before does nothing.</summary>
+    private volatile bool _closed;
 
     /// <summary>How many times the list has been read in, for a test.</summary>
     internal int Fills { get; private set; }
@@ -155,7 +164,10 @@ internal sealed class HistoryController : NSWindowController
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
+            _closed = true;
             _history.Changed -= OnChanged;
+        }
 
         base.Dispose(disposing);
     }
