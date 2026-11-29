@@ -728,4 +728,52 @@
     <value>It comes off every task that has it. Once Todoist has the delete, it can't be undone.</value>
     <comment>Under the question asked before a label is deleted.</comment>
   </data>
+  <data name="MenuFind" xml:space="preserve">
+    <value>Find</value>
+    <comment>Edit menu submenu holding Find….</comment>
+  </data>
+  <data name="MenuFindEllipsis" xml:space="preserve">
+    <value>Find…</value>
+    <comment>Edit ▸ Find item that puts the cursor in the toolbar's search field.</comment>
+  </data>
+  <data name="SearchPlaceholder" xml:space="preserve">
+    <value>Search</value>
+    <comment>What the toolbar's search field says while it's empty.</comment>
+  </data>
+  <data name="SearchTip" xml:space="preserve">
+    <value>Search the tasks in every view</value>
+    <comment>Tooltip on the toolbar's search field.</comment>
+  </data>
+  <data name="MenuShowCompleted" xml:space="preserve">
+    <value>Show Completed</value>
+    <comment>View menu item, ticked while finished tasks are shown in the list.</comment>
+  </data>
+  <data name="MenuPreviousView" xml:space="preserve">
+    <value>Previous View</value>
+    <comment>View menu item that opens the sidebar row above the open one.</comment>
+  </data>
+  <data name="MenuNextView" xml:space="preserve">
+    <value>Next View</value>
+    <comment>View menu item that opens the sidebar row below the open one.</comment>
+  </data>
+  <data name="MenuCommandPalette" xml:space="preserve">
+    <value>Command Palette…</value>
+    <comment>Edit menu item that opens the palette for going to a view or running an action by name.</comment>
+  </data>
+  <data name="PaletteHeading" xml:space="preserve">
+    <value>Go to, or do</value>
+    <comment>Heading of the command palette.</comment>
+  </data>
+  <data name="PalettePlaceholder" xml:space="preserve">
+    <value>A view, project, label or action</value>
+    <comment>What the command palette's search field says while it's empty.</comment>
+  </data>
+  <data name="CompletedFetching" xml:space="preserve">
+    <value>Fetching completed tasks…</value>
+    <comment>Window subtitle while finished tasks are being fetched from Todoist.</comment>
+  </data>
+  <data name="CompletedOffline" xml:space="preserve">
+    <value>Completed tasks need a connection.</value>
+    <comment>Window subtitle when finished tasks couldn't be fetched.</comment>
+  </data>
 </root>

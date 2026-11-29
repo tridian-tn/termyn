@@ -90,3 +90,16 @@ public sealed record SyncStatus(
         };
     }
 }
+
+/// <summary>What came of showing or hiding completed tasks.</summary>
+public enum CompletedToggle
+{
+    /// <summary>Shown or hidden, or a fetch on its way called off.</summary>
+    Done,
+
+    /// <summary>Todoist couldn't be reached, so there's nothing to show.</summary>
+    Offline,
+
+    /// <summary>Todoist asked to wait, which isn't being offline: the network is fine.</summary>
+    RateLimited,
+}

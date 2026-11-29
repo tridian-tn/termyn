@@ -143,13 +143,20 @@ public sealed class FakeApi : ITodoistApi
     /// <summary>Every completed-items query made, in order, for asserting on scope and paging.</summary>
     public List<CompletedQuery> CompletedQueries = [];
 
-    public Task<CompletedPage> GetCompletedAsync(string token, CompletedQuery query, CancellationToken ct = default)
+    public async Task<CompletedPage> GetCompletedAsync(string token, CompletedQuery query, CancellationToken ct = default)
     {
         CompletedQueries.Add(query);
+
+        if (CompletedHold is { } hold)
+            await hold.WaitAsync(ct);
+
         if (CompletedThrow is not null)
             throw CompletedThrow;
-        return Task.FromResult(Completed is not null ? Completed(query) : new CompletedPage([], null));
+        return Completed is not null ? Completed(query) : new CompletedPage([], null);
     }
+
+    /// <summary>Held until this finishes, for a test that looks at a fetch while it's on its way.</summary>
+    public Task? CompletedHold;
 
     /// <summary>Kept apart from <see cref="Throw"/> so a test can fail one call without failing sync.</summary>
     public Exception? CompletedThrow;
