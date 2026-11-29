@@ -36,24 +36,21 @@ internal sealed class SidebarController : NSViewController
     }
 
     /// <summary>
-    /// ⌘Z here takes back the last tick or delete too, the same as over the list: undo is the
-    /// account's, not the list's, and the sidebar is where the focus often is.
+    /// ⌘Z here takes back the last tick or delete too, and ⇧⌘Z does it again, the same as over the
+    /// list: undo is the account's, not the list's, and the sidebar is where the focus often is.
     /// </summary>
     /// <remarks>Answered here because the window would otherwise hand it to its own undo manager.</remarks>
     [Export("undo:")]
     private void Undo(NSObject sender) => _commands.Run(Presentation.AppCommand.Undo, null);
 
     [Export("redo:")]
-    private void Redo(NSObject sender)
-    {
-        // Nothing: there's no redo below the window, and validation keeps this greyed.
-    }
+    private void Redo(NSObject sender) => _commands.Run(Presentation.AppCommand.Redo, null);
 
     [Export("validateMenuItem:")]
     private bool ValidateMenuItem(NSMenuItem item) => item.Action?.Name switch
     {
         "undo:" => _commands.State(Presentation.AppCommand.Undo, null).Enabled,
-        "redo:" => false,
+        "redo:" => _commands.State(Presentation.AppCommand.Redo, null).Enabled,
         _ => true,
     };
 

@@ -3553,7 +3553,8 @@ internal sealed class MainForm : Form
             rows.Count > 1 ? rows : null,
             _presenter.GroupBySection,
             _presenter.CanGroupBySection,
-            !_description.ReadOnly);
+            !_description.ReadOnly,
+            _presenter.CanRedo);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
@@ -3968,6 +3969,16 @@ internal sealed class MainForm : Form
                         _status.Text = Strings.NothingToUndo;
                 });
                 return undone;
+
+            case AppCommand.Redo:
+                var redone = false;
+                Guarded(() =>
+                {
+                    redone = _presenter.Redo();
+                    if (!redone)
+                        _status.Text = Strings.NothingToRedo;
+                });
+                return redone;
 
             case AppCommand.Search:
                 _search.Focus();

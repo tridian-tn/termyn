@@ -955,6 +955,10 @@ The file is deleted from Todoist as well, and that can't be undone.</value>
     <value>Nothing to undo.</value>
     <comment>Status bar when Undo is asked for with nothing to undo.</comment>
   </data>
+  <data name="NothingToRedo" xml:space="preserve">
+    <value>Nothing to redo.</value>
+    <comment>Status bar when Redo is asked for with nothing to redo.</comment>
+  </data>
   <data name="IndentTopLevel" xml:space="preserve">
     <value>Already at the top level.</value>
     <comment>Status bar when outdenting a task that has no parent.</comment>

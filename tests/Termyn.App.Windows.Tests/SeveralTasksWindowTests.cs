@@ -70,6 +70,19 @@ public class SeveralTasksWindowTests
     }
 
     [WinFormsFact]
+    public void Redo_after_the_undo_deletes_them_all_again()
+    {
+        using var window = Window("several-redo.json", out var presenter, "a", "b");
+
+        window.Run(AppCommand.Delete);
+        window.Run(AppCommand.Undo);
+        window.Run(AppCommand.Redo);
+
+        Assert.Equal(["c"], presenter.Rows.Select(r => r.Id));
+        Assert.False(presenter.CanRedo);
+    }
+
+    [WinFormsFact]
     public void Ticking_off_a_mix_ticks_off_the_open_ones_and_leaves_the_done_one_done()
     {
         // Kept on the list for a moment after it's ticked off, which is how a done task and an

@@ -136,6 +136,7 @@ public static class Menus
         MenuEntry.Group(
             Strings.MenuEdit,
             MenuEntry.Of(AppCommand.Undo),
+            MenuEntry.Of(AppCommand.Redo),
             MenuEntry.AfterRule(AppCommand.Search),
             MenuEntry.Of(AppCommand.Palette)),
 

@@ -327,6 +327,10 @@
     <value>Undo</value>
     <comment>Takes back the last change made in the app.</comment>
   </data>
+  <data name="CommandRedo" xml:space="preserve">
+    <value>Redo</value>
+    <comment>Does again what the last Undo took back.</comment>
+  </data>
   <data name="CommandSearch" xml:space="preserve">
     <value>Search…</value>
     <comment>Puts the cursor in the search box above the task list.</comment>
@@ -866,6 +870,10 @@
   <data name="HistoryUndo" xml:space="preserve">
     <value>Took back the last change</value>
     <comment>Undo used.</comment>
+  </data>
+  <data name="HistoryRedo" xml:space="preserve">
+    <value>Made the change again</value>
+    <comment>Redo used: what the last Undo took back was done again.</comment>
   </data>
   <data name="HistoryMovedUp" xml:space="preserve">
     <value>Moved {0} up</value>
