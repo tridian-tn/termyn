@@ -1,5 +1,6 @@
 using System.Reflection;
 using Termyn.Core.Api;
+using Termyn.Core.Attachments;
 using Termyn.Core.Capture;
 using Termyn.Core.History;
 using Termyn.Core.Logging;
@@ -18,8 +19,8 @@ namespace Termyn.App.Mac;
 /// </summary>
 /// <remarks>
 /// The same sequence as <c>RunSession</c> in the Windows app's <c>Program</c>, less what the Mac app
-/// doesn't do yet: no tray, hotkey or auto-start, and no attachments. macOS keeps one copy of an
-/// app running by itself, so there's no single-instance lock either.
+/// doesn't do yet: no tray, hotkey or auto-start. macOS keeps one copy of an app running by itself,
+/// so there's no single-instance lock either.
 ///
 /// It also answers what's the app's rather than a window's — Settings, Check for Updates, Sign Out
 /// and History — at the end of the responder chain, where they're reached with any window in front.
@@ -45,6 +46,9 @@ public sealed class AppDelegate : NSApplicationDelegate
     private SettingsController? _settingsWindow;
     private HistoryController? _historyWindow;
     private GitHubReleaseCheck? _updates;
+    private AttachmentCache? _attachments;
+    private AttachmentFetcher? _fetcher;
+    private IAppPaths? _paths;
 
     /// <summary>Set while an update check is on its way, so a second isn't started over it.</summary>
     private bool _checking;
@@ -54,6 +58,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         NSApplication.SharedApplication.MainMenu = MainMenu.Build();
 
         IAppPaths paths = new MacAppPaths();
+        _paths = paths;
         _settingsStore = new SettingsStore(paths);
         _settings = _settingsStore.Load();
 
@@ -78,6 +83,18 @@ public sealed class AppDelegate : NSApplicationDelegate
         _engine = new SyncEngine(api, _store, secrets, log: _log);
         _engine.Load();
 
+        // Swept on the way up rather than only after a download, as on Windows: an app left closed
+        // for a month shouldn't open holding a month-old cache it never got the chance to tidy.
+        _attachments = new AttachmentCache(paths.AttachmentDirectory, _settings.AttachmentCache);
+        _attachments.Sweep();
+        _fetcher = new AttachmentFetcher(api, secrets, _attachments, new QuarantineMarker(_log));
+
+        // Signing out, or a different account's token, wipes the account's tasks; its downloaded
+        // files go the same way, so a Mac that has switched accounts isn't still holding the last
+        // one's documents.
+        var attachments = _attachments;
+        _engine.Purged += () => attachments.Clear();
+
         // After the load rather than before it: a damaged page is often only found by reading it,
         // and the store rebuilds itself there too.
         if (_store.Rebuilt)
@@ -90,9 +107,11 @@ public sealed class AppDelegate : NSApplicationDelegate
         _auth = new AuthPresenter(api, secrets);
         if (!_auth.HasStoredToken && !_engine.AwaitingToken)
         {
-            // A first run should find the history empty. It isn't if a rejected token kept it for an
-            // account whose cache has since gone, and the token about to be given could be anybody's.
+            // A first run should find the history and the downloads empty. They aren't if a rejected
+            // token kept them for an account whose cache has since gone, and the token about to be
+            // given could be anybody's.
             ForgetHistory();
+            _attachments.Clear();
             AskForToken();
         }
         else
@@ -154,7 +173,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         var engine = _engine!;
 
         // The status line names the undo key, so it's told how a Mac writes one.
-        _presenter = new MainPresenter(engine, new QuickAddParser(new SystemClock()), history: _history, log: _log, shortcutText: MacShortcuts.Text);
+        _presenter = new MainPresenter(engine, new QuickAddParser(new SystemClock()), fetcher: _fetcher, history: _history, log: _log, shortcutText: MacShortcuts.Text);
         _presenter.RestoreCollapsed(_settings.View.CollapsedTasks);
         _presenter.SetGroupBySection(_settings.View.GroupBySection);
 
@@ -163,7 +182,15 @@ public sealed class AppDelegate : NSApplicationDelegate
         // Every change queued is a reason to sync soon, as on Windows.
         engine.Queued += _scheduler.NotifyWrite;
 
-        _mainWindow = new MainWindowController(_presenter, _scheduler, _auth!, _log, SwitchAccount);
+        var paths = _paths!;
+        _mainWindow = new MainWindowController(
+            _presenter,
+            _scheduler,
+            _auth!,
+            _log,
+            SwitchAccount,
+            downloads: () => paths.DownloadsDirectory,
+            showAfterDownloading: () => _settings.ShowAfterDownloading);
         _mainWindow.ShowWindow(this);
         _mainWindow.Start(_settings.View.SelectedKey, _settings.View.ShowDescription);
         _tokenWindow?.Close();

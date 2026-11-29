@@ -66,6 +66,26 @@ public class AttachmentWriteTests
     }
 
     [Fact]
+    public async Task An_upload_called_off_as_it_comes_back_posts_nothing()
+    {
+        // Called off after the file had gone up but before the comment was queued: the window going,
+        // or the account being let go of, with the engine about to hold another account's tasks.
+        var (engine, api) = Seeded();
+        using var stopping = new CancellationTokenSource();
+        api.Upload = name =>
+        {
+            stopping.Cancel();
+            return new JsonObject { ["file_name"] = name, ["file_url"] = $"https://files.todoist.test/{name}", ["upload_state"] = "completed" };
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => engine.AddCommentWithFileAsync("i1", "here it is", File(), "agenda.pdf", stopping.Token));
+
+        Assert.Empty(engine.CommentsFor("i1"));
+        Assert.Empty(engine.Outbox);
+    }
+
+    [Fact]
     public async Task A_failed_upload_queues_nothing_at_all()
     {
         // A comment queued without its file would sync as one that quietly lost its attachment,

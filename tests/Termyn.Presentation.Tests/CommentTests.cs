@@ -201,6 +201,29 @@ public class CommentTests
     }
 
     [Fact]
+    public async Task A_file_isnt_taken_off_a_comment_that_cannot_be_changed()
+    {
+        // Agreed to in the question while the token was being turned away: the comment changed and
+        // the change was queued regardless, read-only or not.
+        var store = new InMemorySnapshotStore();
+        store.PutResource("items", "i1", """{"id":"i1","content":"Write it up"}""");
+        store.PutResource("notes", "n1", """{"id":"n1","item_id":"i1","content":"see attached","file_attachment":{"file_name":"a.pdf","file_url":"https://files/a","upload_state":"completed"}}""");
+        var api = new FakeApi();
+        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+        engine.Load();
+        var presenter = new MainPresenter(engine, new QuickAddParser(new FixedClock(Today)));
+
+        api.Throw = new TodoistAuthException("rejected");
+        await Assert.ThrowsAsync<TodoistAuthException>(() => presenter.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "The file is still on the comment, as the comment can't be changed here now.",
+            await presenter.DetachFileAsync("n1", TestContext.Current.CancellationToken));
+        Assert.NotNull(Assert.Single(presenter.CommentsOn("i1")).Attachment);
+        Assert.Empty(api.DeletedUploads);
+    }
+
+    [Fact]
     public void A_comment_on_something_held_can_still_be_changed_and_removed()
     {
         var presenter = Seeded(("project_notes", "pn1", """{"id":"pn1","project_id":"p1","content":"on the project"}"""));

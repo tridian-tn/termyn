@@ -2810,6 +2810,11 @@ public sealed class SyncEngine
             throw;
         }
 
+        // Called off while the answer was on its way back: the window going, or the account being
+        // let go of. The file is on Todoist, but nothing's posted, which is what calling it off asks
+        // for, and nothing lands on whatever account the engine is holding by the time this runs.
+        ct.ThrowIfCancellationRequested();
+
         lock (_gate)
         {
             var id = Promoted(ownerId);

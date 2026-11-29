@@ -1875,9 +1875,17 @@ public sealed class MainPresenter
     /// than queued. The file is then orphaned on the account rather than lost from the comment,
     /// which is the better way round.
     /// </remarks>
-    /// <returns>Null when it worked, or what to tell the user when the upload outlived the comment</returns>
+    /// <returns>
+    /// Null when it worked, or what to tell the user: the upload outlived the comment, or the
+    /// comment can't be changed now and still has its file
+    /// </returns>
     public async Task<string?> DetachFileAsync(string commentId, CancellationToken ct = default)
     {
+        // On the same terms as an edit or a delete. The pane asks before it gets here, but the token
+        // can be turned away while its question is up, and the comment would change regardless.
+        if (!CanChangeComment(commentId))
+            return Strings.FileNotRemoved;
+
         var url = _engine.DetachFile(commentId);
         Publish();
 

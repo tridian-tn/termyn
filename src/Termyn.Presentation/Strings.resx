@@ -777,6 +777,10 @@
     <value>Downloads aren't available in this window.</value>
     <comment>Said on opening or saving a comment's file from a window that has nowhere to download it to.</comment>
   </data>
+  <data name="FileNotRemoved" xml:space="preserve">
+    <value>The file is still on the comment, as the comment can't be changed here now.</value>
+    <comment>Said when taking a file off a comment is turned down because what the comment is on can't be commented on now, such as while Todoist has turned the token away.</comment>
+  </data>
   <data name="UploadOutlivedComment" xml:space="preserve">
     <value>The file was taken off the comment, but Todoist couldn't be reached to delete the upload itself.</value>
     <comment>Said after removing a file from a comment while Todoist couldn't be reached: the comment no longer has it, but the uploaded copy is still on Todoist's servers.</comment>

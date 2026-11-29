@@ -12,12 +12,13 @@ internal static class AccountChange
 {
     /// <summary>
     /// Stops everything that could sync on the account while it's let go of: the window's timers,
-    /// the sync loop, and any sync still on its way back.
+    /// the sync loop, any sync still on its way back, and a file the comments were moving.
     /// </summary>
     /// <remarks>
     /// The loop's own wait says nothing about the first sync, which the window started, and what
     /// comes after this wipes the cache that sync writes to. So it's waited for as well, though not
-    /// for ever.
+    /// for ever. So is a file: an upload coming back after the account had gone would post its
+    /// comment on whatever the engine held by then.
     /// </remarks>
     /// <param name="window">The account's window</param>
     /// <param name="engine">The account's engine, which stops telling the loop of writes</param>
@@ -30,7 +31,9 @@ internal static class AccountChange
         window.Stop();
         engine.Queued -= scheduler.NotifyWrite;
         scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        return WaitForSyncs(presenter, wait);
+
+        var transfers = window.WaitForTransfers(wait);
+        return WaitForSyncs(presenter, wait) && transfers;
     }
 
     /// <summary>
