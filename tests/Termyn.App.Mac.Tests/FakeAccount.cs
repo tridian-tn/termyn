@@ -21,6 +21,10 @@ internal static class FakeAccount
     /// <param name="plan">The plan the account is on, as a sync would say it, or null for none said yet</param>
     /// <param name="prepare">Anything more the account should hold</param>
     public static MainPresenter Presenter(FakeApi? api = null, (string Name, bool Reminders)? plan = null, Action<InMemorySnapshotStore>? prepare = null)
+        => Session(api, plan, prepare).Presenter;
+
+    /// <summary>The same account, with the engine and the token store under the presenter, for a test that needs them.</summary>
+    public static (MainPresenter Presenter, SyncEngine Engine, FakeSecrets Secrets) Session(FakeApi? api = null, (string Name, bool Reminders)? plan = null, Action<InMemorySnapshotStore>? prepare = null)
     {
         var store = new InMemorySnapshotStore();
         if (plan is { } said)
@@ -34,12 +38,13 @@ internal static class FakeAccount
         store.PutResource("items", "b", """{"id":"b","content":"Review it","project_id":"p1","child_order":2,"due":{"date":"2026-08-04","string":"4 Aug","is_recurring":false}}""");
 
         var clock = new FixedClock(Today);
-        var engine = new SyncEngine(api ?? new FakeApi(), store, new FakeSecrets { Stored = "tok" }, clock);
+        var secrets = new FakeSecrets { Stored = "tok" };
+        var engine = new SyncEngine(api ?? new FakeApi(), store, secrets, clock);
         engine.Load();
 
         var presenter = new MainPresenter(engine, new QuickAddParser(clock), clock);
         presenter.Select(ViewSelection.Of(SmartView.All));
-        return presenter;
+        return (presenter, engine, secrets);
     }
 
     /// <summary>The commands over a presenter, with nowhere for anything they say to go.</summary>

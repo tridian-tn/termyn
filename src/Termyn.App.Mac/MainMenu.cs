@@ -26,6 +26,10 @@ internal static class MainMenu
     public const string ShowCompleted = "showCompleted:";
     public const string PreviousView = "previousView:";
     public const string NextView = "nextView:";
+    public const string ShowSettings = "showSettings:";
+    public const string CheckForUpdates = "checkForUpdates:";
+    public const string SignOut = "signOut:";
+    public const string ShowHistory = "showHistory:";
 
     /// <summary>The ↑ and ↓ keys as a menu item's key equivalent spells them.</summary>
     private const string Up = "\uF700";
@@ -42,15 +46,16 @@ internal static class MainMenu
         // The first menu is titled with the app's name by macOS, whatever it's given here.
         Add(bar, "Termyn",
             Item(Strings.MenuAbout, "orderFrontStandardAboutPanel:"),
+
+            // Under About, where Mac apps that check for themselves put it.
+            Item(Strings.MenuCheckForUpdates, CheckForUpdates),
             NSMenuItem.SeparatorItem,
+            Item(Strings.MenuSettings, ShowSettings, ","),
 
-            // No Settings window yet. An item with no action is disabled, which says it'll be here
-            // without pretending it does anything.
-            new NSMenuItem(Strings.MenuSettings, ",") { KeyEquivalentModifierMask = NSEventModifierMask.CommandKeyMask },
-
-            // Account matters sit with Settings, as they do in Mail. Enabled only while Todoist
-            // has turned the token away.
+            // Account matters sit with Settings, as they do in Mail. Reconnect is enabled only
+            // while Todoist has turned the token away.
             Item(Strings.MenuReconnect, Reconnect),
+            Item(Strings.MenuSignOut, SignOut),
             NSMenuItem.SeparatorItem,
             new NSMenuItem(Strings.MenuServices) { Submenu = services },
             NSMenuItem.SeparatorItem,
@@ -133,6 +138,10 @@ internal static class MainMenu
         var window = Add(bar, Strings.MenuWindow,
             Item(Strings.MenuMinimize, "performMiniaturize:", "m"),
             Item(Strings.MenuZoom, "performZoom:"),
+            NSMenuItem.SeparatorItem,
+
+            // A window of its own, so it's opened from here. ⌘Y, as Safari's history is.
+            Item(Strings.MenuHistory, ShowHistory, "y"),
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuBringAllToFront, "arrangeInFront:"));
         app.WindowsMenu = window;
