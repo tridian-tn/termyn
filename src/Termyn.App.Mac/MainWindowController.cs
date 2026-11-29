@@ -38,6 +38,7 @@ internal sealed class MainWindowController : NSWindowController
     private readonly AuthPresenter _auth;
     private readonly Action<TokenCheck> _switchAccount;
     private readonly TaskCommands _commands;
+    private readonly SidebarCommands _edits;
     private readonly SidebarController _sidebar;
     private readonly TaskListController _tasks;
     private readonly Toolbar _toolbar;
@@ -77,7 +78,12 @@ internal sealed class MainWindowController : NSWindowController
             OpenLabels = OpenLabels,
             OpenMoveTo = OpenMoveTo,
         };
-        _sidebar = new SidebarController(key => _presenter.SelectByKey(key), _commands);
+        _edits = new SidebarCommands(presenter, _commands, Say)
+        {
+            Confirm = Confirm,
+            AskName = AskName,
+        };
+        _sidebar = new SidebarController(key => _presenter.SelectByKey(key), _commands, _edits);
         _tasks = new TaskListController(_commands);
 
         var split = new NSSplitViewController();
@@ -190,6 +196,61 @@ internal sealed class MainWindowController : NSWindowController
     [Export(NewTaskAction)]
     private void NewTaskClicked(NSObject sender) => _commands.Run(AppCommand.NewTask, null);
 
+    [Export(MainMenu.NewProject)]
+    private void NewProject(NSObject sender) => _edits.Run(AppCommand.NewProject, null);
+
+    /// <summary>A section in whichever project the sidebar is on, wherever the focus is.</summary>
+    [Export(MainMenu.NewSection)]
+    private void NewSection(NSObject sender) => _edits.Run(AppCommand.NewSection, _sidebar.SelectedNode);
+
+    /// <summary>
+    /// Asks in a sheet before something that can't be taken back, with the button that goes ahead
+    /// named for what it does and marked as destructive, and Cancel the one Return presses.
+    /// </summary>
+    private void Confirm(SidebarCommands.Question question, Action go)
+    {
+        var alert = new NSAlert
+        {
+            AlertStyle = NSAlertStyle.Warning,
+            MessageText = question.Title,
+            InformativeText = question.Detail,
+        };
+
+        var goButton = alert.AddButton(question.Go);
+        goButton.HasDestructiveAction = true;
+        goButton.KeyEquivalent = string.Empty;
+        alert.AddButton(Strings.Cancel).KeyEquivalent = "\r";
+
+        alert.BeginSheetForResponse(Window, response =>
+        {
+            if (response == (nint)(long)NSAlertButtonReturn.First)
+                go();
+        });
+    }
+
+    /// <summary>Asks for a name in a sheet, and hands it on unless it was left blank or cancelled.</summary>
+    private void AskName(SidebarCommands.NameRequest request, Action<string> named)
+    {
+        var field = new NSTextField(new CGRect(0, 0, 260, 24)) { PlaceholderString = string.Empty };
+        var alert = new NSAlert
+        {
+            MessageText = request.Title,
+            InformativeText = request.Prompt,
+            AccessoryView = field,
+        };
+
+        alert.AddButton(request.Go);
+        alert.AddButton(Strings.Cancel);
+        alert.Window.InitialFirstResponder = field;
+
+        alert.BeginSheetForResponse(Window, response =>
+        {
+            var name = field.StringValue.Trim();
+            if (response == (nint)(long)NSAlertButtonReturn.First && name.Length > 0)
+                named(name);
+        });
+    }
+
     [Export(ViewMenus.ShowAsList)]
     private void ShowAsList(NSObject sender) => ShowStyle(TaskViewStyle.List);
 
@@ -263,6 +324,13 @@ internal sealed class MainWindowController : NSWindowController
         {
             case MainMenu.Reconnect:
                 return _presenter.ReconnectNeeded;
+
+            case MainMenu.NewProject:
+                return _edits.State(AppCommand.NewProject, null).Enabled;
+
+            // Greyed unless the sidebar's on a project, which is where a section goes.
+            case MainMenu.NewSection:
+                return _edits.State(AppCommand.NewSection, _sidebar.SelectedNode).Enabled;
 
             case ViewMenus.ShowAsList:
                 item.State = table ? NSCellStateValue.Off : NSCellStateValue.On;

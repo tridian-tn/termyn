@@ -19,6 +19,8 @@ internal static class MainMenu
     public const string SyncNow = "syncNow:";
     public const string OpenProjectPage = "openProjectPage:";
     public const string Reconnect = "reconnect:";
+    public const string NewProject = "newProject:";
+    public const string NewSection = "newSection:";
 
     public static NSMenu Build()
     {
@@ -54,8 +56,12 @@ internal static class MainMenu
         var newTask = Item(Strings.MenuNewTask, TaskMenu.Action, "n");
         newTask.Tag = (int)Presentation.AppCommand.NewTask;
 
+        // ⇧⌘N for a project, as Reminders has it for a new list and Finder for a new folder: the
+        // thing that holds the things ⌘N makes. A section has no key; it's on the sidebar's menu.
         Add(bar, Strings.MenuFile,
             newTask,
+            Item(Strings.MenuNewProject, NewProject, "n", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask),
+            Item(Strings.MenuNewSection, NewSection),
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuClose, "performClose:", "w"));
 

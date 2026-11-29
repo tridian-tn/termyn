@@ -3572,7 +3572,8 @@ public sealed class MainPresenter
             // Keyed apart from their copies further down, so clicking one doesn't select the other.
             foreach (var favorite in favouriteProjects)
                 nodes.Add(new SidebarNode(SidebarKind.Project, favorite.Id, favorite.Name, 1,
-                    Key: SidebarKeys.Favourite(SidebarKind.Project, favorite.Id), IsFavorite: true, Count: byProject.GetValueOrDefault(favorite.Id), Colour: TodoistPalette.Of(favorite.Color)));
+                    Key: SidebarKeys.Favourite(SidebarKind.Project, favorite.Id), IsFavorite: true, Count: byProject.GetValueOrDefault(favorite.Id), Colour: TodoistPalette.Of(favorite.Color),
+                    IsInbox: favorite.IsInboxProject));
 
             foreach (var favorite in favouriteLabels)
                 nodes.Add(new SidebarNode(SidebarKind.Label, favorite.Name, favorite.Name, 1,
@@ -3632,7 +3633,8 @@ public sealed class MainPresenter
                     continue;
 
                 nodes.Add(new SidebarNode(SidebarKind.Project, project.Id, project.Name, depth,
-                    Key: SidebarKeys.For(SidebarKind.Project, project.Id), IsFavorite: project.IsFavorite, Count: byProject.GetValueOrDefault(project.Id), Colour: TodoistPalette.Of(project.Color)));
+                    Key: SidebarKeys.For(SidebarKind.Project, project.Id), IsFavorite: project.IsFavorite, Count: byProject.GetValueOrDefault(project.Id), Colour: TodoistPalette.Of(project.Color),
+                    IsInbox: project.IsInboxProject));
 
                 var owned = sections
                     .Where(s => s.ProjectId == project.Id)

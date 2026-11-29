@@ -612,4 +612,120 @@
     <value>That task is no longer here.</value>
     <comment>Said in the reminders popover when the task was deleted or moved away while it was open.</comment>
   </data>
+  <data name="RenameProject" xml:space="preserve">
+    <value>Rename Project</value>
+    <comment>Sidebar menu item that renames the project on its row.</comment>
+  </data>
+  <data name="RenameSection" xml:space="preserve">
+    <value>Rename Section</value>
+    <comment>Sidebar menu item that renames the section on its row.</comment>
+  </data>
+  <data name="RenameLabel" xml:space="preserve">
+    <value>Rename Label</value>
+    <comment>Sidebar menu item that renames the label on its row.</comment>
+  </data>
+  <data name="DeleteProject" xml:space="preserve">
+    <value>Delete Project</value>
+    <comment>Sidebar menu item, and the alert's button, that deletes a project. Asked first.</comment>
+  </data>
+  <data name="DeleteSection" xml:space="preserve">
+    <value>Delete Section</value>
+    <comment>Sidebar menu item, and the alert's button, that deletes a section. Asked first.</comment>
+  </data>
+  <data name="DeleteLabel" xml:space="preserve">
+    <value>Delete Label</value>
+    <comment>Sidebar menu item, and the alert's button, that deletes a label. Asked first.</comment>
+  </data>
+  <data name="AddToFavourites" xml:space="preserve">
+    <value>Add to Favourites</value>
+    <comment>Sidebar menu item that stars a project or label, so it shows under Favourites.</comment>
+  </data>
+  <data name="RemoveFromFavourites" xml:space="preserve">
+    <value>Remove from Favourites</value>
+    <comment>Sidebar menu item that takes the star off a project or label.</comment>
+  </data>
+  <data name="MoveProjectUp" xml:space="preserve">
+    <value>Move Project Up</value>
+    <comment>Sidebar menu item that moves a project one place up.</comment>
+  </data>
+  <data name="MoveProjectDown" xml:space="preserve">
+    <value>Move Project Down</value>
+    <comment>Sidebar menu item that moves a project one place down.</comment>
+  </data>
+  <data name="MoveSectionUp" xml:space="preserve">
+    <value>Move Section Up</value>
+    <comment>Sidebar menu item that moves a section one place up.</comment>
+  </data>
+  <data name="MoveSectionDown" xml:space="preserve">
+    <value>Move Section Down</value>
+    <comment>Sidebar menu item that moves a section one place down.</comment>
+  </data>
+  <data name="ShowProjectInTodoist" xml:space="preserve">
+    <value>Show Project in Todoist</value>
+    <comment>Sidebar menu item that opens the project's page in the Todoist web app.</comment>
+  </data>
+  <data name="ShowFilterInTodoist" xml:space="preserve">
+    <value>Show Filter in Todoist</value>
+    <comment>Sidebar menu item that opens a saved filter in the Todoist web app.</comment>
+  </data>
+  <data name="ShowProjectInTodoistNotYet" xml:space="preserve">
+    <value>Todoist hasn't got this project yet. It will once it has synced.</value>
+    <comment>Said when Show Project in Todoist is chosen on a project made here that hasn't synced.</comment>
+  </data>
+  <data name="ShowInTodoistFailed" xml:space="preserve">
+    <value>Couldn't open it in Todoist.</value>
+    <comment>Said when the browser couldn't be asked to open a Todoist page.</comment>
+  </data>
+  <data name="MenuNewProject" xml:space="preserve">
+    <value>New Project…</value>
+    <comment>File menu item that asks for a name and makes a project.</comment>
+  </data>
+  <data name="MenuNewSection" xml:space="preserve">
+    <value>New Section…</value>
+    <comment>File and sidebar menu item that asks for a name and makes a section in the selected project.</comment>
+  </data>
+  <data name="NewProjectTitle" xml:space="preserve">
+    <value>New Project</value>
+    <comment>Heading of the sheet that asks for a new project's name.</comment>
+  </data>
+  <data name="NewProjectPrompt" xml:space="preserve">
+    <value>Name the project.</value>
+    <comment>Under the heading of the sheet that asks for a new project's name.</comment>
+  </data>
+  <data name="NewSectionTitle" xml:space="preserve">
+    <value>New Section in “{0}”</value>
+    <comment>Heading of the sheet that asks for a new section's name. {0} is the project it goes in.</comment>
+  </data>
+  <data name="NewSectionPrompt" xml:space="preserve">
+    <value>Name the section.</value>
+    <comment>Under the heading of the sheet that asks for a new section's name.</comment>
+  </data>
+  <data name="Create" xml:space="preserve">
+    <value>Create</value>
+    <comment>The button that makes a new project or section with the name typed.</comment>
+  </data>
+  <data name="DeleteProjectQuestion" xml:space="preserve">
+    <value>Delete the project “{0}”?</value>
+    <comment>Asked before a project is deleted. {0} is the project's name.</comment>
+  </data>
+  <data name="DeleteProjectDetail" xml:space="preserve">
+    <value>Its sections, tasks and sub-projects go with it. Once Todoist has the delete, it can't be undone.</value>
+    <comment>Under the question asked before a project is deleted.</comment>
+  </data>
+  <data name="DeleteSectionQuestion" xml:space="preserve">
+    <value>Delete the section “{0}”?</value>
+    <comment>Asked before a section is deleted. {0} is the section's name.</comment>
+  </data>
+  <data name="DeleteSectionDetail" xml:space="preserve">
+    <value>Its tasks go with it. Once Todoist has the delete, it can't be undone.</value>
+    <comment>Under the question asked before a section is deleted.</comment>
+  </data>
+  <data name="DeleteLabelQuestion" xml:space="preserve">
+    <value>Delete the label “{0}”?</value>
+    <comment>Asked before a label is deleted. {0} is the label's name.</comment>
+  </data>
+  <data name="DeleteLabelDetail" xml:space="preserve">
+    <value>It comes off every task that has it. Once Todoist has the delete, it can't be undone.</value>
+    <comment>Under the question asked before a label is deleted.</comment>
+  </data>
 </root>
