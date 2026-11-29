@@ -430,6 +430,9 @@ internal sealed class TaskListController : NSViewController
         _commands.FoldAll(collapsed);
     }
 
+    /// <summary>Told when the user moves the selection, for what follows it, such as the description.</summary>
+    public Action? SelectionChanged { get; set; }
+
     /// <summary>The selected task, or null when nothing is or a day's heading somehow is.</summary>
     public string? SelectedId
         => Current.SelectedRow is var index && index >= 0 && index < _rows.Count && !_rows[(int)index].IsHeading
@@ -849,6 +852,8 @@ internal sealed class TaskListController : NSViewController
 
         public override bool IsGroupRow(NSTableView tableView, nint row) => owner._rows[(int)row].IsHeading;
 
+        public override void SelectionDidChange(NSNotification notification) => owner.SelectionChanged?.Invoke();
+
         public override bool ShouldSelectRow(NSTableView tableView, nint row) => !owner._rows[(int)row].IsHeading;
 
         public override NSView GetViewForItem(NSTableView tableView, NSTableColumn? tableColumn, nint row)
@@ -889,6 +894,8 @@ internal sealed class TaskListController : NSViewController
         private const int DayHeight = 30;
 
         public override bool IsGroupRow(NSTableView tableView, nint row) => owner._rows[(int)row].IsHeading;
+
+        public override void SelectionDidChange(NSNotification notification) => owner.SelectionChanged?.Invoke();
 
         public override bool ShouldSelectRow(NSTableView tableView, nint row) => !owner._rows[(int)row].IsHeading;
 
