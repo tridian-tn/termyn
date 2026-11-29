@@ -49,20 +49,45 @@ public class SidebarMenuTests
     [AppKitFact]
     public void Let_go_in_a_gap_it_goes_before_the_row_below_the_gap()
     {
-        Assert.Equal((Three[0], false), SidebarController.PlaceAt(Three, 0));
-        Assert.Equal((Three[2], false), SidebarController.PlaceAt(Three, 2));
+        Assert.Equal((Three[0], false), SidebarController.PlaceAt(Three, 0, SidebarKind.Project));
+        Assert.Equal((Three[2], false), SidebarController.PlaceAt(Three, 2, SidebarKind.Project));
     }
 
     [AppKitFact]
     public void Let_go_after_the_last_row_it_goes_after_it()
-        => Assert.Equal((Three[2], true), SidebarController.PlaceAt(Three, 3));
+        => Assert.Equal((Three[2], true), SidebarController.PlaceAt(Three, 3, SidebarKind.Project));
 
     [AppKitFact]
     public void Let_go_on_a_row_or_where_there_are_none_it_goes_nowhere()
     {
-        Assert.Null(SidebarController.PlaceAt(Three, -1));
-        Assert.Null(SidebarController.PlaceAt([], 0));
+        Assert.Null(SidebarController.PlaceAt(Three, -1, SidebarKind.Project));
+        Assert.Null(SidebarController.PlaceAt([], 0, SidebarKind.Project));
     }
 
+    // A project's sections come first at its level, and its sub-projects after them.
+    private static readonly SidebarNode[] Mixed = [Section("s1"), Section("s2"), Project("c1"), Project("c2")];
+
+    [AppKitFact]
+    public void A_section_let_go_after_the_last_section_goes_after_it_not_beside_a_sub_project()
+        => Assert.Equal((Mixed[1], true), SidebarController.PlaceAt(Mixed, 2, SidebarKind.Section));
+
+    [AppKitFact]
+    public void A_sub_project_let_go_among_the_sections_goes_before_the_first_sub_project()
+        => Assert.Equal((Mixed[2], false), SidebarController.PlaceAt(Mixed, 1, SidebarKind.Project));
+
+    [AppKitFact]
+    public void Between_rows_of_its_own_kind_it_goes_before_the_one_below()
+    {
+        Assert.Equal((Mixed[1], false), SidebarController.PlaceAt(Mixed, 1, SidebarKind.Section));
+        Assert.Equal((Mixed[3], false), SidebarController.PlaceAt(Mixed, 3, SidebarKind.Project));
+        Assert.Equal((Mixed[3], true), SidebarController.PlaceAt(Mixed, 4, SidebarKind.Project));
+    }
+
+    [AppKitFact]
+    public void A_level_with_none_of_its_kind_has_nowhere_for_it()
+        => Assert.Null(SidebarController.PlaceAt([Project("c1")], 0, SidebarKind.Section));
+
     private static SidebarNode Project(string id) => new(SidebarKind.Project, id, id, 0, SidebarKeys.For(SidebarKind.Project, id));
+
+    private static SidebarNode Section(string id) => new(SidebarKind.Section, id, id, 1, SidebarKeys.For(SidebarKind.Section, id));
 }

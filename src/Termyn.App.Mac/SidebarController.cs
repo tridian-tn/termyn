@@ -255,18 +255,30 @@ internal sealed class SidebarController : NSViewController
     }
 
     /// <summary>
-    /// Where a row let go between two others goes: beside the row at the gap, or after the last one
-    /// when it's let go at the end.
+    /// Where a row let go between two others goes, among the rows of its own kind: before the first
+    /// of them below the gap, or after the last of them when there's none below.
     /// </summary>
+    /// <remarks>
+    /// Its own kind only, because a project's sections and its sub-projects share one level, the
+    /// sections first. Taken from the gap alone, a section let go after the last section went
+    /// beside the first sub-project, and was turned away for being the wrong kind.
+    /// </remarks>
     /// <param name="siblings">The rows at the level it's let go at, in order</param>
     /// <param name="index">The gap, as AppKit counts them: 0 before the first row</param>
-    /// <returns>The row it goes beside and whether after it, or null when there's no row there</returns>
-    public static (SidebarNode Beside, bool After)? PlaceAt(IReadOnlyList<SidebarNode> siblings, int index)
+    /// <param name="kind">The kind of row being dragged</param>
+    /// <returns>The row it goes beside and whether after it, or null when there's none of its kind there</returns>
+    public static (SidebarNode Beside, bool After)? PlaceAt(IReadOnlyList<SidebarNode> siblings, int index, SidebarKind kind)
     {
-        if (index < 0 || siblings.Count == 0)
+        if (index < 0)
             return null;
 
-        return index < siblings.Count ? (siblings[index], false) : (siblings[^1], true);
+        var above = siblings.Take(index).Count(n => n.Kind == kind);
+        var own = siblings.Where(n => n.Kind == kind).ToList();
+
+        if (own.Count == 0)
+            return null;
+
+        return above < own.Count ? (own[above], false) : (own[^1], true);
     }
 
     private static Item? Find(IEnumerable<Item> items, string key)
@@ -383,7 +395,7 @@ internal sealed class SidebarController : NSViewController
 
             // Let go in its own gap, it'd go nowhere. Measured past itself, the row either side is
             // where it'd land, which the presenter turns away as no move.
-            return PlaceAt(siblings, (int)index) is { } place && place.Beside.Key != dragged.Key ? place : null;
+            return PlaceAt(siblings, (int)index, dragged.Kind) is { } place && place.Beside.Key != dragged.Key ? place : null;
         }
 
         private static Item? Under(NSOutlineView outlineView, INSDraggingInfo info)
