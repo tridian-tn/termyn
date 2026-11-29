@@ -233,6 +233,24 @@ public class RedoTests
     }
 
     [Fact]
+    public void Reopening_a_task_whose_tick_hasnt_gone_leaves_nothing_to_redo()
+    {
+        // Taking that tick back drops the queued close rather than writing anything, so it never
+        // passes where a write lets redo go. It's still something new the user has done.
+        var engine = NewEngine(Tasks("a", "b"));
+        engine.CompleteItem("a");
+        engine.CompleteItem("b");
+        Assert.True(engine.Undo());
+
+        engine.ReopenItem("a");
+
+        Assert.False(Items(engine)["a"].Completed);
+        Assert.False(engine.CanRedo);
+        Assert.False(engine.Redo());
+        Assert.False(Items(engine)["b"].Completed);
+    }
+
+    [Fact]
     public async Task A_sync_in_between_leaves_redo_alone()
     {
         var (engine, api) = WithApi(Tasks("a"));

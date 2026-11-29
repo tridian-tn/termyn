@@ -1068,6 +1068,10 @@ public sealed class SyncEngine
 
             id = Promoted(id);
 
+            // A new thing done, even when it writes nothing: a close that hasn't gone is dropped
+            // here without passing through Persist, which is where redo is otherwise let go.
+            ForgetRedo();
+
             if (LastClose(id) is { } last)
             {
                 ForgetUndoable(last.Uuid);
@@ -3265,6 +3269,20 @@ public sealed class SyncEngine
     }
 
     /// <summary>
+    /// Lets go of what there was to redo, for something new the user has done. Not for an undo's
+    /// own writes, a redo's, or the sync's, which <see cref="KeepingRedo"/> marks.
+    /// </summary>
+    /// <remarks>
+    /// A new thing done is a new course, and what was undone before it isn't on it any more.
+    /// <see cref="Persist"/> calls it for every write it takes; anything else the user does that
+    /// changes the account without passing through there has to call it too.
+    /// </remarks>
+    private void ForgetRedo()
+    {
+        if (!_keepingRedo) _redoStack.Clear();
+    }
+
+    /// <summary>
     /// Makes writes that leave the redo stack as it is: an undo's, a redo's, or the sync's own.
     /// </summary>
     /// <remarks>Call it holding the gate. Nested, the outer one decides.</remarks>
@@ -5224,9 +5242,8 @@ public sealed class SyncEngine
         _store.ApplyLocalWrite(cmd, upserts, deletes);
         _outbox.Add(cmd);
 
-        // A new write is a new course, and what was undone before it isn't on it any more. Only
-        // once it's stored, so a write the store refuses leaves redo as it found it.
-        if (!_keepingRedo) _redoStack.Clear();
+        // Only once it's stored, so a write the store refuses leaves redo as it found it.
+        ForgetRedo();
 
         // Every write the engine takes passes through here, which is what makes this the one place
         // that has to say so. Not the outbox being loaded from the store on the way up — that is
