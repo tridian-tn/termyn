@@ -67,6 +67,7 @@ public enum AppCommand
     ZoomOut,
     ZoomReset,
     Undo,
+    Redo,
     Search,
     Palette,
     PreviousView,
@@ -179,6 +180,10 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// <param name="GroupingBySection">Whether a project with sections is shown under a heading for each one</param>
 /// <param name="CanGroupBySection">Whether the open view is a project with sections, which that setting changes</param>
 /// <param name="CanWriteDescription">Whether the panel's description is one the account would take typing into</param>
+/// <param name="CanRedo">
+/// Whether there is an undo to do again. Last, rather than beside <paramref name="CanUndo"/>, so a
+/// context built in order keeps every other answer where it was
+/// </param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -199,7 +204,8 @@ public sealed record CommandContext(
     IReadOnlyList<TaskRow>? Tasks = null,
     bool GroupingBySection = false,
     bool CanGroupBySection = false,
-    bool CanWriteDescription = false)
+    bool CanWriteDescription = false,
+    bool CanRedo = false)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -514,6 +520,7 @@ public static class Commands
             AppCommand.ZoomReset => new CommandState(Strings.CommandZoomReset, Scalable(context) && context.Zoomed),
 
             AppCommand.Undo => new CommandState(Strings.CommandUndo, context.CanUndo),
+            AppCommand.Redo => new CommandState(Strings.CommandRedo, context.CanRedo),
             AppCommand.Search => Always(Strings.CommandSearch),
             AppCommand.Palette => Always(Strings.CommandPalette),
             AppCommand.PreviousView => Always(Strings.CommandPreviousView),

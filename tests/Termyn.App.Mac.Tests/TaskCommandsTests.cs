@@ -127,6 +127,29 @@ public class TaskCommandsTests
     }
 
     [AppKitFact]
+    public void Redo_is_lit_after_an_undo_and_does_the_delete_again()
+    {
+        var presenter = FakeAccount.Presenter();
+        var said = new List<string>();
+        var commands = new TaskCommands(presenter, new RecordingLog(), said.Add);
+
+        Assert.False(commands.State(AppCommand.Redo, null).Enabled);
+
+        commands.Run(AppCommand.Delete, "a");
+        commands.Run(AppCommand.Undo, null);
+        Assert.True(commands.State(AppCommand.Redo, null).Enabled);
+
+        commands.Run(AppCommand.Redo, null);
+
+        Assert.DoesNotContain(presenter.Rows, r => r.Id == "a");
+        Assert.False(commands.State(AppCommand.Redo, null).Enabled);
+
+        // Greyed now, so pressing it again does nothing at all, as a greyed Undo does.
+        commands.Run(AppCommand.Redo, null);
+        Assert.Empty(said);
+    }
+
+    [AppKitFact]
     public void Every_command_on_offer_has_a_name()
         => Assert.All(TaskCommands.Offered, command => Assert.False(string.IsNullOrWhiteSpace(Label(command)), command.ToString()));
 

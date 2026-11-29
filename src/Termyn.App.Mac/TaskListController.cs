@@ -538,7 +538,10 @@ internal sealed class TaskListController : NSViewController
         _bannerAction = action;
     }
 
-    /// <summary>⌘Z over the list takes back the last tick or delete, as the Windows outline's Ctrl+Z does.</summary>
+    /// <summary>
+    /// ⌘Z over the list takes back the last tick or delete, as the Windows outline's Ctrl+Z does,
+    /// and ⇧⌘Z does it again.
+    /// </summary>
     /// <remarks>
     /// Answered here rather than by the window, which would hand it to its own undo manager first.
     /// A text field being typed in is ahead of this in the chain, so ⌘Z there still undoes typing.
@@ -547,16 +550,13 @@ internal sealed class TaskListController : NSViewController
     private void Undo(NSObject sender) => _commands.Run(AppCommand.Undo, null);
 
     [Export("redo:")]
-    private void Redo(NSObject sender)
-    {
-        // Nothing: there's no redo below the window, and validation keeps this greyed.
-    }
+    private void Redo(NSObject sender) => _commands.Run(AppCommand.Redo, null);
 
     [Export("validateMenuItem:")]
     private bool ValidateMenuItem(NSMenuItem item) => item.Action?.Name switch
     {
         "undo:" => _commands.State(AppCommand.Undo, null).Enabled,
-        "redo:" => false,
+        "redo:" => _commands.State(AppCommand.Redo, null).Enabled,
         _ => true,
     };
 

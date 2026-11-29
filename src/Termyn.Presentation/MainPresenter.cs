@@ -314,6 +314,9 @@ public sealed class MainPresenter
 
     public bool CanUndo => _engine.CanUndo;
 
+    /// <summary>Whether there's an undo to do again, until the next change is made.</summary>
+    public bool CanRedo => _engine.CanRedo;
+
     /// <summary>
     /// True while Todoist has turned the token away and the account is held, read-only, for the
     /// next one.
@@ -2520,6 +2523,37 @@ public sealed class MainPresenter
         return undone;
     }
 
+    /// <summary>Does again what the last <see cref="Undo"/> took back.</summary>
+    /// <returns>False when there was nothing to redo</returns>
+    /// <remarks>
+    /// What it ticks off again is kept on the list for a moment, the way a tick-off is, so the
+    /// redo can be seen to have done something before the rows go.
+    /// </remarks>
+    public bool Redo()
+    {
+        bool redone;
+
+        // Under the lock for the reason a tick-off is: a publish from the sync mustn't catch a task
+        // finished and not yet kept, and drop it from the list.
+        lock (_publishing)
+        {
+            redone = _engine.Redo(out var ticked);
+
+            var now = _clock.UtcNow;
+            foreach (var (id, under) in ticked)
+                _ticked[id] = new Ticked(now, under);
+        }
+
+        if (redone)
+        {
+            // A line of its own, as an undo has: the change happened twice, and the list says so.
+            History.Note(Strings.HistoryRedo, $"redo:{Guid.NewGuid():N}");
+            Publish();
+        }
+
+        return redone;
+    }
+
     /// <summary>
     /// What can be done to a task from where it sits, so a menu can grey out the rest.
     /// </summary>
@@ -4697,6 +4731,7 @@ public sealed class MainPresenter
         AppCommand.ToggleCompleted,
         AppCommand.GroupBySection,
         AppCommand.Undo,
+        AppCommand.Redo,
         AppCommand.Settings,
         AppCommand.CheckForUpdates,
         AppCommand.About,
@@ -4712,6 +4747,7 @@ public sealed class MainPresenter
         var context = new CommandContext(
             ShowingCompleted: ShowingCompleted,
             CanUndo: CanUndo,
+            CanRedo: CanRedo,
             ReconnectNeeded: ReconnectNeeded,
             GroupingBySection: GroupBySection,
             CanGroupBySection: CanGroupBySection);

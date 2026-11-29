@@ -349,6 +349,35 @@ public class MainPresenterTests
     }
 
     [Fact]
+    public void A_delete_taken_back_can_be_done_again()
+    {
+        var presenter = NewPresenter(new FakeApi(), SeededStore());
+        Assert.False(presenter.CanRedo);
+
+        presenter.Delete("i1");
+        Assert.True(presenter.Undo());
+        Assert.True(presenter.CanRedo);
+
+        Assert.True(presenter.Redo());
+        Assert.Empty(presenter.Rows);
+        Assert.False(presenter.CanRedo);
+        Assert.False(presenter.Redo());
+    }
+
+    [Fact]
+    public void Redo_is_offered_only_while_there_is_an_undo_to_do_again()
+    {
+        var presenter = NewPresenter(new FakeApi(), SeededStore());
+        presenter.Delete("i1");
+
+        Assert.False(Commands.StateOf(AppCommand.Redo, new CommandContext(CanRedo: presenter.CanRedo)).Enabled);
+
+        presenter.Undo();
+
+        Assert.True(Commands.StateOf(AppCommand.Redo, new CommandContext(CanRedo: presenter.CanRedo)).Enabled);
+    }
+
+    [Fact]
     public void Renaming_priority_and_due_date_show_up_immediately()
     {
         using var british = new CultureScope(Regions.British);

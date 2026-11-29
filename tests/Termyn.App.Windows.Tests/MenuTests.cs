@@ -434,6 +434,16 @@ public class MenuTests
     }
 
     [WinFormsFact]
+    public void Redo_is_greyed_when_there_is_nothing_to_do_again()
+    {
+        using var nothing = Build(Edit, new CommandContext(CanUndo: true));
+        using var something = Build(Edit, new CommandContext(CanRedo: true));
+
+        Assert.False(Find(nothing, "Redo").Enabled);
+        Assert.True(Find(something, "Redo").Enabled);
+    }
+
+    [WinFormsFact]
     public void A_new_section_needs_a_project_to_put_it_in()
     {
         using var nowhere = Build(File, CommandContext.Empty);

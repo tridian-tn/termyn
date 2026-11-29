@@ -160,6 +160,7 @@ public class CommandPaletteTests
                 AppCommand.ToggleCompleted,
                 AppCommand.GroupBySection,
                 AppCommand.Undo,
+                AppCommand.Redo,
                 AppCommand.Settings,
                 AppCommand.CheckForUpdates,
                 AppCommand.About,

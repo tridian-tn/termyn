@@ -77,6 +77,8 @@ public class ShortcutTests
     [InlineData(Ctrl, Key.O, AppCommand.ShowInTodoist)]
     [InlineData(None, Key.Delete, AppCommand.Delete)]
     [InlineData(Ctrl, Key.Z, AppCommand.Undo)]
+    [InlineData(Ctrl, Key.Y, AppCommand.Redo)]
+    [InlineData(Ctrl | Shift, Key.Z, AppCommand.Redo)]
     public void The_outline_answers_to_its_own_keys(HotkeyModifiers modifiers, Key key, AppCommand expected)
         => Assert.Equal(expected, In(ShortcutScope.Outline, modifiers, key));
 
@@ -232,6 +234,15 @@ public class ShortcutTests
         // undoing the word just typed rather than the last write to the account.
         Assert.Equal(AppCommand.None, In(ShortcutScope.Window, Ctrl, Key.Z));
         Assert.Equal(AppCommand.Undo, In(ShortcutScope.Outline, Ctrl, Key.Z));
+    }
+
+    [Fact]
+    public void Redo_is_not_claimed_window_wide_and_shows_as_Ctrl_Y()
+    {
+        // The description box has its own redo on both keys, so neither can be the window's.
+        Assert.Equal(AppCommand.None, In(ShortcutScope.Window, Ctrl, Key.Y));
+        Assert.Equal(AppCommand.None, In(ShortcutScope.Window, Ctrl | Shift, Key.Z));
+        Assert.Equal("Ctrl+Y", Shortcuts.ShortcutFor(AppCommand.Redo));
     }
 
     [Theory]

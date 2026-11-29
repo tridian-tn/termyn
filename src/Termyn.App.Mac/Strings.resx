@@ -268,6 +268,10 @@
     <value>Nothing to undo</value>
     <comment>Window subtitle when Undo is pressed with nothing it can take back.</comment>
   </data>
+  <data name="NothingToRedo" xml:space="preserve">
+    <value>Nothing to redo</value>
+    <comment>Window subtitle when Redo is pressed with nothing it can do again.</comment>
+  </data>
   <data name="ShowInTodoistNotYet" xml:space="preserve">
     <value>This task hasn't reached Todoist yet.</value>
     <comment>Window subtitle when Show in Todoist is asked for a task that hasn't been synced, so Todoist has no page for it.</comment>
