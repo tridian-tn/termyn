@@ -776,4 +776,88 @@
     <value>Completed tasks need a connection.</value>
     <comment>Window subtitle when finished tasks couldn't be fetched.</comment>
   </data>
+  <data name="MenuCheckForUpdates" xml:space="preserve">
+    <value>Check for Updates…</value>
+    <comment>Termyn menu item that asks GitHub whether a newer Termyn has been released.</comment>
+  </data>
+  <data name="MenuSignOut" xml:space="preserve">
+    <value>Sign Out…</value>
+    <comment>Termyn menu item that forgets the account on this Mac, after asking.</comment>
+  </data>
+  <data name="MenuHistory" xml:space="preserve">
+    <value>History</value>
+    <comment>Window menu item that opens the list of what's been done in Termyn.</comment>
+  </data>
+  <data name="HistoryTitle" xml:space="preserve">
+    <value>History</value>
+    <comment>Title of the window listing what's been done in Termyn.</comment>
+  </data>
+  <data name="HistoryIntro" xml:space="preserve">
+    <value>What you've changed in Termyn on this Mac, newest first.</value>
+    <comment>Under the History window's title.</comment>
+  </data>
+  <data name="HistoryEmpty" xml:space="preserve">
+    <value>Nothing yet.</value>
+    <comment>In the History window when nothing has been done.</comment>
+  </data>
+  <data name="HistoryClear" xml:space="preserve">
+    <value>Clear History</value>
+    <comment>Button that empties the History window's list.</comment>
+  </data>
+  <data name="SettingsTitle" xml:space="preserve">
+    <value>Settings</value>
+    <comment>Title of the Settings window.</comment>
+  </data>
+  <data name="SettingsSync" xml:space="preserve">
+    <value>Sync</value>
+    <comment>Settings tab for how often Termyn syncs with Todoist.</comment>
+  </data>
+  <data name="SettingsSyncLabel" xml:space="preserve">
+    <value>Sync with Todoist:</value>
+    <comment>Label before the choice of syncing automatically or only when asked.</comment>
+  </data>
+  <data name="SyncAutomatically" xml:space="preserve">
+    <value>Automatically</value>
+    <comment>Choice: Termyn syncs on its own, on a timer, and after each change.</comment>
+  </data>
+  <data name="SyncManually" xml:space="preserve">
+    <value>Only after a change, or when asked</value>
+    <comment>Choice: no timer; Termyn syncs after a change and when Sync Now is chosen.</comment>
+  </data>
+  <data name="SyncEvery" xml:space="preserve">
+    <value>Every:</value>
+    <comment>Label before the number of seconds between automatic syncs.</comment>
+  </data>
+  <data name="SyncSeconds" xml:space="preserve">
+    <value>seconds</value>
+    <comment>After the number of seconds between automatic syncs.</comment>
+  </data>
+  <data name="SyncAtNextStart" xml:space="preserve">
+    <value>Changes here take effect the next time Termyn starts.</value>
+    <comment>Under the sync settings.</comment>
+  </data>
+  <data name="SettingsNotSaved" xml:space="preserve">
+    <value>The settings couldn't be saved. They'll be back as they were next time.</value>
+    <comment>Under the settings when the file couldn't be written.</comment>
+  </data>
+  <data name="SignOutConfirm" xml:space="preserve">
+    <value>Sign Out</value>
+    <comment>The alert's button that signs out.</comment>
+  </data>
+  <data name="SignOutFailed" xml:space="preserve">
+    <value>Termyn couldn't sign out, so the account is still signed in.</value>
+    <comment>Said when signing out couldn't finish.</comment>
+  </data>
+  <data name="UpdatesOpen" xml:space="preserve">
+    <value>Open Release Page</value>
+    <comment>The update alert's button that opens the release's page.</comment>
+  </data>
+  <data name="UpdatesLater" xml:space="preserve">
+    <value>Not Now</value>
+    <comment>The update alert's button that closes it.</comment>
+  </data>
+  <data name="UpdatesOpenFailed" xml:space="preserve">
+    <value>Couldn't open the release page.</value>
+    <comment>Said when the browser couldn't be asked to open the release page.</comment>
+  </data>
 </root>

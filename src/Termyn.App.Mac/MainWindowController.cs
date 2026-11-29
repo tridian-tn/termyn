@@ -288,8 +288,26 @@ internal sealed class MainWindowController : NSWindowController
             case AppCommand.Reconnect:
                 Reconnect();
                 break;
+
+            // The app's rather than the window's, so sent the way their menu items send them, to
+            // be answered at the end of the responder chain.
+            case AppCommand.Settings:
+                AppAction(MainMenu.ShowSettings);
+                break;
+
+            case AppCommand.CheckForUpdates:
+                AppAction(MainMenu.CheckForUpdates);
+                break;
+
+            case AppCommand.SignOut:
+                AppAction(MainMenu.SignOut);
+                break;
         }
     }
+
+    /// <summary>Sends a menu action down the responder chain from this window, as its item would.</summary>
+    private void AppAction(string action)
+        => NSApplication.SharedApplication.SendAction(new ObjCRuntime.Selector(action), null, this);
 
     /// <summary>
     /// Shows finished tasks in the list, or hides them, saying so while they're fetched.

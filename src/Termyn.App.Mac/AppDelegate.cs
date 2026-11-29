@@ -1,6 +1,7 @@
 using System.Reflection;
 using Termyn.Core.Api;
 using Termyn.Core.Capture;
+using Termyn.Core.History;
 using Termyn.Core.Logging;
 using Termyn.Core.Platform;
 using Termyn.Core.Settings;
@@ -17,8 +18,11 @@ namespace Termyn.App.Mac;
 /// </summary>
 /// <remarks>
 /// The same sequence as <c>RunSession</c> in the Windows app's <c>Program</c>, less what the Mac app
-/// doesn't do yet: no tray, hotkey or auto-start, no attachments or history, no signing out. macOS
-/// keeps one copy of an app running by itself, so there's no single-instance lock either.
+/// doesn't do yet: no tray, hotkey or auto-start, and no attachments. macOS keeps one copy of an
+/// app running by itself, so there's no single-instance lock either.
+///
+/// It also answers what's the app's rather than a window's — Settings, Check for Updates, Sign Out
+/// and History — at the end of the responder chain, where they're reached with any window in front.
 /// </remarks>
 [Register("AppDelegate")]
 public sealed class AppDelegate : NSApplicationDelegate
@@ -37,6 +41,13 @@ public sealed class AppDelegate : NSApplicationDelegate
     private AuthPresenter? _auth;
     private NSWindow? _tokenWindow;
     private MainWindowController? _mainWindow;
+    private SqliteHistoryStore? _history;
+    private SettingsController? _settingsWindow;
+    private HistoryController? _historyWindow;
+    private GitHubReleaseCheck? _updates;
+
+    /// <summary>Set while an update check is on its way, so a second isn't started over it.</summary>
+    private bool _checking;
 
     public override void DidFinishLaunching(NSNotification notification)
     {
@@ -55,6 +66,15 @@ public sealed class AppDelegate : NSApplicationDelegate
 
         _store = new SqliteSnapshotStore(Path.Combine(paths.CacheDirectory, "cache.db"));
 
+        // Its own file beside the cache rather than a table in it, as on Windows: the cache is
+        // thrown away whenever it can't be read, and what the user did has no business going with
+        // it. It does go with the account, which the presenter sees to.
+        _history = new SqliteHistoryStore(Path.Combine(paths.CacheDirectory, "history.db"));
+
+        // The same client as the API's. The token rides on each Todoist request rather than on the
+        // client, so nothing of the account's goes to GitHub with this.
+        _updates = new GitHubReleaseCheck(_http);
+
         _engine = new SyncEngine(api, _store, secrets, log: _log);
         _engine.Load();
 
@@ -70,10 +90,10 @@ public sealed class AppDelegate : NSApplicationDelegate
         _auth = new AuthPresenter(api, secrets);
         if (!_auth.HasStoredToken && !_engine.AwaitingToken)
         {
-            var asking = new TokenController(_auth, _log, reconnecting: false);
-            asking.Connected += OpenMainWindow;
-            _tokenWindow = asking.InWindow();
-            _tokenWindow.MakeKeyAndOrderFront(this);
+            // A first run should find the history empty. It isn't if a rejected token kept it for an
+            // account whose cache has since gone, and the token about to be given could be anybody's.
+            ForgetHistory();
+            AskForToken();
         }
         else
         {
@@ -110,11 +130,19 @@ public sealed class AppDelegate : NSApplicationDelegate
 
         // The loop's wait says nothing about the first sync, which the window started. One still
         // writing to the cache keeps it open: the process closes it on the way out, which is safer
-        // than closing it under the write.
-        if (_presenter is null || WaitForSyncs(_presenter, TimeSpan.FromSeconds(5)))
+        // than closing it under the write. The history goes the same way.
+        if (_presenter is null || AccountChange.WaitForSyncs(_presenter, TimeSpan.FromSeconds(5)))
+        {
+            // The run still being added to is only in memory until now, so this is what stops the
+            // last thing done going unrecorded.
+            _presenter?.History.Dispose();
+            _history?.Dispose();
             _store?.Dispose();
+        }
         else
-            _log.Warn("A sync was still running at quit. The cache was left for the process to close.");
+        {
+            _log.Warn("A sync was still running at quit. The cache and history were left for the process to close.");
+        }
 
         _http.Dispose();
     }
@@ -125,7 +153,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         var engine = _engine!;
 
         // The status line names the undo key, so it's told how a Mac writes one.
-        _presenter = new MainPresenter(engine, new QuickAddParser(new SystemClock()), log: _log, shortcutText: MacShortcuts.Text);
+        _presenter = new MainPresenter(engine, new QuickAddParser(new SystemClock()), history: _history, log: _log, shortcutText: MacShortcuts.Text);
         _presenter.RestoreCollapsed(_settings.View.CollapsedTasks);
         _presenter.SetGroupBySection(_settings.View.GroupBySection);
 
@@ -154,15 +182,10 @@ public sealed class AppDelegate : NSApplicationDelegate
     private void SwitchAccount(TokenCheck next)
     {
         var leaving = _mainWindow!;
-        leaving.Stop();
-        _engine!.Queued -= _scheduler!.NotifyWrite;
-        _scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
-        // The loop's wait says nothing about the first sync, which the window started, and the
-        // switch wipes the cache that sync writes to. One that won't finish leaves everything as it
-        // is, and the app goes, as Windows does: carrying on would put a second sync on the account
-        // beside it.
-        if (!WaitForSyncs(_presenter!, TimeSpan.FromSeconds(15)))
+        // A sync that won't finish leaves everything as it is, and the app goes, as Windows does:
+        // carrying on would put a second sync on the account beside it.
+        if (!AccountChange.Stop(leaving, _engine!, _scheduler!, _presenter!, TimeSpan.FromSeconds(15)))
         {
             _log.Error("Switching account couldn't finish: a sync was still running, so the last account is still held.");
             new NSAlert
@@ -195,36 +218,240 @@ public sealed class AppDelegate : NSApplicationDelegate
         }
 
         // The last account's view, folds and labels mean nothing to the next one.
-        _settings = _settings with { View = _settings.View.WithoutAccount() };
-        _settingsStore?.Save(_settings);
+        ForgetAccountView();
+        LetGoOfSession();
 
         OpenMainWindow();
         leaving.Close();
     }
 
-    /// <summary>
-    /// Waits for the presenter's syncs to finish, keeping the main run loop turning meanwhile.
-    /// </summary>
-    /// <remarks>
-    /// The window's first sync was started on the main thread, so what's left of it comes back to
-    /// the main thread to run. Blocked outright, the wait could only ever time out.
-    /// </remarks>
-    /// <param name="presenter">The presenter whose syncs to wait for</param>
-    /// <param name="timeout">How long to wait at most</param>
-    /// <returns>False when one was still running at the end of it</returns>
-    private static bool WaitForSyncs(MainPresenter presenter, TimeSpan timeout)
+    // ---- What's the app's rather than a window's ---------------------------------------------------
+
+    [Export(MainMenu.ShowSettings)]
+    private void ShowSettings(NSObject sender)
     {
-        var waited = System.Diagnostics.Stopwatch.StartNew();
+        // Kept, as a Mac's settings window is: shown again where it was, on the pane it was on.
+        _settingsWindow ??= new SettingsController(() => _settings, KeepSettings);
+        _settingsWindow.ShowWindow(this);
+        _settingsWindow.Window.MakeKeyAndOrderFront(this);
+    }
 
-        while (!presenter.WaitForSyncs(TimeSpan.FromMilliseconds(50)))
+    /// <summary>Writes settings the Settings window has changed, and holds them only if they were.</summary>
+    /// <returns>False when the file couldn't be written, so the window can say so</returns>
+    private bool KeepSettings(AppSettings changed)
+    {
+        if (_settingsStore?.Save(changed) != true)
         {
-            if (waited.Elapsed >= timeout)
-                return false;
-
-            NSRunLoop.Current.RunUntil(NSDate.FromTimeIntervalSinceNow(0.05));
+            _log.Warn("The settings couldn't be saved.");
+            return false;
         }
 
+        _settings = changed;
         return true;
+    }
+
+    [Export(MainMenu.ShowHistory)]
+    private void ShowHistory(NSObject sender)
+    {
+        if (_presenter is null)
+            return;
+
+        _historyWindow ??= new HistoryController(_presenter.History);
+        _historyWindow.ShowWindow(this);
+        _historyWindow.Window.MakeKeyAndOrderFront(this);
+    }
+
+    /// <summary>
+    /// Asks GitHub whether a newer Termyn has been released, and offers its page if one has.
+    /// </summary>
+    /// <remarks>
+    /// Asked for, never on its own, and it sends nothing about the account: a plain request for a
+    /// version number, as on Windows. Not knowing is an answer like any other, and is said as one.
+    /// </remarks>
+    [Export(MainMenu.CheckForUpdates)]
+    private async void CheckForUpdates(NSObject sender)
+    {
+        if (_checking || _updates is null)
+            return;
+
+        _checking = true;
+        try
+        {
+            var running = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0);
+            var advice = (await _updates.LatestAsync()).Advise(running);
+
+            var opened = AccountChange.UpdateAlert(advice).RunModal() == (nint)(long)NSAlertButtonReturn.First;
+
+            if (opened && advice.OpenUrl is { } url && !NSWorkspace.SharedWorkspace.OpenUrl(new NSUrl(url)))
+                new NSAlert { MessageText = Strings.UpdatesOpenFailed }.RunModal();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Warn("The update check couldn't be made.", ex);
+        }
+        finally
+        {
+            _checking = false;
+        }
+    }
+
+    /// <summary>
+    /// Asks, over the window, whether to sign out, in the presenter's words, which say what goes
+    /// and what hasn't reached Todoist yet.
+    /// </summary>
+    [Export(MainMenu.SignOut)]
+    private void SignOutClicked(NSObject sender)
+    {
+        if (_presenter is not { } presenter || _mainWindow is not { } window)
+            return;
+
+        var (title, detail) = SplitQuestion(presenter.SignOutQuestion());
+        var alert = new NSAlert
+        {
+            AlertStyle = NSAlertStyle.Warning,
+            MessageText = title,
+            InformativeText = detail,
+        };
+
+        // Cancel is the one Return presses: this forgets the account on this Mac.
+        var go = alert.AddButton(Strings.SignOutConfirm);
+        go.HasDestructiveAction = true;
+        go.KeyEquivalent = string.Empty;
+        alert.AddButton(Strings.Cancel).KeyEquivalent = "\r";
+
+        alert.BeginSheetForResponse(window.Window, response =>
+        {
+            if (response == (nint)(long)NSAlertButtonReturn.First)
+                SignOut();
+        });
+    }
+
+    /// <summary>
+    /// The sign-out question as an alert lays it out: its first line as the question, and the rest
+    /// under it.
+    /// </summary>
+    /// <param name="question">The presenter's question, its parts a blank line apart</param>
+    public static (string Title, string Detail) SplitQuestion(string question)
+    {
+        var at = question.IndexOf("\n\n", StringComparison.Ordinal);
+        return at < 0 ? (question, string.Empty) : (question[..at], question[(at + 2)..]);
+    }
+
+    /// <summary>
+    /// Forgets the account on this Mac and goes back to asking for a token, as a first start does.
+    /// </summary>
+    /// <remarks>
+    /// The account switch's sequence without the next account: the sync loop stopped first, so
+    /// nothing syncs on the token while it goes, and a sync that won't finish leaves everything as it
+    /// is and closes the app rather than wipe the cache under it. The window goes once the token
+    /// window is up, since closing the last window quits.
+    /// </remarks>
+    private void SignOut()
+    {
+        var leaving = _mainWindow!;
+
+        if (!AccountChange.Stop(leaving, _engine!, _scheduler!, _presenter!, TimeSpan.FromSeconds(15)))
+        {
+            _log.Error("Signing out couldn't finish: a sync was still running, so the account is still signed in.");
+            new NSAlert
+            {
+                AlertStyle = NSAlertStyle.Warning,
+                MessageText = Strings.SignOutFailed,
+                InformativeText = Strings.SyncStillRunning,
+            }.RunModal();
+
+            NSApplication.SharedApplication.Terminate(this);
+            return;
+        }
+
+        try
+        {
+            _presenter!.SignOut();
+            _log.Info("Signed out. The token, the cache, the queue and the history are gone.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The engine lets go of the token only once the cache is empty, so this leaves the
+            // account signed in over what it held, and the window opens on it again.
+            _log.Error("Signing out couldn't finish, so the account is still signed in.", ex);
+            new NSAlert
+            {
+                AlertStyle = NSAlertStyle.Warning,
+                MessageText = Strings.SignOutFailed,
+                InformativeText = ex.Message,
+            }.RunModal();
+
+            // A presenter of its own, so the old one's history lets go of the file and the window
+            // showing it goes with it, rather than staying on a session that's ended.
+            LetGoOfSession();
+            OpenMainWindow();
+            leaving.Close();
+            return;
+        }
+
+        ForgetAccountView();
+        LetGoOfSession();
+        _presenter = null;
+        _scheduler = null;
+        _mainWindow = null;
+
+        AskForToken();
+        leaving.Close();
+    }
+
+    [Export("validateMenuItem:")]
+    private bool ValidateMenuItem(NSMenuItem item) => item.Action?.Name switch
+    {
+        MainMenu.CheckForUpdates => !_checking,
+        MainMenu.SignOut or MainMenu.ShowHistory => _presenter is not null && _mainWindow is not null,
+        _ => true,
+    };
+
+    /// <summary>Opens the window that asks for a token, which opens the main window once it has one.</summary>
+    private void AskForToken()
+    {
+        var asking = new TokenController(_auth!, _log, reconnecting: false);
+        asking.Connected += OpenMainWindow;
+        _tokenWindow = asking.InWindow();
+        _tokenWindow.MakeKeyAndOrderFront(this);
+    }
+
+    /// <summary>Lets go of the last account's view, folds and labels in the settings.</summary>
+    private void ForgetAccountView()
+    {
+        _settings = _settings with { View = _settings.View.WithoutAccount() };
+        _settingsStore?.Save(_settings);
+    }
+
+    /// <summary>
+    /// Lets go of the presenter that's ending: its history writes what it holds, and the History
+    /// window, which was showing it, closes.
+    /// </summary>
+    /// <remarks>
+    /// Before a new presenter's made, whether the account went or not. One that failed to sign out
+    /// opens a window of its own over the same account, and a History window left on the old
+    /// presenter would never show anything done after.
+    /// </remarks>
+    private void LetGoOfSession()
+    {
+        _presenter?.History.Dispose();
+
+        _historyWindow?.Close();
+        _historyWindow?.Dispose();
+        _historyWindow = null;
+    }
+
+    /// <summary>Empties the history file, which isn't a reason to stop starting if it can't be.</summary>
+    private void ForgetHistory()
+    {
+        try
+        {
+            _history?.Clear();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Warn("The history left from before couldn't be cleared.", ex);
+        }
     }
 
     /// <summary>The running version, as a release tag is written.</summary>

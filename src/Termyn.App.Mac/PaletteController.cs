@@ -9,9 +9,9 @@ namespace Termyn.App.Mac;
 /// </summary>
 /// <remarks>
 /// What it lists, and in what order for what's typed, is the presenter's — the same palette the
-/// Windows window shows. Only the actions this window can carry out are kept: Settings, the update
-/// check and Sign Out aren't on the Mac yet, and listing them would only offer something that does
-/// nothing. What's chosen is handed back to the window, which does it the way its menus would.
+/// Windows window shows. Only the actions the Mac can carry out are kept, so one the presenter
+/// gains before the Mac has it isn't offered to do nothing. What's chosen is handed back to the
+/// window, which does it the way its menus would.
 /// </remarks>
 /// <param name="entries">The palette's entries for what's been typed</param>
 /// <param name="chosen">Told what was chosen, once the palette has closed</param>
@@ -33,6 +33,9 @@ internal sealed class PaletteController(Func<string, IReadOnlyList<PaletteEntry>
         AppCommand.Redo,
         AppCommand.About,
         AppCommand.Reconnect,
+        AppCommand.Settings,
+        AppCommand.CheckForUpdates,
+        AppCommand.SignOut,
     };
 
     private IReadOnlyList<PaletteEntry> _shown = [];

@@ -11,7 +11,7 @@ public class FindAndPaletteTests
     // ---- The palette -----------------------------------------------------------------------------
 
     [AppKitFact]
-    public void The_palette_lists_every_place_and_only_the_actions_this_window_can_do()
+    public void The_palette_lists_every_place_and_the_actions_the_Mac_has()
     {
         var presenter = FakeAccount.Presenter();
 
@@ -20,7 +20,8 @@ public class FindAndPaletteTests
         Assert.Contains(listed, e => e.Kind == PaletteKind.SmartView);
         Assert.Contains(listed, e => e.Kind == PaletteKind.Project && e.Label == "Work");
         Assert.Contains(listed, e => e.Command == AppCommand.ToggleCompleted);
-        Assert.DoesNotContain(listed, e => e.Command is AppCommand.Settings or AppCommand.CheckForUpdates or AppCommand.SignOut);
+        Assert.Contains(listed, e => e.Command == AppCommand.Settings);
+        Assert.Contains(listed, e => e.Command == AppCommand.SignOut);
     }
 
     [AppKitFact]
@@ -28,7 +29,7 @@ public class FindAndPaletteTests
     {
         // The presenter adding an action shouldn't quietly leave the Mac's palette short of it: it
         // has to be listed as one the window runs, or as one it doesn't have yet.
-        AppCommand[] notOnTheMacYet = [AppCommand.Settings, AppCommand.CheckForUpdates, AppCommand.SignOut];
+        AppCommand[] notOnTheMacYet = [];
         var actions = FakeAccount.Presenter().Palette(string.Empty)
             .Where(e => e.Kind == PaletteKind.Action)
             .Select(e => e.Command)
