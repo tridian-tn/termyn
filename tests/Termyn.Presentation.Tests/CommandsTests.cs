@@ -362,6 +362,19 @@ public class CommandsTests
     }
 
     [Fact]
+    public void The_inbox_cant_be_renamed_or_deleted_but_can_be_starred()
+    {
+        // Todoist refuses both, and the delete took every Inbox task off the list until it did.
+        var inbox = new CommandContext(Selection: Node(SidebarKind.Project) with { IsInbox = true });
+
+        Assert.False(State(AppCommand.RenameSelection, inbox).Enabled);
+        Assert.False(State(AppCommand.DeleteSelection, inbox).Enabled);
+        Assert.Equal("Delete project", State(AppCommand.DeleteSelection, inbox).Label);
+        Assert.True(State(AppCommand.ToggleFavourite, inbox).Enabled);
+        Assert.True(State(AppCommand.NewSection, inbox).Enabled);
+    }
+
+    [Fact]
     public void A_section_can_be_renamed_but_has_no_star()
     {
         var section = new CommandContext(Selection: Node(SidebarKind.Section));

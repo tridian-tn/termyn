@@ -579,9 +579,12 @@ public static class Commands
         //
         // A whole phrase for each kind rather than one with the noun dropped in, since a language
         // that changes the noun's ending or article with the verb couldn't translate the pattern.
+        //
+        // Not over the Inbox either, which Todoist won't rename or delete: offered, the delete took
+        // every Inbox task off the list until the server's refusal put them back.
         CommandState Selection(string project, string section, string label) => context.Selection?.Kind switch
         {
-            SidebarKind.Project => new(project, true),
+            SidebarKind.Project => new(project, context.Selection is not { IsInbox: true }),
             SidebarKind.Section => new(section, true),
             SidebarKind.Label => new(label, true),
             _ => new(project, false),
