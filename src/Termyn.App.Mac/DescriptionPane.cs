@@ -353,11 +353,28 @@ internal sealed class DescriptionPane : NSViewController
         }
     }
 
-    /// <summary>Puts the rendering back, saving what was written.</summary>
+    /// <summary>Puts the rendering back, saving what was written, with the keyboard in it.</summary>
     public void EndWriting()
     {
         Save();
         SetWriting(false, focus: true);
+    }
+
+    /// <summary>
+    /// Puts the rendering back, saving what was written, and leaves the keyboard where it's gone:
+    /// for the keyboard leaving the markdown, and the pane being put away.
+    /// </summary>
+    /// <remarks>
+    /// Then takes what a sync brought while the writing held it off, now nothing's being typed.
+    /// </remarks>
+    public void StopWriting()
+    {
+        Save();
+
+        if (_isWriting)
+            SetWriting(false, focus: false);
+
+        Refresh();
     }
 
     private void SetWriting(bool writing, bool focus)
@@ -404,7 +421,8 @@ internal sealed class DescriptionPane : NSViewController
         if (_presenter.ReconnectNeeded)
             return;
 
-        // One the pane moved on from while there was no token to write it with.
+        // A description held for a task or project the pane moved on from while there was no
+        // token to write it with.
         if (_held is { } held)
         {
             _held = null;
@@ -470,8 +488,9 @@ internal sealed class DescriptionPane : NSViewController
             {
                 owner._draft.Editing = false;
 
-                // The keyboard going elsewhere is the end of a stretch of writing.
-                owner.Save();
+                // The keyboard going elsewhere is the end of a stretch of writing: saved, and the
+                // rendering put back, as Esc does, with anything a sync brought meanwhile.
+                owner.StopWriting();
             }
 
             return resigned;

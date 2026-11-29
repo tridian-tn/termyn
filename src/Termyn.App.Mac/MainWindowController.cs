@@ -692,9 +692,12 @@ internal sealed class MainWindowController : NSWindowController
     /// </summary>
     private void PutDescriptionAway()
     {
-        _description.Save();
         if (Window.FirstResponder is NSView focused && focused.IsDescendantOf(_description.View))
             Window.MakeFirstResponder(_tasks.FocusView);
+
+        // Back to the rendering whether or not it had the keyboard, so it's what's shown when the
+        // pane comes back.
+        _description.StopWriting();
     }
 
     /// <summary>The view that has the keyboard when the list does, for a test.</summary>

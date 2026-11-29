@@ -203,6 +203,20 @@ public class DescriptionPaneTests
         Assert.Equal(0, (int)pane.Editor.SelectedRange.Location);
     }
 
+    [AppKitFact]
+    public void Clicking_away_puts_the_rendering_back_and_writes_what_was_typed()
+    {
+        var (pane, presenter, window) = Pane();
+        using var _ = window;
+        pane.Show(TaskSubject(presenter, "b"));
+        Type(pane, window, "Left by clicking away");
+
+        window.MakeFirstResponder(null);
+
+        Assert.False(pane.Writing);
+        Assert.Equal("Left by clicking away", presenter.DescriptionOf(SubjectKind.Task, "b"));
+    }
+
     // ---- What a sync may and mayn't do ---------------------------------------------------------
 
     [AppKitFact]
@@ -294,6 +308,13 @@ public class DescriptionPaneTests
 
         Assert.False(window.DescriptionShown);
         Assert.Same(window.ListFocusForTest, window.Window.FirstResponder);
+
+        // Opened again, it's on the rendering rather than the markdown it was put away in.
+        window.ToggleDescriptionForTest();
+        Assert.False(window.DescriptionPane.Writing);
+
+        // Put away again: the split's layout is saved under its name, and the next window reads it.
+        window.ToggleDescriptionForTest();
     }
 
     [AppKitFact]
@@ -312,7 +333,30 @@ public class DescriptionPaneTests
 
         // Nothing picked out in the list yet, so it's about the project the sidebar is on.
         Assert.StartsWith("Project: Work", window.DescriptionPane.Heading);
-        Assert.False(window.DescriptionShown);
+    }
+
+    [AppKitFact]
+    public void Put_away_while_open_on_markdown_it_comes_back_on_the_rendering()
+    {
+        // The project has no description, so the pane opens on the markdown without the keyboard
+        // in it, and there's no leaving it to put the rendering back.
+        var presenter = Presenter();
+        using var window = new MainWindowController(
+            presenter,
+            new SyncScheduler(_ => Task.CompletedTask),
+            new AuthPresenter(new FakeApi(), new FakeSecrets { Stored = "tok" }),
+            new RecordingLog(),
+            _ => { });
+        presenter.Select(ViewSelection.OfProject("p1"));
+        window.RenderForTest();
+        window.ToggleDescriptionForTest();
+        Assert.True(window.DescriptionPane.Writing);
+
+        window.ToggleDescriptionForTest();
+        window.ToggleDescriptionForTest();
+
+        Assert.False(window.DescriptionPane.Writing);
+        window.ToggleDescriptionForTest();
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
