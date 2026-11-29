@@ -21,6 +21,15 @@ internal static class MainMenu
     public const string Reconnect = "reconnect:";
     public const string NewProject = "newProject:";
     public const string NewSection = "newSection:";
+    public const string Find = "findTasks:";
+    public const string Palette = "openPalette:";
+    public const string ShowCompleted = "showCompleted:";
+    public const string PreviousView = "previousView:";
+    public const string NextView = "nextView:";
+
+    /// <summary>The ↑ and ↓ keys as a menu item's key equivalent spells them.</summary>
+    private const string Up = "\uF700";
+    private const string Down = "\uF701";
 
     public static NSMenu Build()
     {
@@ -56,11 +65,11 @@ internal static class MainMenu
         var newTask = Item(Strings.MenuNewTask, TaskMenu.Action, "n");
         newTask.Tag = (int)Presentation.AppCommand.NewTask;
 
-        // ⇧⌘N for a project, as Reminders has it for a new list and Finder for a new folder: the
-        // thing that holds the things ⌘N makes. A section has no key; it's on the sidebar's menu.
+        // ⌥⌘N for a project. ⇧⌘N, Reminders' key for a new list, is New Sub-task's here: it was
+        // the Task menu's first. A section has no key; it's on the sidebar's menu.
         Add(bar, Strings.MenuFile,
             newTask,
-            Item(Strings.MenuNewProject, NewProject, "n", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask),
+            Item(Strings.MenuNewProject, NewProject, "n", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.AlternateKeyMask),
             Item(Strings.MenuNewSection, NewSection),
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuClose, "performClose:", "w"));
@@ -72,7 +81,13 @@ internal static class MainMenu
             Item(Strings.MenuCut, "cut:", "x"),
             Item(Strings.MenuCopy, "copy:", "c"),
             Item(Strings.MenuPaste, "paste:", "v"),
-            Item(Strings.MenuSelectAll, "selectAll:", "a"));
+            Item(Strings.MenuSelectAll, "selectAll:", "a"),
+            NSMenuItem.SeparatorItem,
+            new NSMenuItem(Strings.MenuFind) { Submenu = FindMenu() },
+
+            // ⌘K, as the command menus of Slack, Linear and Raycast have it. ⇧⌘P, the other one
+            // such palettes take, is Page Setup on a Mac.
+            Item(Strings.MenuCommandPalette, Palette, "k"));
 
         // ⌘1–3 for the views, as Mail and Reminders number theirs, and ⌃⌘S for the sidebar, which
         // is the shortcut every sidebar on macOS answers to. AppKit retitles the sidebar item Hide
@@ -87,6 +102,12 @@ internal static class MainMenu
             Item(Strings.MenuToday, ShowToday, "1"),
             Item(Strings.MenuUpcoming, ShowUpcoming, "2"),
             Item(Strings.MenuInbox, ShowInbox, "3"),
+
+            // The sidebar's rows a step at a time, under the three it numbers. ⌃⌘ for the
+            // sidebar's modifiers, as As List and As Table have: ⌥⌘↑ and ⌥⌘↓ move a task, and ⌘[
+            // and ⌘] indent one.
+            Item(Strings.MenuPreviousView, PreviousView, Up, NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
+            Item(Strings.MenuNextView, NextView, Down, NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuAsList, ViewMenus.ShowAsList, "1", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
             Item(Strings.MenuAsTable, ViewMenus.ShowAsTable, "2", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
@@ -94,6 +115,9 @@ internal static class MainMenu
             new NSMenuItem(Strings.MenuSortBy) { Submenu = ViewMenus.SortByMenu(Strings.MenuSortBy) },
             new NSMenuItem(Strings.MenuColumns) { Submenu = ViewMenus.ColumnsMenu(Strings.MenuColumns) },
             Item(Strings.MenuGroupBySection, ViewMenus.GroupBySection, "0", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
+
+            // ⇧⌘H, Reminders' key for its own Show Completed. ⌘H alone hides the app.
+            Item(Strings.MenuShowCompleted, ShowCompleted, "h", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask),
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuExpandAll, ViewMenus.ExpandAll),
             Item(Strings.MenuCollapseAll, ViewMenus.CollapseAll),
@@ -128,6 +152,14 @@ internal static class MainMenu
             menu.AddItem(item);
 
         bar.AddItem(new NSMenuItem(title) { Submenu = menu });
+        return menu;
+    }
+
+    /// <summary>Edit ▸ Find, as every Mac app has it, with only the one thing in it so far.</summary>
+    private static NSMenu FindMenu()
+    {
+        var menu = new NSMenu(Strings.MenuFind);
+        menu.AddItem(Item(Strings.MenuFindEllipsis, Find, "f"));
         return menu;
     }
 

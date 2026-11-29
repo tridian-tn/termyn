@@ -28,6 +28,7 @@ internal sealed class MainWindowController : NSWindowController
     private const string SyncItemId = "Sync";
     private const string StyleItemId = "ViewStyle";
     private const string SortItemId = "Sort";
+    private const string SearchItemId = "Search";
 
     /// <summary>What the toolbar's list-or-table control sends when one of its two is chosen.</summary>
     private const string StyleChosen = "styleChosen:";
@@ -41,6 +42,7 @@ internal sealed class MainWindowController : NSWindowController
     private readonly SidebarCommands _edits;
     private readonly SidebarController _sidebar;
     private readonly TaskListController _tasks;
+    private readonly SearchSync _search;
     private readonly Toolbar _toolbar;
     private readonly CancellationTokenSource _cts = new();
 
@@ -83,7 +85,8 @@ internal sealed class MainWindowController : NSWindowController
             Confirm = Confirm,
             AskName = AskName,
         };
-        _sidebar = new SidebarController(key => _presenter.SelectByKey(key), _commands, _edits);
+        _search = new SearchSync(presenter, _commands.Guarded);
+        _sidebar = new SidebarController(key => OpenView(() => _presenter.SelectByKey(key)), _commands, _edits);
         _tasks = new TaskListController(_commands);
 
         var split = new NSSplitViewController();
@@ -94,7 +97,7 @@ internal sealed class MainWindowController : NSWindowController
         split.AddSplitViewItem(NSSplitViewItem.FromViewController(_tasks));
         split.SplitView.AutosaveName = "MainSplit";
 
-        _toolbar = new Toolbar(() => _tasks.Style);
+        _toolbar = new Toolbar(() => _tasks.Style, _search.Field);
         var window = Window;
         window.ContentViewController = split;
         window.MinSize = new CGSize(600, 380);
@@ -178,13 +181,13 @@ internal sealed class MainWindowController : NSWindowController
     private void RunTaskCommand(NSMenuItem sender) => _commands.Run(TaskMenu.CommandOf(sender), _tasks.SelectedId);
 
     [Export(MainMenu.ShowToday)]
-    private void ShowToday(NSObject sender) => _presenter.Select(ViewSelection.Of(SmartView.Today));
+    private void ShowToday(NSObject sender) => OpenView(() => _presenter.Select(ViewSelection.Of(SmartView.Today)));
 
     [Export(MainMenu.ShowUpcoming)]
-    private void ShowUpcoming(NSObject sender) => _presenter.Select(ViewSelection.Of(SmartView.Upcoming));
+    private void ShowUpcoming(NSObject sender) => OpenView(() => _presenter.Select(ViewSelection.Of(SmartView.Upcoming)));
 
     [Export(MainMenu.ShowInbox)]
-    private void ShowInbox(NSObject sender) => _presenter.Select(ViewSelection.Of(SmartView.Inbox));
+    private void ShowInbox(NSObject sender) => OpenView(() => _presenter.Select(ViewSelection.Of(SmartView.Inbox)));
 
     [Export(MainMenu.SyncNow)]
     private void SyncNow(NSObject sender) => _scheduler.RequestNow();
@@ -198,6 +201,153 @@ internal sealed class MainWindowController : NSWindowController
 
     [Export(MainMenu.NewProject)]
     private void NewProject(NSObject sender) => _edits.Run(AppCommand.NewProject, null);
+
+    /// <summary>
+    /// Puts the cursor in the toolbar's search field, showing the toolbar first if it's been hidden.
+    /// </summary>
+    [Export(MainMenu.Find)]
+    private void FindTasks(NSObject sender)
+    {
+        if (Window.Toolbar is { Visible: false } toolbar)
+            toolbar.Visible = true;
+
+        _toolbar.SearchItem?.BeginSearchInteraction();
+    }
+
+    /// <summary>
+    /// Opens a view, sending first any search still waiting on the typing to pause, so it's dropped
+    /// with the view it was over rather than landing on this one.
+    /// </summary>
+    private void OpenView(Action open)
+    {
+        _search.Flush();
+        open();
+    }
+
+    [Export(MainMenu.ShowCompleted)]
+    private void ShowCompletedClicked(NSObject sender) => ToggleCompleted();
+
+    [Export(MainMenu.PreviousView)]
+    private void PreviousView(NSObject sender) => OpenView(() => _presenter.SelectAdjacent(-1));
+
+    [Export(MainMenu.NextView)]
+    private void NextView(NSObject sender) => OpenView(() => _presenter.SelectAdjacent(1));
+
+    [Export(MainMenu.Palette)]
+    private void OpenPalette(NSObject sender) => OpenPalette();
+
+    /// <summary>Opens the palette over the list, as the new-task popover opens with no toolbar.</summary>
+    private void OpenPalette()
+    {
+        var content = new PaletteController(_presenter.Palette, RunPaletteEntry, ClosePopover);
+        Popover(content).Show(_tasks.View.Bounds, _tasks.View, NSRectEdge.MaxYEdge);
+    }
+
+    /// <summary>
+    /// Goes where a palette entry points, or does what it names, the same way the menus do it, so the
+    /// palette can't be the one place an action means something slightly different.
+    /// </summary>
+    internal void RunPaletteEntry(PaletteEntry entry)
+    {
+        if (entry.Selection is { } selection)
+        {
+            OpenView(() => _commands.Guarded(() => _presenter.Select(selection)));
+            Window.MakeFirstResponder(_tasks.FocusView);
+            return;
+        }
+
+        switch (entry.Command)
+        {
+            case AppCommand.NewTask:
+            case AppCommand.Undo:
+            case AppCommand.Redo:
+                _commands.Run(entry.Command, null);
+                break;
+
+            case AppCommand.NewProject:
+            case AppCommand.NewSection:
+                _edits.Run(entry.Command, _sidebar.SelectedNode);
+                break;
+
+            case AppCommand.SyncNow:
+                _scheduler.RequestNow();
+                break;
+
+            case AppCommand.ToggleCompleted:
+                ToggleCompleted();
+                break;
+
+            case AppCommand.GroupBySection:
+                ToggleGroupBySection(this);
+                break;
+
+            case AppCommand.About:
+                NSApplication.SharedApplication.OrderFrontStandardAboutPanel(this);
+                break;
+
+            case AppCommand.Reconnect:
+                Reconnect();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Shows finished tasks in the list, or hides them, saying so while they're fetched.
+    /// </summary>
+    /// <remarks>
+    /// The fetch is a round trip over months of history, so the subtitle says it's under way. Not
+    /// for a press that calls a fetch off, which isn't one starting; and "fetching" is taken down
+    /// again then, since the fetch called off says nothing more.
+    /// </remarks>
+    private async void ToggleCompleted()
+    {
+        // Held for as long as this fetch is out rather than said like a notice, which the next
+        // publish takes down: a sync landing halfway took it down with the tasks still to come.
+        var starting = !_presenter.ShowingCompleted && !_presenter.FetchingCompleted;
+        if (starting)
+        {
+            _fetches++;
+            RenderStatus();
+        }
+
+        try
+        {
+            // Not for a rate limit, which isn't a lost connection: the status already says Todoist
+            // asked to wait.
+            if (!await _presenter.ToggleCompletedAsync(_cts.Token) && _presenter.SyncStatus.State != SyncState.Paused)
+                Say(Strings.CompletedOffline);
+        }
+        catch (OperationCanceledException)
+        {
+            // The window closing, which has nothing left to say it in.
+        }
+        catch (TodoistAuthException)
+        {
+            // Said by the banner.
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Completed tasks couldn't be fetched.", ex);
+            Say(string.Format(CultureInfo.CurrentCulture, Strings.ChangeFailed, ex.Message));
+        }
+        finally
+        {
+            if (starting)
+            {
+                _fetches--;
+                RenderStatus();
+            }
+        }
+    }
+
+    /// <summary>
+    /// How many fetches of completed tasks are out, which the subtitle says while there are any. A
+    /// press that calls one off doesn't add one, and its own ends when the presenter lets it go.
+    /// </summary>
+    private int _fetches;
+
+    /// <summary>Whether the subtitle says completed tasks are being fetched, for a test.</summary>
+    internal bool SayingFetching => _fetches > 0;
 
     /// <summary>A section in whichever project the sidebar is on, wherever the focus is.</summary>
     [Export(MainMenu.NewSection)]
@@ -328,6 +478,12 @@ internal sealed class MainWindowController : NSWindowController
             case MainMenu.NewProject:
                 return _edits.State(AppCommand.NewProject, null).Enabled;
 
+            // Ticked while they're shown, as Reminders' own is.
+            case MainMenu.ShowCompleted:
+                var completed = _commands.State(AppCommand.ToggleCompleted, null);
+                item.State = completed.Checked ? NSCellStateValue.On : NSCellStateValue.Off;
+                return completed.Enabled;
+
             // Greyed unless the sidebar's on a project, which is where a section goes.
             case MainMenu.NewSection:
                 return _edits.State(AppCommand.NewSection, _sidebar.SelectedNode).Enabled;
@@ -441,6 +597,7 @@ internal sealed class MainWindowController : NSWindowController
     private void Render()
     {
         _sidebar.Render(_presenter.Sidebar, _presenter.SelectedKey);
+        _search.Render();
         _tasks.Render(_presenter.Rows, _presenter.LabelColours, _presenter.UnsupportedFilter, _presenter.Today, _presenter.Sort);
 
         // A fresh publish is the model moving on, so whatever was said about the last one has passed.
@@ -452,11 +609,17 @@ internal sealed class MainWindowController : NSWindowController
         Linger();
     }
 
+    /// <summary>The toolbar's search, for a test.</summary>
+    internal SearchSync Search => _search;
+
+    /// <summary>Puts up the presenter's rows and status, for a test that doesn't start the sync loop.</summary>
+    internal void RenderForTest() => Render();
+
     private void RenderStatus()
     {
         var crumbs = _presenter.Breadcrumbs;
         Window.Title = crumbs.Count > 0 ? crumbs[^1].Label : "Termyn";
-        Window.Subtitle = _notice ?? _presenter.Status;
+        Window.Subtitle = _notice ?? (_fetches > 0 ? Strings.CompletedFetching : _presenter.Status);
         RenderBanner();
     }
 
@@ -656,7 +819,7 @@ internal sealed class MainWindowController : NSWindowController
     /// The toolbar: the sidebar's own toggle over the sidebar; over the list, + to add a task, as
     /// Reminders has it, and Sync, either side of the separator that tracks the sidebar's edge.
     /// </summary>
-    private sealed class Toolbar(Func<TaskViewStyle> style) : NSToolbarDelegate
+    private sealed class Toolbar(Func<TaskViewStyle> style, NSSearchField search) : NSToolbarDelegate
     {
         private static readonly string[] Items =
         [
@@ -667,6 +830,7 @@ internal sealed class MainWindowController : NSWindowController
             SortItemId,
             SyncItemId,
             NewTaskItemId,
+            SearchItemId,
         ];
 
         /// <summary>The + item, once the toolbar has made it, for the new-task popover to point from.</summary>
@@ -674,6 +838,9 @@ internal sealed class MainWindowController : NSWindowController
 
         /// <summary>The list-or-table control, for the window to keep in step with the View menu.</summary>
         public NSToolbarItemGroup? StyleItem { get; private set; }
+
+        /// <summary>The search field, once the toolbar has made it, for ⌘F to put the cursor in.</summary>
+        public NSSearchToolbarItem? SearchItem { get; private set; }
 
         public override string[] AllowedItemIdentifiers(NSToolbar toolbar) => Items;
 
@@ -689,6 +856,17 @@ internal sealed class MainWindowController : NSWindowController
                 case NewTaskItemId:
                     NewTaskItem = Item(NewTaskItemId, "plus", Strings.MenuNewTask, Strings.NewTaskTip, NewTaskAction);
                     return NewTaskItem;
+
+                // At the far end, where Mail and Finder keep theirs. It collapses to a button when
+                // the window's narrow, as theirs do.
+                case SearchItemId:
+                    SearchItem = new NSSearchToolbarItem(SearchItemId)
+                    {
+                        Label = Strings.SearchPlaceholder,
+                        ToolTip = Strings.SearchTip,
+                        SearchField = search,
+                    };
+                    return SearchItem;
 
                 // A pair to choose between, in the order of the View menu's, as Finder's view
                 // control is.
