@@ -120,6 +120,7 @@ public sealed class AppDelegate : NSApplicationDelegate
                     SelectedKey = _presenter.SelectedKey,
                     CollapsedTasks = _presenter.CollapsedTasks,
                     GroupBySection = _presenter.GroupBySection,
+                    ShowDescription = _mainWindow?.DescriptionShown ?? _settings.View.ShowDescription,
                 },
             });
         }
@@ -164,7 +165,7 @@ public sealed class AppDelegate : NSApplicationDelegate
 
         _mainWindow = new MainWindowController(_presenter, _scheduler, _auth!, _log, SwitchAccount);
         _mainWindow.ShowWindow(this);
-        _mainWindow.Start(_settings.View.SelectedKey);
+        _mainWindow.Start(_settings.View.SelectedKey, _settings.View.ShowDescription);
         _tokenWindow?.Close();
         _tokenWindow = null;
     }

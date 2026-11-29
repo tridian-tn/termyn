@@ -860,4 +860,44 @@
     <value>Couldn't open the release page.</value>
     <comment>Said when the browser couldn't be asked to open the release page.</comment>
   </data>
+  <data name="MenuShowDescription" xml:space="preserve">
+    <value>Show Description</value>
+    <comment>View menu item that opens the description pane beside the list.</comment>
+  </data>
+  <data name="MenuHideDescription" xml:space="preserve">
+    <value>Hide Description</value>
+    <comment>View menu item that closes the description pane.</comment>
+  </data>
+  <data name="ToolbarDescription" xml:space="preserve">
+    <value>Description</value>
+    <comment>Label of the toolbar button that shows or hides the description pane.</comment>
+  </data>
+  <data name="ToolbarDescriptionTip" xml:space="preserve">
+    <value>Show or hide the description</value>
+    <comment>Tooltip on the toolbar button that shows or hides the description pane.</comment>
+  </data>
+  <data name="EditDescriptionTip" xml:space="preserve">
+    <value>Edit Description (Return)</value>
+    <comment>Tooltip on the pencil, over the rendered description.</comment>
+  </data>
+  <data name="PreviewDescriptionTip" xml:space="preserve">
+    <value>Done Editing (Esc)</value>
+    <comment>Tooltip on the pencil, over the markdown being written.</comment>
+  </data>
+  <data name="DescriptionReadOnly" xml:space="preserve">
+    <value>This description can't be edited here.</value>
+    <comment>In the description pane, over a finished task's empty description.</comment>
+  </data>
+  <data name="DescriptionNotKept" xml:space="preserve">
+    <value>Todoist keeps no description on the Inbox.</value>
+    <comment>In the description pane, over the Inbox.</comment>
+  </data>
+  <data name="DescriptionNothingSelected" xml:space="preserve">
+    <value>Select a task or a project to see its description.</value>
+    <comment>In the description pane when nothing with a description is selected.</comment>
+  </data>
+  <data name="DescriptionWriteHint" xml:space="preserve">
+    <value>No description. Press Return to write one.</value>
+    <comment>In the description pane over a task or project that has no description yet.</comment>
+  </data>
 </root>

@@ -29,6 +29,10 @@ internal sealed class MainWindowController : NSWindowController
     private const string StyleItemId = "ViewStyle";
     private const string SortItemId = "Sort";
     private const string SearchItemId = "Search";
+    private const string DescriptionItemId = "Description";
+
+    /// <summary>What shows and hides the description pane, from the View menu and the toolbar.</summary>
+    public const string ToggleDescription = "toggleDescription:";
 
     /// <summary>What the toolbar's list-or-table control sends when one of its two is chosen.</summary>
     private const string StyleChosen = "styleChosen:";
@@ -43,6 +47,8 @@ internal sealed class MainWindowController : NSWindowController
     private readonly SidebarController _sidebar;
     private readonly TaskListController _tasks;
     private readonly SearchSync _search;
+    private readonly DescriptionPane _description;
+    private readonly NSSplitViewItem _descriptionItem;
     private readonly Toolbar _toolbar;
     private readonly CancellationTokenSource _cts = new();
 
@@ -88,6 +94,10 @@ internal sealed class MainWindowController : NSWindowController
         _search = new SearchSync(presenter, _commands.Guarded);
         _sidebar = new SidebarController(key => OpenView(() => _presenter.SelectByKey(key)), _commands, _edits);
         _tasks = new TaskListController(_commands);
+        _description = new DescriptionPane(presenter, _commands.Guarded);
+
+        // The pane follows the task picked out as it's picked, not only at the next render.
+        _tasks.SelectionChanged = FollowSelection;
 
         var split = new NSSplitViewController();
         var sidebarItem = NSSplitViewItem.CreateSidebar(_sidebar);
@@ -95,6 +105,13 @@ internal sealed class MainWindowController : NSWindowController
         sidebarItem.MaximumThickness = 360;
         split.AddSplitViewItem(sidebarItem);
         split.AddSplitViewItem(NSSplitViewItem.FromViewController(_tasks));
+
+        // An inspector beside the list, as Mail and Notes keep theirs, shut until asked for.
+        _descriptionItem = NSSplitViewItem.CreateInspector(_description);
+        _descriptionItem.MinimumThickness = 240;
+        _descriptionItem.MaximumThickness = 520;
+        _descriptionItem.Collapsed = true;
+        split.AddSplitViewItem(_descriptionItem);
         split.SplitView.AutosaveName = "MainSplit";
 
         _toolbar = new Toolbar(() => _tasks.Style, _search.Field);
@@ -121,8 +138,10 @@ internal sealed class MainWindowController : NSWindowController
 
     /// <summary>Shows the cache straight away, then syncs, then hands over to the background loop.</summary>
     /// <param name="savedKey">The view the last session ended on</param>
-    public async void Start(string? savedKey)
+    /// <param name="showDescription">Whether the description pane was open when the app last closed</param>
+    public async void Start(string? savedKey, bool showDescription = false)
     {
+        _descriptionItem.Collapsed = !showDescription;
         _presenter.RestoreView(savedKey);
         _presenter.RowsChanged += OnRowsChanged;
         _presenter.StatusChanged += OnStatusChanged;
@@ -165,6 +184,8 @@ internal sealed class MainWindowController : NSWindowController
     /// <summary>Stops listening, so nothing arrives for a window on its way out.</summary>
     public void Stop()
     {
+        // What's being written goes before anything else does.
+        _description.Save();
         _cts.Cancel();
         _ticker?.Invalidate();
         _lingering?.Invalidate();
@@ -496,6 +517,11 @@ internal sealed class MainWindowController : NSWindowController
             case MainMenu.Reconnect:
                 return _presenter.ReconnectNeeded;
 
+            // Named for what it'll do, as AppKit names Show Sidebar.
+            case ToggleDescription:
+                item.Title = _descriptionItem.Collapsed ? Strings.MenuShowDescription : Strings.MenuHideDescription;
+                return true;
+
             case MainMenu.NewProject:
                 return _edits.State(AppCommand.NewProject, null).Enabled;
 
@@ -621,6 +647,9 @@ internal sealed class MainWindowController : NSWindowController
         _search.Render();
         _tasks.Render(_presenter.Rows, _presenter.LabelColours, _presenter.UnsupportedFilter, _presenter.Today, _presenter.Sort);
 
+        // After the list, whose selection it reads.
+        FollowSelection();
+
         // A fresh publish is the model moving on, so whatever was said about the last one has passed.
         // Not the render of the publish it was said about, which is often still on its way: "Moved
         // to Work, which this view doesn't show" is said about the very rows this is about to show.
@@ -628,6 +657,56 @@ internal sealed class MainWindowController : NSWindowController
             _notice = null;
         RenderStatus();
         Linger();
+    }
+
+    /// <summary>
+    /// Puts the description pane on the task the list is on, or the project the sidebar is on when
+    /// it's on no task, as the Windows panel reads it.
+    /// </summary>
+    private void FollowSelection()
+    {
+        var id = _tasks.SelectedId;
+        _description.Show(PanelSubject.Of(_commands.Row(id), _sidebar.SelectedNode, id is null ? 0 : 1));
+    }
+
+    /// <summary>Whether the description pane is open, for the settings to remember.</summary>
+    public bool DescriptionShown => !_descriptionItem.Collapsed;
+
+    /// <summary>The description pane, for a test.</summary>
+    internal DescriptionPane DescriptionPane => _description;
+
+    /// <summary>Shows or hides the description pane, as the View menu and the toolbar ask.</summary>
+    [Export(ToggleDescription)]
+    private void ToggleDescriptionClicked(NSObject sender)
+    {
+        if (!_descriptionItem.Collapsed)
+            PutDescriptionAway();
+
+        ((NSSplitViewItem)_descriptionItem.Animator).Collapsed = !_descriptionItem.Collapsed;
+    }
+
+    /// <summary>
+    /// Gets the pane ready to be put away: what's being written is saved rather than left to the
+    /// timer, and the keyboard goes back to the list, rather than wherever AppKit's next key view
+    /// happens to be.
+    /// </summary>
+    private void PutDescriptionAway()
+    {
+        _description.Save();
+        if (Window.FirstResponder is NSView focused && focused.IsDescendantOf(_description.View))
+            Window.MakeFirstResponder(_tasks.FocusView);
+    }
+
+    /// <summary>The view that has the keyboard when the list does, for a test.</summary>
+    internal NSView ListFocusForTest => _tasks.FocusView;
+
+    /// <summary>Shows or hides the description pane at once, without the animation, for a test.</summary>
+    internal void ToggleDescriptionForTest()
+    {
+        if (!_descriptionItem.Collapsed)
+            PutDescriptionAway();
+
+        _descriptionItem.Collapsed = !_descriptionItem.Collapsed;
     }
 
     /// <summary>The toolbar's search, for a test.</summary>
@@ -853,6 +932,7 @@ internal sealed class MainWindowController : NSWindowController
             SyncItemId,
             NewTaskItemId,
             SearchItemId,
+            DescriptionItemId,
         ];
 
         /// <summary>The + item, once the toolbar has made it, for the new-task popover to point from.</summary>
@@ -889,6 +969,10 @@ internal sealed class MainWindowController : NSWindowController
                         SearchField = search,
                     };
                     return SearchItem;
+
+                // At the very end, over the pane it opens, as Mail's and Notes' are.
+                case DescriptionItemId:
+                    return Item(DescriptionItemId, "sidebar.right", Strings.ToolbarDescription, Strings.ToolbarDescriptionTip, ToggleDescription);
 
                 // A pair to choose between, in the order of the View menu's, as Finder's view
                 // control is.
