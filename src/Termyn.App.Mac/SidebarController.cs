@@ -1,4 +1,5 @@
 using System.Globalization;
+using ObjCRuntime;
 using Termyn.Core.Model;
 using Termyn.Presentation;
 
@@ -11,11 +12,18 @@ namespace Termyn.App.Mac;
 /// Built from the presenter's flat list, nested by depth the way the Windows tree is: a row's parent
 /// is the last row seen one level up. The headings are group rows, so they take the system's
 /// heading style and the Show/Hide that appears over them on hover.
+///
+/// Its rows are edited from here too: a right-click menu, Return to rename a row where it stands
+/// and Delete to delete it, as Finder's list does, and dragging a project or section to reorder it.
+/// All of it goes through <see cref="SidebarCommands"/>.
 /// </remarks>
 internal sealed class SidebarController : NSViewController
 {
+    /// <summary>What a sidebar row is carried as while it's dragged: its key.</summary>
+    public const string RowDragType = "net.tridian.termyn.sidebar-row";
+
     private readonly Action<string> _select;
-    private readonly NSOutlineView _outline = new();
+    private readonly SidebarOutline _outline;
     private readonly HashSet<string> _collapsed = [];
 
     private IReadOnlyList<SidebarNode> _shown = [];
@@ -27,13 +35,48 @@ internal sealed class SidebarController : NSViewController
     /// </summary>
     private bool _rendering;
 
-    private readonly TaskCommands _commands;
+    /// <summary>The row being renamed where it stands, by key, or null when none is.</summary>
+    private string? _renaming;
 
-    public SidebarController(Action<string> select, TaskCommands commands)
+    /// <summary>
+    /// The newest render that came while a row was being renamed, held back until the renaming's
+    /// done: rebuilt underneath it, the outline would take the box away mid-word.
+    /// </summary>
+    private (IReadOnlyList<SidebarNode> Nodes, string Key)? _heldBack;
+
+    private readonly TaskCommands _commands;
+    private readonly SidebarCommands _edits;
+
+    public SidebarController(Action<string> select, TaskCommands commands, SidebarCommands edits)
     {
         _select = select;
         _commands = commands;
+        _edits = edits;
+        _edits.BeginRename = BeginRename;
+        _outline = new SidebarOutline(this);
     }
+
+    /// <summary>The row that's selected, or null when none is.</summary>
+    public SidebarNode? SelectedNode => _outline.ItemAtRow(_outline.SelectedRow) is Item item ? item.Node : null;
+
+    /// <summary>
+    /// The row the right-click menu was opened over, while it's open, or null.
+    /// </summary>
+    /// <remarks>
+    /// Taken from the right-click itself rather than from <c>clickedRow</c>, which a left click
+    /// sets too and which can still name a row clicked a while ago.
+    /// </remarks>
+    private SidebarNode? _menuRow;
+
+    /// <summary>
+    /// The row a command from the right-click menu is for: the one it was opened over, which a
+    /// source list rings without selecting, as Finder's sidebar does — or the selected one when the
+    /// menu came some other way.
+    /// </summary>
+    private SidebarNode? Target => _menuRow ?? SelectedNode;
+
+    [Export(SidebarMenu.Action)]
+    private void RunSidebarCommand(NSMenuItem sender) => _edits.Run(SidebarMenu.CommandOf(sender), Target);
 
     /// <summary>
     /// ⌘Z here takes back the last tick or delete too, and ⇧⌘Z does it again, the same as over the
@@ -47,12 +90,28 @@ internal sealed class SidebarController : NSViewController
     private void Redo(NSObject sender) => _commands.Run(Presentation.AppCommand.Redo, null);
 
     [Export("validateMenuItem:")]
-    private bool ValidateMenuItem(NSMenuItem item) => item.Action?.Name switch
+    private bool ValidateMenuItem(NSMenuItem item)
     {
-        "undo:" => _commands.State(Presentation.AppCommand.Undo, null).Enabled,
-        "redo:" => _commands.State(Presentation.AppCommand.Redo, null).Enabled,
-        _ => true,
-    };
+        switch (item.Action?.Name)
+        {
+            case "undo:":
+                return _commands.State(AppCommand.Undo, null).Enabled;
+
+            case "redo:":
+                return _commands.State(AppCommand.Redo, null).Enabled;
+
+            // Named and greyed for the row it's about, as the task menu is for its task.
+            case SidebarMenu.Action:
+                var command = SidebarMenu.CommandOf(item);
+                var node = Target;
+                var state = _edits.State(command, node);
+                item.Title = SidebarCommands.Label(command, state, node);
+                return state.Enabled;
+
+            default:
+                return true;
+        }
+    }
 
     public override void LoadView()
     {
@@ -66,7 +125,9 @@ internal sealed class SidebarController : NSViewController
         _outline.RowSizeStyle = NSTableViewRowSizeStyle.Default;
         _outline.DataSource = new Source(this);
         _outline.Delegate = new Delegate(this);
-        _outline.RegisterForDraggedTypes([TaskListController.TaskDragType]);
+        _outline.RegisterForDraggedTypes([TaskListController.TaskDragType, RowDragType]);
+        _outline.SetDraggingSourceOperationMask(NSDragOperation.Move, isLocal: true);
+        _outline.Menu = SidebarMenu.Build(this);
 
         View = new NSScrollView
         {
@@ -82,6 +143,12 @@ internal sealed class SidebarController : NSViewController
     /// <param name="selectedKey">The key of the row the presenter has selected</param>
     public void Render(IReadOnlyList<SidebarNode> nodes, string selectedKey)
     {
+        if (_renaming is not null)
+        {
+            _heldBack = (nodes, selectedKey);
+            return;
+        }
+
         _rendering = true;
         try
         {
@@ -149,6 +216,59 @@ internal sealed class SidebarController : NSViewController
         }
     }
 
+    /// <summary>Opens a row's name for editing where it stands, and renames it with what's typed.</summary>
+    private void BeginRename(SidebarNode node)
+    {
+        if (Find(_roots, node.Key) is not { } item)
+            return;
+
+        var row = _outline.RowForItem(item);
+        if (row < 0)
+            return;
+
+        // Into view first, so the row has a cell in the window to type in: one fetched while it's
+        // scrolled away isn't in the window at all, and couldn't take the focus.
+        //
+        // Not selected. Selecting a sidebar row opens its view, and a rename from the right-click
+        // menu is about the row under the pointer, not a wish to go there.
+        _outline.ScrollRowToVisible(row);
+        if (_outline.GetView(0, row, makeIfNecessary: true) is not Cell cell)
+            return;
+
+        // Only once it has started. Set and then left, nothing would ever clear it, and every
+        // render after it would be held back for good.
+        var started = cell.BeginRename(text =>
+        {
+            _renaming = null;
+            _edits.Rename(node, text);
+            View.Window?.MakeFirstResponder(_outline);
+
+            if (_heldBack is { } held)
+            {
+                _heldBack = null;
+                Render(held.Nodes, held.Key);
+            }
+        });
+
+        if (started)
+            _renaming = node.Key;
+    }
+
+    /// <summary>
+    /// Where a row let go between two others goes: beside the row at the gap, or after the last one
+    /// when it's let go at the end.
+    /// </summary>
+    /// <param name="siblings">The rows at the level it's let go at, in order</param>
+    /// <param name="index">The gap, as AppKit counts them: 0 before the first row</param>
+    /// <returns>The row it goes beside and whether after it, or null when there's no row there</returns>
+    public static (SidebarNode Beside, bool After)? PlaceAt(IReadOnlyList<SidebarNode> siblings, int index)
+    {
+        if (index < 0 || siblings.Count == 0)
+            return null;
+
+        return index < siblings.Count ? (siblings[index], false) : (siblings[^1], true);
+    }
+
     private static Item? Find(IEnumerable<Item> items, string key)
     {
         foreach (var item in items)
@@ -203,11 +323,31 @@ internal sealed class SidebarController : NSViewController
             => ((Item)item).Children.Count > 0;
 
         /// <summary>
-        /// A task dragged out of the list can be let go on a project or section to move it there.
-        /// Always on the row itself: the gaps between rows mean nothing to a task.
+        /// A project or section can be picked up from its own place to reorder it. Not its copy
+        /// under Favourites, nor the Inbox, nor anything else.
+        /// </summary>
+        public override INSPasteboardWriting PasteboardWriterForItem(NSOutlineView outlineView, NSObject item)
+        {
+            if (owner._renaming is not null || item is not Item { Node: var node } || !owner._edits.CanDrag(node))
+                return null!;
+
+            var written = new NSPasteboardItem();
+            written.SetStringForType(node.Key, RowDragType);
+            return written;
+        }
+
+        /// <summary>
+        /// A task dragged out of the list can be let go on a project or section to move it there,
+        /// always on the row itself, since the gaps between rows mean nothing to a task. A project
+        /// or section dragged in the sidebar goes in a gap between two of its own kind.
         /// </summary>
         public override NSDragOperation ValidateDrop(NSOutlineView outlineView, INSDraggingInfo info, NSObject? item, nint index)
         {
+            if (DraggedRow(info) is { } dragged)
+                return Placing(dragged, item, index) is { } place && owner._edits.CanDrop(dragged, place.Beside, place.After)
+                    ? NSDragOperation.Move
+                    : NSDragOperation.None;
+
             if (Under(outlineView, info) is not { } row
                 || TaskListController.DraggedTask(info) is not { } id
                 || !owner._commands.CanDropTaskOn(id, row.Node))
@@ -220,7 +360,31 @@ internal sealed class SidebarController : NSViewController
         }
 
         public override bool AcceptDrop(NSOutlineView outlineView, INSDraggingInfo info, NSObject? item, nint index)
-            => item is Item row && TaskListController.DraggedTask(info) is { } id && owner._commands.DropTaskOn(id, row.Node);
+        {
+            if (DraggedRow(info) is { } dragged)
+                return Placing(dragged, item, index) is { } place && owner._edits.Drop(dragged, place.Beside, place.After);
+
+            return item is Item row && TaskListController.DraggedTask(info) is { } id && owner._commands.DropTaskOn(id, row.Node);
+        }
+
+        /// <summary>The sidebar row being dragged, found again by its key, or null for anything else.</summary>
+        private SidebarNode? DraggedRow(INSDraggingInfo info)
+            => info.DraggingPasteboard.GetStringForType(RowDragType) is { } key
+                ? owner._shown.FirstOrDefault(n => n.Key == key)
+                : null;
+
+        /// <summary>Where AppKit's proposed gap would put a dragged row, or null for a drop on a row.</summary>
+        private (SidebarNode Beside, bool After)? Placing(SidebarNode dragged, NSObject? item, nint index)
+        {
+            if (index == DropOnItem)
+                return null;
+
+            var siblings = (item is Item parent ? parent.Children : owner._roots).Select(i => i.Node).ToList();
+
+            // Let go in its own gap, it'd go nowhere. Measured past itself, the row either side is
+            // where it'd land, which the presenter turns away as no move.
+            return PlaceAt(siblings, (int)index) is { } place && place.Beside.Key != dragged.Key ? place : null;
+        }
 
         private static Item? Under(NSOutlineView outlineView, INSDraggingInfo info)
         {
@@ -284,6 +448,7 @@ internal sealed class SidebarController : NSViewController
     private sealed class Cell : NSTableCellView
     {
         private readonly NSTextField _count;
+        private Action<string?>? _renamed;
 
         public Cell(string identifier)
         {
@@ -343,11 +508,136 @@ internal sealed class SidebarController : NSViewController
             _count.StringValue = node.Count > 0 ? node.Count.ToString(CultureInfo.CurrentCulture) : string.Empty;
         }
 
+        /// <summary>Turns the name into a box to type a new one in, and says how the typing ended.</summary>
+        /// <param name="renamed">Told what was typed, or null when it was given up</param>
+        /// <returns>False when the row isn't in a window to type in, so nothing will be told</returns>
+        public bool BeginRename(Action<string?> renamed)
+        {
+            if (Window is null || TextField is not { } name)
+                return false;
+
+            _renamed = renamed;
+            name.Editable = true;
+            name.Selectable = true;
+            name.Delegate = new Renaming(this);
+            Window.MakeFirstResponder(name);
+            name.CurrentEditor?.SelectAll(this);
+            return true;
+        }
+
+        /// <summary>Puts the name back to a label and says how the editing ended.</summary>
+        private void EndRename(string? text)
+        {
+            if (_renamed is not { } renamed || TextField is not { } name)
+                return;
+
+            // Let go before anything else, so ending the editing below doesn't come back round here.
+            _renamed = null;
+            name.Delegate = null!;
+            name.AbortEditing();
+            name.Editable = false;
+            name.Selectable = false;
+
+            renamed(text);
+        }
+
+        /// <summary>
+        /// The name's field while it's being renamed: Return keeps the new name, Esc keeps the old
+        /// one, and clicking away keeps the new one, as Finder does.
+        /// </summary>
+        private sealed class Renaming(Cell cell) : NSTextFieldDelegate
+        {
+            private readonly string _was = cell.TextField?.StringValue ?? string.Empty;
+
+            public override bool DoCommandBySelector(NSControl control, NSTextView textView, Selector commandSelector)
+            {
+                switch (commandSelector.Name)
+                {
+                    case "cancelOperation:":
+                        cell.TextField!.StringValue = _was;
+                        cell.EndRename(null);
+                        return true;
+
+                    case "insertNewline:":
+                        cell.EndRename(textView.Value);
+                        return true;
+
+                    default:
+                        return false;
+                }
+            }
+
+            public override void EditingEnded(NSNotification notification) => cell.EndRename(cell.TextField?.StringValue);
+        }
+
         private static NSTextField Label()
         {
             var label = NSTextField.CreateLabel(string.Empty);
             label.TranslatesAutoresizingMaskIntoConstraints = false;
             return label;
+        }
+    }
+
+    /// <summary>
+    /// The sidebar's own keys, and a right-click that shows the menu only over a row.
+    /// </summary>
+    /// <remarks>
+    /// Return renames and Delete deletes, as they do in Finder's list and in the task list beside
+    /// this, and only with no modifier: ⌘⌫ is still the Task menu's. A delete is asked about first.
+    /// </remarks>
+    private sealed class SidebarOutline(SidebarController owner) : NSOutlineView
+    {
+        private const string Return = "\r";
+        private const string Enter = "\u0003";
+        private const string Backspace = "\u007f";
+        private const string ForwardDelete = "\uF728";
+
+        public override void KeyDown(NSEvent theEvent)
+        {
+            var plain = (theEvent.ModifierFlags & (NSEventModifierMask.CommandKeyMask
+                | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.AlternateKeyMask
+                | NSEventModifierMask.ShiftKeyMask)) == 0;
+
+            var command = plain && owner.SelectedNode is not null
+                ? theEvent.CharactersIgnoringModifiers switch
+                {
+                    Return or Enter => AppCommand.RenameSelection,
+                    Backspace or ForwardDelete => AppCommand.DeleteSelection,
+                    _ => (AppCommand?)null,
+                }
+                : null;
+
+            // A key that can't do anything over this row goes on as it would have, which beeps,
+            // rather than being swallowed with nothing to say why.
+            if (command is { } run && owner._edits.State(run, owner.SelectedNode).Enabled)
+                owner._edits.Run(run, owner.SelectedNode);
+            else
+                base.KeyDown(theEvent);
+        }
+
+        /// <summary>
+        /// The menu only over a row, and not over a heading, which there's nothing to do to. The
+        /// row isn't selected, as Finder's sidebar doesn't select one: AppKit rings it instead, and
+        /// the menu acts on the ringed row.
+        /// </summary>
+        public override NSMenu? MenuForEvent(NSEvent theEvent)
+        {
+            var row = GetRow(ConvertPointFromView(theEvent.LocationInWindow, null));
+            if (row < 0 || ItemAtRow(row) is not Item { Node.Kind: not SidebarKind.Header } item)
+                return null;
+
+            owner._menuRow = item.Node;
+            return base.MenuForEvent(theEvent);
+        }
+
+        /// <summary>
+        /// Lets go of the row the menu was opened over once it's done with, a turn of the run loop
+        /// after it closes: AppKit sends the chosen item's action after the menu has closed.
+        /// </summary>
+        public override void DidCloseMenu(NSMenu menu, NSEvent? theEvent)
+        {
+            base.DidCloseMenu(menu, theEvent);
+            BeginInvokeOnMainThread(() => owner._menuRow = null);
         }
     }
 }
