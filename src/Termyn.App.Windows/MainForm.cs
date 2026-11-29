@@ -4394,7 +4394,9 @@ internal sealed class MainForm : Form
 
         await GuardedAsync(async () =>
         {
-            if (!await _presenter.ToggleCompletedAsync(_cts.Token))
+            // Not for a rate limit, which isn't a lost connection: the status the publish put up
+            // already says Todoist asked to wait.
+            if (!await _presenter.ToggleCompletedAsync(_cts.Token) && _presenter.SyncStatus.State != SyncState.Paused)
                 _status.Text = Strings.CompletedOffline;
         });
 
