@@ -1659,7 +1659,7 @@ internal sealed class MainForm : Form
         // offline, waiting and reconnect are worth noticing, and everything else is not.
         _status.ForeColor = _presenter.SyncStatus.State switch
         {
-            SyncState.Offline or SyncState.Paused or SyncState.WaitingForToken => _theme.Accent,
+            SyncState.Offline or SyncState.Refused or SyncState.Paused or SyncState.WaitingForToken => _theme.Accent,
             SyncState.ReconnectNeeded => Theme.ForPriority(Priority.P1),
             _ => _theme.Muted,
         };

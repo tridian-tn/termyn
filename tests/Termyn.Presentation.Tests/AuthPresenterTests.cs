@@ -65,6 +65,22 @@ public class AuthPresenterTests
         Assert.Null(secrets.Stored);
     }
 
+    [Theory]
+    [InlineData(403, TokenValidationResult.Refused)]
+    [InlineData(500, TokenValidationResult.NetworkError)]
+    public async Task A_status_Todoist_answered_with_is_told_apart_from_no_answer(int status, TokenValidationResult expected)
+    {
+        // The client only lets a 403 through as a failure when it isn't about the token, so it's
+        // Todoist saying no to something else, and "check your connection" would be wrong.
+        var secrets = new FakeSecrets { Stored = null };
+        var presenter = new AuthPresenter(new FakeApi { Throw = new TodoistNetworkException("no", status) }, secrets);
+
+        var result = await presenter.ValidateAndStoreAsync("tok", TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, result);
+        Assert.Null(secrets.Stored);
+    }
+
     [Fact]
     public async Task Blank_token_is_rejected_without_calling_the_api()
     {

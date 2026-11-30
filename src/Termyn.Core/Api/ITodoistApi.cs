@@ -11,7 +11,7 @@ public interface ITodoistApi
     /// <paramref name="commands"/> are sent in the same request.
     /// </summary>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
-    /// <exception cref="TodoistAuthException">The token was rejected (401/403).</exception>
+    /// <exception cref="TodoistAuthException">The token was rejected: a 401, or a 403 Todoist tags as an auth failure.</exception>
     Task<SyncResponse> SyncAsync(string token, string syncToken, IReadOnlyList<string> resourceTypes, IReadOnlyList<Command> commands, CancellationToken ct = default);
 
     /// <summary>
@@ -20,12 +20,12 @@ public interface ITodoistApi
     /// sync loop.
     /// </summary>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
-    /// <exception cref="TodoistAuthException">The token was rejected (401/403).</exception>
+    /// <exception cref="TodoistAuthException">The token was rejected: a 401, or a 403 Todoist tags as an auth failure.</exception>
     Task<CompletedPage> GetCompletedAsync(string token, CompletedQuery query, CancellationToken ct = default);
 
     /// <summary>
     /// Validates a token with a minimal probe, and says which account it belongs to. Not accepted
-    /// if rejected (401/403).
+    /// when Todoist turns it away.
     /// </summary>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
     Task<TokenProbe> ValidateTokenAsync(string token, CancellationToken ct = default);
@@ -40,7 +40,7 @@ public interface ITodoistApi
     /// </remarks>
     /// <param name="progress">Told the running byte count, for a UI that has to show the wait</param>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
-    /// <exception cref="TodoistAuthException">The token was rejected (401). A 403 is an ordinary failure.</exception>
+    /// <exception cref="TodoistAuthException">The token was rejected: a 401, or a 403 Todoist tags as an auth failure. Any other 403 is an ordinary failure.</exception>
     Task DownloadAsync(string token, string fileUrl, Stream destination, IProgress<long>? progress = null, CancellationToken ct = default);
 
     /// <summary>
@@ -51,13 +51,13 @@ public interface ITodoistApi
     /// <param name="content">The file's bytes, read as they're sent</param>
     /// <param name="fileName">What to call it on the account</param>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
-    /// <exception cref="TodoistAuthException">The token was rejected (401). A 403 is an ordinary failure.</exception>
+    /// <exception cref="TodoistAuthException">The token was rejected: a 401, or a 403 Todoist tags as an auth failure. Any other 403 is an ordinary failure.</exception>
     Task<JsonObject> UploadAsync(string token, Stream content, string fileName, CancellationToken ct = default);
 
     /// <summary>
     /// Deletes an uploaded file by its url. Not reversible — Todoist has no undelete for uploads.
     /// </summary>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
-    /// <exception cref="TodoistAuthException">The token was rejected (401). A 403 is an ordinary failure.</exception>
+    /// <exception cref="TodoistAuthException">The token was rejected: a 401, or a 403 Todoist tags as an auth failure. Any other 403 is an ordinary failure.</exception>
     Task DeleteUploadAsync(string token, string fileUrl, CancellationToken ct = default);
 }

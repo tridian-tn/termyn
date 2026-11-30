@@ -568,6 +568,26 @@ public class SyncStatusTests
     }
 
     [Fact]
+    public async Task A_403_that_isn_t_about_the_token_reads_as_refused_rather_than_offline()
+    {
+        var clock = new SteppableClock(Today);
+        var api = new FakeApi { Throw = new TodoistNetworkException("offline") };
+        var presenter = Presenter(api, clock);
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(SyncState.Offline, presenter.SyncStatus.State);
+
+        // Already offline when the refusal comes, which mustn't leave it saying offline.
+        api.Throw = new TodoistNetworkException("no", 403);
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(SyncState.Refused, presenter.SyncStatus.State);
+
+        // And back again once it's only the network.
+        api.Throw = new TodoistNetworkException("offline");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(SyncState.Offline, presenter.SyncStatus.State);
+    }
+
+    [Fact]
     public async Task A_pause_that_has_elapsed_stops_reading_as_paused()
     {
         var clock = new SteppableClock(Today);

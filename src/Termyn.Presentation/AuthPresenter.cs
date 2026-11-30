@@ -9,6 +9,12 @@ public enum TokenValidationResult
     Valid,
     Rejected,
     NetworkError,
+
+    /// <summary>
+    /// Todoist answered with a 403 that isn't about the token: it's said no to something else, and
+    /// telling the user to check their connection would send them the wrong way.
+    /// </summary>
+    Refused,
 }
 
 /// <summary>What checking a pasted token found.</summary>
@@ -66,6 +72,10 @@ public sealed class AuthPresenter
             return probe.Accepted
                 ? new TokenCheck(TokenValidationResult.Valid, trimmed, probe.UserId)
                 : new TokenCheck(TokenValidationResult.Rejected, trimmed, null);
+        }
+        catch (TodoistNetworkException ex) when (ex.Status == 403)
+        {
+            return new TokenCheck(TokenValidationResult.Refused, trimmed, null);
         }
         catch (TodoistNetworkException)
         {
