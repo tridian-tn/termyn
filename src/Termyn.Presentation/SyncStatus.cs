@@ -109,4 +109,10 @@ public enum CompletedToggle
 
     /// <summary>Todoist asked to wait, which isn't being offline: the network is fine.</summary>
     RateLimited,
+
+    /// <summary>
+    /// Todoist answered with a 403 that isn't about the token. Not a lost connection either: the
+    /// status line says Todoist refused.
+    /// </summary>
+    Refused,
 }

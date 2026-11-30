@@ -278,6 +278,22 @@ public class CompletedViewTests
     }
 
     [Fact]
+    public async Task A_fetch_Todoist_refuses_with_a_403_reads_as_refused_rather_than_offline()
+    {
+        // "Completed tasks need a connection" would send the user to check a network that's fine.
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            CompletedThrow = new TodoistNetworkException("no", 403),
+        };
+        var presenter = await Loaded(api);
+
+        Assert.Equal(CompletedToggle.Refused, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+        Assert.False(presenter.ShowingCompleted);
+        Assert.Equal(SyncState.Refused, presenter.SyncStatus.State);
+    }
+
+    [Fact]
     public async Task A_truncated_history_says_so_in_the_status_line()
     {
         var api = new FakeApi

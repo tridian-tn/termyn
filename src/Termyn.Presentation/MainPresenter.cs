@@ -1074,14 +1074,14 @@ public sealed class MainPresenter
             Pause(ex);
             return CompletedToggle.RateLimited;
         }
-        catch (TodoistNetworkException)
+        catch (TodoistNetworkException ex)
         {
             // Nothing to show and no way to get it. Left off rather than switched on and empty,
             // which would read as "you have completed nothing".
             lock (_publishing)
-                NoteReachable(false);
+                NoteReachable(false, ex);
 
-            return CompletedToggle.Offline;
+            return ex.Status == 403 ? CompletedToggle.Refused : CompletedToggle.Offline;
         }
         finally
         {
