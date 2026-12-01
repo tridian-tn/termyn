@@ -354,6 +354,59 @@ public class DescriptionModeTests
     }
 
     [WinFormsFact]
+    public async Task A_description_changed_elsewhere_while_it_is_read_stays_in_its_rendering()
+    {
+        // The new text goes into the hidden markdown as well as the rendering, and is restyled
+        // there. Restyling used to put the markdown's window back on screen without WinForms
+        // knowing, over the rendering, and nothing that followed hid it again: it showed and took
+        // typing, with neither the pencil nor the ring saying the description was being written.
+        var store = new InMemorySnapshotStore();
+        store.PutResource(ResourceType.User, ResourceType.User, """{"id":"u1"}""");
+        store.PutResource("projects", "p", """{"id":"p","name":"Work","child_order":1}""");
+        store.PutResource("items", "t1", """{"id":"t1","content":"Plan the week","description":"Notes","project_id":"p","child_order":1}""");
+        var api = new FakeApi();
+        var settings = Path.Combine(Path.GetTempPath(), $"termyn-changed-while-read-{Guid.NewGuid():N}.json");
+
+        try
+        {
+            using var window = TestWindow.Start(settings, store, api, out var presenter);
+            TestWindow.ShowOffScreen(window);
+            presenter.Select(ViewSelection.OfProject("p"));
+            window.ShowPanelTab(comments: false);
+
+            var outline = TestWindow.Find<OutlineView>(window);
+            var view = TestWindow.Find<MarkdownView>(window);
+            var editor = TestWindow.Find<MarkdownEditor>(window);
+            outline.SelectId("t1");
+            outline.Focus();
+            Application.DoEvents();
+
+            // Written in once, so the markdown has a window to come back on screen.
+            Press(outline, Keys.Return);
+            Assert.True(Writing(window), "Return didn't open the markdown, so this says nothing");
+            Press(editor, Keys.Escape);
+            Assert.False(Writing(window));
+
+            api.Response = new SyncResponse
+            {
+                SyncToken = "s1",
+                Changes = [Json.Change("items", "t1", """{"id":"t1","content":"Plan the week","description":"**Changed**","project_id":"p","child_order":1}""")],
+            };
+            await presenter.SyncAsync();
+            Application.DoEvents();
+
+            Assert.Equal("**Changed**", editor.Text);
+            Assert.False(Writing(window));
+            Assert.True(MarkdownEditorTests.HasVisibleStyle(view), "the rendering isn't on screen");
+            Assert.False(MarkdownEditorTests.HasVisibleStyle(editor), "the markdown is on screen over the rendering");
+        }
+        finally
+        {
+            File.Delete(settings);
+        }
+    }
+
+    [WinFormsFact]
     public void The_menu_entry_is_lit_over_a_description_that_can_be_written_to_until_it_is_being_written()
     {
         using var window = Window("termyn-edit-entry-lit.json", out _, out _);

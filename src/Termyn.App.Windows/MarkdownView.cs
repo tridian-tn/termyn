@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Text;
 using Termyn.Presentation;
 
@@ -193,7 +192,7 @@ internal sealed class MarkdownView : RichTextBox
 
         // Drawing is switched off for the duration, so the box isn't painted empty and then full in
         // the place the user is reading.
-        SendMessage(Handle, WmSetRedraw, 0, 0);
+        var stopped = RichText.StopDrawing(this);
         try
         {
             // The whole rendering in one message, rather than a selection set, styled and written
@@ -212,8 +211,7 @@ internal sealed class MarkdownView : RichTextBox
             // After the scroll, which doesn't mind: the top is the top at any scale.
             zoom.ApplyTo(this);
 
-            SendMessage(Handle, WmSetRedraw, 1, 0);
-            Invalidate();
+            RichText.StartDrawing(this, stopped);
         }
     }
 
@@ -519,12 +517,6 @@ internal sealed class MarkdownView : RichTextBox
         base.OnKeyDown(e);
     }
 
-    /// <summary>Turns drawing off and on around a rebuild.</summary>
-    private const int WmSetRedraw = 0x000B;
-
     /// <summary>The paint the placeholder is drawn on top of.</summary>
     private const int WmPaint = 0x000F;
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    private static extern nint SendMessage(nint window, int message, int wParam, nint lParam);
 }
