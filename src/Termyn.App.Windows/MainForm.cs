@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using Termyn.Core;
@@ -121,6 +121,10 @@ internal sealed class MainForm : Form
     /// <summary>The right-click menu on a task, refilled for whichever row it opens over.</summary>
     private readonly ContextMenuStrip _taskMenu;
     private readonly ContextMenuStrip _sidebarMenu;
+    private readonly ContextMenuStrip _headerMenu;
+
+    /// <summary>The menu a right-click on a column's header opens, for a test to look inside.</summary>
+    internal ContextMenuStrip HeaderMenu => _headerMenu;
 
     /// <summary>Splits the outline from the description panel under it.</summary>
     private readonly SplitContainer _detail;
@@ -429,6 +433,14 @@ internal sealed class MainForm : Form
         _sidebarMenu = new ContextMenuStrip();
         _sidebarMenu.Opening += OnSidebarMenuOpening;
         _sidebar.ContextMenuStrip = _sidebarMenu;
+
+        // A column's header has a menu of its own, built for the column it opened over.
+        _headerMenu = new ContextMenuStrip();
+        _outline.HeaderMenuRequested += (column, at) =>
+        {
+            Refill(_headerMenu.Items, Menus.HeaderContext(column));
+            _headerMenu.Show(at);
+        };
 
         _unsupported = new LinkLabel
         {
@@ -753,6 +765,7 @@ internal sealed class MainForm : Form
         _headerFont?.Dispose();
         _taskMenu.Dispose();
         _sidebarMenu.Dispose();
+        _headerMenu.Dispose();
 
         // Here rather than on closing, which is also Windows asking whether it may shut down. Any
         // other app can still say no to that, and the window then carries on with its work.
@@ -1445,6 +1458,7 @@ internal sealed class MainForm : Form
         // answer, so it needs these before it works the outline out rather than after.
         _presenter.RestoreCollapsed(state.CollapsedTasks);
         _presenter.SetGroupBySection(state.GroupBySection);
+        _presenter.RestoreGroupedViews(state.GroupedViews);
     }
 
     /// <summary>A size in the window's display pixels as it would be at 100%, which is how sizes are saved.</summary>
@@ -1528,6 +1542,7 @@ internal sealed class MainForm : Form
             SidebarWidth = AtHundred(_split.SplitterDistance),
             ShowDescription = !_detail.Panel2Collapsed,
             GroupBySection = _presenter.GroupBySection,
+            GroupedViews = _presenter.GroupedViews,
             DescriptionHeight = _descriptionHeight,
             WindowX = bounds.X,
             WindowY = bounds.Y,
@@ -3554,7 +3569,9 @@ internal sealed class MainForm : Form
             _presenter.GroupBySection,
             _presenter.CanGroupBySection,
             !_description.ReadOnly,
-            _presenter.CanRedo);
+            _presenter.CanRedo,
+            _presenter.GroupedBy,
+            _presenter.GroupableColumns);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
@@ -3914,6 +3931,11 @@ internal sealed class MainForm : Form
                     Guarded(() => _presenter.SetGroupBySection(!_presenter.GroupBySection));
                 }
 
+                return false;
+
+            case AppCommand.GroupByNone or AppCommand.GroupByPriority or AppCommand.GroupByProject
+                or AppCommand.GroupByDue or AppCommand.GroupByDeadline or AppCommand.GroupByLabels:
+                Guarded(() => _presenter.GroupBy(Commands.GroupColumnOf(command) ?? TaskColumn.None));
                 return false;
 
             case AppCommand.History:

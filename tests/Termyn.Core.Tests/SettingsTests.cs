@@ -307,6 +307,64 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Each_views_grouping_comes_back_after_a_restart()
+    {
+        var store = new SettingsStore(Config);
+        store.Save(new AppSettings
+        {
+            View = new ViewState { GroupedViews = new Dictionary<string, string> { ["project:p"] = "Priority", ["label:Phone"] = "Due" } },
+        });
+
+        Assert.Contains("\"groupedViews\"", File.ReadAllText(Config), StringComparison.Ordinal);
+        Assert.Equal(
+            new Dictionary<string, string> { ["project:p"] = "Priority", ["label:Phone"] = "Due" },
+            new SettingsStore(Config).Load().View.GroupedViews);
+    }
+
+    [Fact]
+    public void A_grouping_that_is_not_a_name_is_left_out_and_the_rest_kept()
+    {
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"project:p":"Labels","project:q":3,"project:r":"","project:s":null}}}""");
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["project:p"] = "Labels" },
+            new SettingsStore(Config).Load().View.GroupedViews);
+    }
+
+    [Fact]
+    public void Views_are_matched_exactly_so_labels_differing_by_case_keep_their_own()
+    {
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"label:home":"Priority","label:Home":"Due"}}}""");
+
+        var grouped = new SettingsStore(Config).Load().View.GroupedViews;
+
+        Assert.Equal("Priority", grouped["label:home"]);
+        Assert.Equal("Due", grouped["label:Home"]);
+    }
+
+    [Fact]
+    public void Groupings_count_towards_a_changed_view_whatever_order_they_are_in()
+    {
+        var one = new ViewState { GroupedViews = new Dictionary<string, string> { ["a"] = "Priority", ["b"] = "Due" } };
+        var same = new ViewState { GroupedViews = new Dictionary<string, string> { ["b"] = "due", ["a"] = "Priority" } };
+        var other = new ViewState { GroupedViews = new Dictionary<string, string> { ["a"] = "Labels", ["b"] = "Due" } };
+
+        Assert.Equal(one, same);
+        Assert.Equal(one.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(one, other);
+        Assert.NotEqual(new ViewState(), one);
+    }
+
+    [Fact]
+    public void Signing_out_forgets_each_views_grouping()
+    {
+        // The views are the account's projects and labels, which mean nothing to the next one.
+        var view = new ViewState { GroupedViews = new Dictionary<string, string> { ["project:p"] = "Priority" } };
+
+        Assert.Empty(view.WithoutAccount().GroupedViews);
+    }
+
+    [Fact]
     public void The_description_panel_starts_closed()
     {
         // One more thing on screen for someone who doesn't use descriptions, so it is asked for

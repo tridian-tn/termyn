@@ -258,7 +258,7 @@ internal sealed class TaskListController : NSViewController
         _grid.DataSource = new Source(this);
         _grid.Delegate = new GridDelegate(this);
         _grid.Menu = TaskMenu.Build(Strings.MenuTask);
-        _grid.HeaderView!.Menu = ViewMenus.ColumnsMenu(Strings.MenuColumns);
+        _grid.HeaderView!.Menu = ViewMenus.HeaderMenu();
         _grid.Target = this;
         _grid.DoubleAction = new Selector("renameClicked:");
 

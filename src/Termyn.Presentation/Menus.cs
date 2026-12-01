@@ -115,6 +115,19 @@ public static class Menus
     /// <summary>The right-click menu on a sidebar row.</summary>
     public static IReadOnlyList<MenuEntry> SidebarContext => SelectionEntries;
 
+    /// <summary>
+    /// The right-click menu on a column's header: group by that column, or stop grouping.
+    /// </summary>
+    /// <remarks>
+    /// The task's own column can't be grouped by, so its header offers only the way back.
+    /// </remarks>
+    /// <param name="column">The column whose header was clicked</param>
+    /// <returns>The entries to show</returns>
+    public static IReadOnlyList<MenuEntry> HeaderContext(TaskColumn column)
+        => Presentation.Commands.GroupCommandFor(column) is var command and not AppCommand.None
+            ? [MenuEntry.Of(command), MenuEntry.AfterRule(AppCommand.GroupByNone)]
+            : [MenuEntry.Of(AppCommand.GroupByNone)];
+
     /// <summary>The menu bar, in the order its headings are laid out.</summary>
     public static IReadOnlyList<MenuEntry> Bar { get; } =
     [
@@ -146,6 +159,16 @@ public static class Menus
             MenuEntry.Of(AppCommand.NextView),
             MenuEntry.AfterRule(AppCommand.ToggleCompleted),
             MenuEntry.Of(AppCommand.GroupBySection),
+
+            // Remembered for each view, and also on a right-click on a column's header.
+            MenuEntry.Group(
+                Strings.MenuGroupBy,
+                MenuEntry.Of(AppCommand.GroupByNone),
+                MenuEntry.AfterRule(AppCommand.GroupByPriority),
+                MenuEntry.Of(AppCommand.GroupByProject),
+                MenuEntry.Of(AppCommand.GroupByDue),
+                MenuEntry.Of(AppCommand.GroupByDeadline),
+                MenuEntry.Of(AppCommand.GroupByLabels)),
             MenuEntry.AfterRule(AppCommand.ToggleDescription),
             MenuEntry.Of(AppCommand.ViewDescription),
             MenuEntry.Of(AppCommand.ViewComments),

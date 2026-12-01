@@ -222,7 +222,30 @@ public sealed class SettingsStore
             WindowHeight = Nullable(view, "windowHeight"),
             Maximized = Flag(view, "maximized", defaults.Maximized),
             ColumnWidths = Object(view, "columnWidths") is { } columns ? Widths(columns) : defaults.ColumnWidths,
+            GroupedViews = Object(view, "groupedViews") is { } grouped ? Groupings(grouped) : defaults.GroupedViews,
         };
+    }
+
+    /// <summary>
+    /// The column each view is grouped by, leaving out anything that isn't a name.
+    /// </summary>
+    /// <remarks>
+    /// The views are matched exactly, unlike the file's own keys: they hold project ids and label
+    /// names, and two labels can differ only in case. Whether a name is a column the outline can
+    /// group by is the presenter's to say.
+    /// </remarks>
+    /// <param name="grouped">The <c>groupedViews</c> object</param>
+    /// <returns>Each view's column, by the view's key</returns>
+    private static Dictionary<string, string> Groupings(JsonObject grouped)
+    {
+        var groupings = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in grouped)
+        {
+            if (value is JsonValue v && v.TryGetValue(out string? column) && !string.IsNullOrWhiteSpace(column))
+                groupings[key] = column;
+        }
+
+        return groupings;
     }
 
     /// <summary>

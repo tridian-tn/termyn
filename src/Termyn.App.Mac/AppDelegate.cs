@@ -139,6 +139,7 @@ public sealed class AppDelegate : NSApplicationDelegate
                     SelectedKey = _presenter.SelectedKey,
                     CollapsedTasks = _presenter.CollapsedTasks,
                     GroupBySection = _presenter.GroupBySection,
+                    GroupedViews = _presenter.GroupedViews,
                     ShowDescription = _mainWindow?.DescriptionShown ?? _settings.View.ShowDescription,
                 },
             });
@@ -176,6 +177,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         _presenter = new MainPresenter(engine, new QuickAddParser(new SystemClock()), fetcher: _fetcher, history: _history, log: _log, shortcutText: MacShortcuts.Text);
         _presenter.RestoreCollapsed(_settings.View.CollapsedTasks);
         _presenter.SetGroupBySection(_settings.View.GroupBySection);
+        _presenter.RestoreGroupedViews(_settings.View.GroupedViews);
 
         _scheduler = new SyncScheduler(_presenter.SyncAsync, _settings.Cadence);
 

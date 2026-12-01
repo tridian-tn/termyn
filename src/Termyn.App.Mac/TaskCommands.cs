@@ -489,5 +489,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         ReconnectNeeded: presenter.ReconnectNeeded,
         Schedule: presenter.ScheduleDays,
         GroupingBySection: presenter.GroupBySection,
-        CanGroupBySection: presenter.CanGroupBySection);
+        CanGroupBySection: presenter.CanGroupBySection,
+        GroupedBy: presenter.GroupedBy,
+        Groupable: presenter.GroupableColumns);
 }
