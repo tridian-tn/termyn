@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Termyn.Core.Api;
 using Termyn.Core.Capture;
 using Termyn.Core.Model;
@@ -221,12 +221,12 @@ public class PerformanceBudgetTests : IDisposable
         // a walk of the stack for every write, a batch of thousands was quadratic, and made with
         // the sync's lock held.
         //
-        // Timed by the thread's own processor time rather than the clock. It's all computation,
-        // 50-60 ms of it, and with the whole suite running alongside the cores were busy for long
-        // enough that the best of twenty rounds once came out at 240 ms by the clock.
+        // Timed by the thread's own processor time rather than the clock, so waiting for a core
+        // doesn't count. It's all computation, 50-60 ms of it alone.
         //
-        // The same account each round, put back untimed in between, which leaves the undo stack
-        // as empty as a fresh one.
+        // The same account each round, put back untimed in between. That leaves the undo stack
+        // as empty as a fresh one, though the redo stack holds the batch put back, and from the
+        // second round the delete clears it.
         var store = new InMemorySnapshotStore();
         ReferenceAccount.Seed(store);
         var engine = new SyncEngine(new FakeApi(), store, new FakeSecrets(), new FixedClock(ReferenceAccount.Today));
@@ -248,8 +248,7 @@ public class PerformanceBudgetTests : IDisposable
             Assert.Empty(engine.Snapshot().Items);
             Assert.True(engine.Undo());
 
-            if (cpu < best)
-                best = cpu;
+            if (cpu < best) best = cpu;
 
             leastAllocated = Math.Min(leastAllocated, allocated);
         }
@@ -364,6 +363,8 @@ public class PerformanceBudgetTests : IDisposable
         var leastAllocated = long.MaxValue;
         for (var round = 0; round < BatchRounds; round++)
         {
+            Collected();
+
             var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             var watch = Stopwatch.StartNew();
             engine.DeleteItems(batch);
@@ -400,6 +401,7 @@ public class PerformanceBudgetTests : IDisposable
         for (var round = 0; round < BatchRounds; round++)
         {
             engine.DeleteItems(batch);
+            Collected();
 
             var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             var watch = Stopwatch.StartNew();
