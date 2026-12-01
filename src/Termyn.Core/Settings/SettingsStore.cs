@@ -242,7 +242,9 @@ public sealed class SettingsStore
         foreach (var (key, value) in grouped)
         {
             if (value is JsonValue v && v.TryGetValue(out string? column) && !string.IsNullOrWhiteSpace(column))
+            {
                 groupings[key] = column;
+            }
         }
 
         return groupings;
@@ -335,8 +337,19 @@ public sealed class SettingsStore
     private static bool HasVersion(JsonObject root) => Find(root, "schemaVersion") is not null;
 
     /// <summary>
+    /// Objects that are written whole rather than merged, since they're maps the settings own
+    /// every key of.
+    /// </summary>
+    /// <remarks>
+    /// Merged, a view taken out of <c>groupedViews</c> stayed in the file and came back grouped
+    /// on the next start, and signing out left every one of them there.
+    /// </remarks>
+    private static readonly HashSet<string> Replaced = new(StringComparer.OrdinalIgnoreCase) { "groupedViews" };
+
+    /// <summary>
     /// Copies the known keys over the retained file. Nested objects are merged rather than replaced,
-    /// so an unknown key inside <c>view</c> survives the same way a top-level one does.
+    /// so an unknown key inside <c>view</c> survives the same way a top-level one does. The ones in
+    /// <see cref="Replaced"/> are replaced.
     /// </summary>
     private static void Overlay(JsonObject target, JsonObject source)
     {
@@ -352,7 +365,7 @@ public sealed class SettingsStore
                 target.Remove(variant);
             }
 
-            if (value is JsonObject nested && target[key] is JsonObject existing)
+            if (value is JsonObject nested && target[key] is JsonObject existing && !Replaced.Contains(key))
             {
                 Overlay(existing, nested);
                 continue;

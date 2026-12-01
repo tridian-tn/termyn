@@ -863,7 +863,7 @@ internal sealed class TaskListController : NSViewController
             if (task.IsHeading)
             {
                 var day = tableView.MakeView(DayId, owner) as NSTableCellView ?? TaskCell.Day(DayId);
-                day.TextField!.StringValue = task.Content;
+                TaskCell.ShowHeading(day, task, compact: false);
                 return day;
             }
 
@@ -913,7 +913,7 @@ internal sealed class TaskListController : NSViewController
                     return null!;
 
                 var day = tableView.MakeView(DayId, owner) as NSTableCellView ?? TaskCell.Day(DayId);
-                day.TextField!.StringValue = task.Content;
+                TaskCell.ShowHeading(day, task, compact: true);
                 return day;
             }
 

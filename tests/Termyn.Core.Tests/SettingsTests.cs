@@ -307,6 +307,37 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_view_ungrouped_stays_ungrouped_after_a_restart()
+    {
+        // Saved over a file that already groups both views, by a store that read it, as the app
+        // does from one start to the next.
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"project:p":"Priority","label:Phone":"Due"},"unknownKey":1}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { GroupedViews = new Dictionary<string, string> { ["project:p"] = "Priority" } } });
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["project:p"] = "Priority" },
+            new SettingsStore(Config).Load().View.GroupedViews);
+
+        // Merging is still what everything else in the view gets.
+        Assert.Contains("\"unknownKey\"", File.ReadAllText(Config), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Signing_out_takes_every_grouping_out_of_the_file()
+    {
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"project:p":"Priority"}}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View.WithoutAccount() });
+
+        Assert.Empty(new SettingsStore(Config).Load().View.GroupedViews);
+    }
+
+    [Fact]
     public void Each_views_grouping_comes_back_after_a_restart()
     {
         var store = new SettingsStore(Config);

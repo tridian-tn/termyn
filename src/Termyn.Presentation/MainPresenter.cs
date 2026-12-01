@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Termyn.Core;
@@ -4258,13 +4258,15 @@ public sealed class MainPresenter
     /// <remarks>
     /// Not the task's own column, where every task would be a group of one. Not Due in Upcoming
     /// either, which is already under a heading for each day, so each day would hold one group.
+    /// That goes by the view alone, searching or not: a search there lays the results out flat,
+    /// but a grouping chosen then is saved for Upcoming, and would do nothing once it ended.
     /// </remarks>
     /// <param name="column">The column</param>
     /// <returns>True when it can be grouped by</returns>
     private bool Groupable(TaskColumn column) => column switch
     {
         TaskColumn.Priority or TaskColumn.Project or TaskColumn.Deadline or TaskColumn.Labels => true,
-        TaskColumn.Due => !Grouping,
+        TaskColumn.Due => Selection.View != SmartView.Upcoming,
         _ => false,
     };
 
@@ -4281,12 +4283,19 @@ public sealed class MainPresenter
         lock (_publishing)
         {
             if (column != TaskColumn.None && !Groupable(column)) return false;
-            if (ColumnGroup == column) return false;
 
+            // None takes away whatever's saved for the view, even a column the view can't be
+            // grouped by, so there's always a way back to nothing saved.
             if (column == TaskColumn.None)
-                _groupBy.Remove(Selection.Key);
+            {
+                if (!_groupBy.Remove(Selection.Key)) return false;
+            }
             else
+            {
+                if (_groupBy.TryGetValue(Selection.Key, out var saved) && saved == column) return false;
+
                 _groupBy[Selection.Key] = column;
+            }
         }
 
         if (_projectedFrom is not null) Republish();
@@ -4436,8 +4445,7 @@ public sealed class MainPresenter
 
             foreach (var value in ValuesOf(task, column, today))
             {
-                if (!values.TryGetValue(value.Key, out var group))
-                    values[value.Key] = group = value;
+                if (!values.TryGetValue(value.Key, out var group)) values[value.Key] = group = value;
 
                 group.Rows.Add(task);
                 any = true;
@@ -4449,8 +4457,7 @@ public sealed class MainPresenter
         var ordered = values.Values.ToList();
         ordered.Sort((a, b) => CompareValues(a, b, column));
 
-        if (Sort.Column == column && Sort.Descending)
-            ordered.Reverse();
+        if (Sort.Column == column && Sort.Descending) ordered.Reverse();
 
         var shown = new List<TaskRow>(tasks.Count + ordered.Count + 1);
 
@@ -4501,7 +4508,10 @@ public sealed class MainPresenter
 
             case TaskColumn.Labels:
                 foreach (var label in task.Labels.Distinct(StringComparer.Ordinal))
+                {
                     yield return new GroupValue(label, label);
+                }
+
                 break;
         }
     }

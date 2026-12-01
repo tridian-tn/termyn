@@ -308,7 +308,9 @@ public sealed record ViewState
     {
         var folded = groupings.Count;
         foreach (var (view, column) in groupings)
+        {
             folded ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(view), StringComparer.OrdinalIgnoreCase.GetHashCode(column));
+        }
 
         return folded;
     }

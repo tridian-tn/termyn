@@ -392,11 +392,17 @@ internal sealed class OutlineView : ListView
     /// Asked of the native list rather than of the cache painting reads, so it's right even in the
     /// middle of the list's own handling of a click, before the change has been published.
     /// </remarks>
+    /// <remarks>
+    /// One row for each task. Grouped by label, a task with two labels is on screen twice, and a
+    /// selection taking in both copies would otherwise hand it to everything twice: indented two
+    /// levels, or moved up two places.
+    /// </remarks>
     public IReadOnlyList<TaskRow> SelectedRows
         => SelectedIndices.Cast<int>()
             .Where(i => i < _rows.Count && !_rows[i].IsHeading)
             .Order()
             .Select(i => _rows[i])
+            .DistinctBy(r => r.Id, StringComparer.Ordinal)
             .ToList();
 
     /// <summary>The tasks selected, by id, top to bottom.</summary>
@@ -1742,12 +1748,13 @@ internal sealed class OutlineView : ListView
         const int HhtOnDivider = 0x0004;
 
         var header = SendMessage(Handle, LvmGetHeader, 0, 0);
-        if (header == 0 || !GetWindowRect(header, out var bounds))
-            return null;
+        if (header == 0 || !GetWindowRect(header, out var bounds)) return null;
 
         var screen = ScreenPointOf(lParam);
         if (screen.X < bounds.Left || screen.X >= bounds.Right || screen.Y < bounds.Top || screen.Y >= bounds.Bottom)
+        {
             return null;
+        }
 
         var hit = new HeaderHitTest { X = screen.X - bounds.Left, Y = screen.Y - bounds.Top };
         SendMessage(header, HdmHitTest, 0, ref hit);

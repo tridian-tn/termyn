@@ -294,6 +294,32 @@ public class ColumnGroupingTests
         Assert.Equal(2, presenter.Rows.Count(r => r.IsHeading));
     }
 
+    [Fact]
+    public void None_takes_away_a_column_saved_that_the_view_can_not_use()
+    {
+        var presenter = NewPresenter(Store());
+        presenter.RestoreGroupedViews(new Dictionary<string, string> { [ViewSelection.Of(SmartView.Upcoming).Key] = "Due" });
+        presenter.Select(ViewSelection.Of(SmartView.Upcoming));
+
+        Assert.True(presenter.GroupBy(TaskColumn.None));
+
+        Assert.Empty(presenter.GroupedViews);
+    }
+
+    [Fact]
+    public void A_search_in_upcoming_can_not_be_grouped_by_due_date_either()
+    {
+        // The results are flat while it lasts, but a grouping chosen then is Upcoming's, and would
+        // do nothing once the search ended.
+        var presenter = NewPresenter(Store());
+        presenter.Select(ViewSelection.Of(SmartView.Upcoming));
+        presenter.Search("milk");
+
+        Assert.False(presenter.CanGroupBy(TaskColumn.Due));
+        Assert.False(presenter.GroupBy(TaskColumn.Due));
+        Assert.Empty(presenter.GroupedViews);
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------
 
     private static string[] Shown(MainPresenter presenter) => presenter.Rows.Select(r => r.Content).ToArray();
