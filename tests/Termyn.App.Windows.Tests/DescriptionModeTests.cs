@@ -278,8 +278,75 @@ public class DescriptionModeTests
     {
         // Left in the panel, the keyboard would be in something nobody can see, and typing would go
         // into a description or a comment that's off screen.
-        using var window = Window("termyn-f4-focus.json", out var view, out var editor, shown: true);
+        using var window = Window("termyn-f4-focus.json", out _, out _, shown: true);
+        var box = KeyboardInPanel(window, start);
+
+        Press(box, Keys.F4);
+
+        Assert.Equal((false, false), window.PanelTab);
+        Assert.True(TestWindow.Find<OutlineView>(window).Focused, $"the keyboard was left in the {Focused().GetType().Name}, visible: {Focused().Visible}");
+    }
+
+    [WinFormsFact]
+    public void The_view_menus_description_panel_entry_takes_the_keyboard_out_of_the_panel()
+    {
+        // The same command as F4, clicked in the menu bar rather than pressed.
+        using var window = Window("termyn-f4-menu-focus.json", out _, out _, shown: true);
+        KeyboardInPanel(window, "markdown");
+
+        var label = Termyn.Presentation.Commands.StateOf(AppCommand.ToggleDescription, window.NewContext(null)).Label;
+        var heading = window.MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
+            .Single(menu => MenuItems(menu.DropDownItems).Any(item => item.Text == label));
+
+        heading.ShowDropDown();
+        Application.DoEvents();
+
+        var entry = MenuItems(heading.DropDownItems).Single(item => item.Text == label);
+        Assert.True(entry.Enabled, $"{label} is greyed, so this says nothing");
+
+        entry.PerformClick();
+        Application.DoEvents();
+
+        Assert.Equal((false, false), window.PanelTab);
+        Assert.True(TestWindow.Find<OutlineView>(window).Focused, $"the keyboard was left in the {Focused().GetType().Name}, visible: {Focused().Visible}");
+    }
+
+    [WinFormsFact]
+    public void Closing_the_panel_while_another_window_has_the_keyboard_leaves_the_outline_to_come_back_to()
+    {
+        // The way the command palette runs it: the palette's had the keyboard, and the window may
+        // not have it back yet. Coming back to the window then mustn't land in the hidden panel.
+        using var window = Window("termyn-f4-inactive.json", out _, out _, shown: true);
+        KeyboardInPanel(window, "markdown");
+
+        using var other = new Form();
+        var elsewhere = new TextBox();
+        other.Controls.Add(elsewhere);
+        TestWindow.ShowOffScreen(other);
+        other.Activate();
+        elsewhere.Focus();
+        Application.DoEvents();
+        Assert.True(elsewhere.Focused, "the other window never took the keyboard, so this says nothing");
+
+        window.Run(AppCommand.ToggleDescription);
+        Application.DoEvents();
+        Assert.True(elsewhere.Focused, $"closing the panel took the keyboard from the other window, to the {Focused().GetType().Name}");
+
+        window.Activate();
+        Application.DoEvents();
+
+        Assert.Equal((false, false), window.PanelTab);
+        Assert.True(TestWindow.Find<OutlineView>(window).Focused, $"the keyboard came back to the {Focused().GetType().Name}, visible: {Focused().Visible}");
+    }
+
+    /// <summary>Puts the keyboard in one of the panel's three places to type or read.</summary>
+    /// <param name="window">A window from <see cref="Window"/>, shown</param>
+    /// <param name="start">"markdown", "rendering" or "comments"</param>
+    /// <returns>The control that's been given the keyboard</returns>
+    private static Control KeyboardInPanel(MainForm window, string start)
+    {
         var outline = TestWindow.Find<OutlineView>(window);
+        var view = TestWindow.Find<MarkdownView>(window);
         Control box;
 
         switch (start)
@@ -288,28 +355,26 @@ public class DescriptionModeTests
                 view.Focus();
                 Application.DoEvents();
                 Press(view, Keys.Control | Keys.E);
-                box = editor;
+                box = TestWindow.Find<MarkdownEditor>(window);
                 break;
             case "rendering":
                 view.Focus();
                 box = view;
                 break;
-            default:
+            case "comments":
                 outline.Focus();
                 Application.DoEvents();
                 Press(outline, Keys.F7);
                 box = TestWindow.Find<TextBox>(TestWindow.Find<CommentsView>(window));
                 box.Focus();
                 break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(start), start, "Not one of the panel's places.");
         }
 
         Application.DoEvents();
         Assert.True(box.Focused, $"the {start} never took the focus, so this says nothing");
-
-        Press(box, Keys.F4);
-
-        Assert.Equal((false, false), window.PanelTab);
-        Assert.True(outline.Focused, $"the keyboard was left in the {Focused().GetType().Name}, visible: {Focused().Visible}");
+        return box;
     }
 
     [WinFormsFact]
@@ -331,7 +396,8 @@ public class DescriptionModeTests
         Application.DoEvents();
         Assert.True(editor.Focused, "the markdown never took the focus, so this says nothing");
 
-        // Longer than the test takes, so only F4 can be what saves it.
+        // Longer than the test takes, so the pause in typing can't be what saves it. Closing the
+        // panel saves it, and so does the keyboard leaving the box, so this checks neither on its own.
         window.WaitBeforeSavingDescription(60_000);
         editor.AppendText(", and more");
         Press(editor, Keys.F4);
