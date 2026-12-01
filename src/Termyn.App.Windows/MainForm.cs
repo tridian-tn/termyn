@@ -3446,6 +3446,10 @@ internal sealed class MainForm : Form
             SaveDescription();
         }
 
+        // Asked before the panel goes, since collapsing it doesn't reliably move the keyboard. The
+        // markdown and the rendering keep it while hidden, and the comment box hands it to the split.
+        var keyboardInPanel = !shown && _detail.Panel2.ContainsFocus;
+
         _adjustingPanels = true;
         try
         {
@@ -3470,6 +3474,11 @@ internal sealed class MainForm : Form
             // whatever it was left mid-edit. Set through the same path as every other mode change,
             // since a flag moved on its own would disagree with which pane is actually on top.
             SetDescriptionMode(writing: false, focus: false);
+
+            // Left there, typing would go into a description or a comment nobody can see.
+            if (keyboardInPanel)
+                _outline.Focus();
+
             return;
         }
 

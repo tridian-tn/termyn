@@ -268,6 +268,78 @@ public class DescriptionModeTests
         Assert.True(toComments ? comments.ContainsFocus : view.Focused, "the keyboard was left behind");
     }
 
+    // ---- F4 --------------------------------------------------------------------------------------
+
+    [WinFormsTheory]
+    [InlineData("markdown")]
+    [InlineData("rendering")]
+    [InlineData("comments")]
+    public void F4_from_inside_the_panel_takes_the_keyboard_to_the_outline(string start)
+    {
+        // Left in the panel, the keyboard would be in something nobody can see, and typing would go
+        // into a description or a comment that's off screen.
+        using var window = Window("termyn-f4-focus.json", out var view, out var editor, shown: true);
+        var outline = TestWindow.Find<OutlineView>(window);
+        Control box;
+
+        switch (start)
+        {
+            case "markdown":
+                view.Focus();
+                Application.DoEvents();
+                Press(view, Keys.Control | Keys.E);
+                box = editor;
+                break;
+            case "rendering":
+                view.Focus();
+                box = view;
+                break;
+            default:
+                outline.Focus();
+                Application.DoEvents();
+                Press(outline, Keys.F7);
+                box = TestWindow.Find<TextBox>(TestWindow.Find<CommentsView>(window));
+                box.Focus();
+                break;
+        }
+
+        Application.DoEvents();
+        Assert.True(box.Focused, $"the {start} never took the focus, so this says nothing");
+
+        Press(box, Keys.F4);
+
+        Assert.Equal((false, false), window.PanelTab);
+        Assert.True(outline.Focused, $"the keyboard was left in the {Focused().GetType().Name}, visible: {Focused().Visible}");
+    }
+
+    [WinFormsFact]
+    public void F4_from_the_markdown_saves_what_was_typed()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
+        store.PutResource("items", "a", """{"id":"a","content":"First","description":"Notes","project_id":"p1","child_order":1}""");
+
+        using var window = TestWindow.Build("termyn-f4-saves.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        presenter.Select(ViewSelection.Of(SmartView.All));
+        window.ShowPanelTab(comments: false);
+
+        var editor = TestWindow.Find<MarkdownEditor>(window);
+        TestWindow.Find<OutlineView>(window).SelectId("a");
+
+        window.Run(AppCommand.EditDescription);
+        Application.DoEvents();
+        Assert.True(editor.Focused, "the markdown never took the focus, so this says nothing");
+
+        // Longer than the test takes, so only F4 can be what saves it.
+        window.WaitBeforeSavingDescription(60_000);
+        editor.AppendText(", and more");
+        Press(editor, Keys.F4);
+
+        Assert.False(Writing(window), "the markdown was left open behind the shut panel");
+        Assert.Equal("Notes, and more", presenter.DescriptionOf(SubjectKind.Task, "a"));
+    }
+
     [WinFormsFact]
     public void Clicking_the_comments_tab_takes_the_keyboard_there()
     {
