@@ -303,6 +303,12 @@ public sealed class MainPresenter
 
     public bool IsOffline { get; private set; }
 
+    /// <summary>
+    /// Whether the last failure was Todoist answering with a 403 that wasn't about the token, rather
+    /// than not answering. Only read while <see cref="IsOffline"/>.
+    /// </summary>
+    private bool _refused;
+
     /// <summary>Whether the outline is also showing completed tasks.</summary>
     public bool ShowingCompleted { get; private set; }
 
@@ -559,11 +565,18 @@ public sealed class MainPresenter
     /// <param name="error">What stopped it, when something did</param>
     private void NoteReachable(bool reachable, Exception? error = null)
     {
-        if (IsOffline != reachable)
+        // Kept up to date whether or not the state changes: a refusal after an outage is still one.
+        var refused = !reachable && error is TodoistNetworkException { Status: 403 };
+        var wasRefused = _refused;
+        _refused = refused;
+
+        if (IsOffline != reachable && refused == wasRefused)
             return; // already saying this
 
         if (reachable)
             _log?.Info("Todoist can be reached again.");
+        else if (refused)
+            _log?.Warn("Todoist refused the request with a 403 that isn't about the token. Working from the cache and queuing writes.", error);
         else
             _log?.Warn("Todoist couldn't be reached. Working from the cache and queuing writes.", error);
 
@@ -1061,14 +1074,14 @@ public sealed class MainPresenter
             Pause(ex);
             return CompletedToggle.RateLimited;
         }
-        catch (TodoistNetworkException)
+        catch (TodoistNetworkException ex)
         {
             // Nothing to show and no way to get it. Left off rather than switched on and empty,
             // which would read as "you have completed nothing".
             lock (_publishing)
-                NoteReachable(false);
+                NoteReachable(false, ex);
 
-            return CompletedToggle.Offline;
+            return ex.Status == 403 ? CompletedToggle.Refused : CompletedToggle.Offline;
         }
         finally
         {
@@ -4712,7 +4725,7 @@ public sealed class MainPresenter
             return new SyncStatus(SyncState.Paused, null, until - now, pending, failed);
 
         if (IsOffline)
-            return new SyncStatus(SyncState.Offline, null, null, pending, failed);
+            return new SyncStatus(_refused ? SyncState.Refused : SyncState.Offline, null, null, pending, failed);
 
         return _lastSyncedAt is { } synced
             ? new SyncStatus(SyncState.Synced, now - synced, null, pending, failed)

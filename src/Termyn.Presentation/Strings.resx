@@ -415,6 +415,10 @@
     <value>Offline (showing cached)</value>
     <comment>In the status bar while Todoist can't be reached: the list is the copy kept on this computer, and changes wait to be sent.</comment>
   </data>
+  <data name="SyncStatusRefused" xml:space="preserve">
+    <value>Refused by Todoist (showing cached)</value>
+    <comment>In the status bar while Todoist answers but won't sync, for a reason other than the token: the list is the copy kept on this computer, and changes wait to be sent.</comment>
+  </data>
   <data name="SyncStatusPaused" xml:space="preserve">
     <value>Paused</value>
     <comment>In the status bar while Todoist has asked for syncing to slow down, and it isn't known for how long.</comment>

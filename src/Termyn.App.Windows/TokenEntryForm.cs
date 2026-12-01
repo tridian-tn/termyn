@@ -111,6 +111,9 @@ internal sealed class TokenEntryForm : Form
                 case TokenValidationResult.NetworkError:
                     _status.Text = Strings.TokenUnreachable;
                     break;
+                case TokenValidationResult.Refused:
+                    _status.Text = Strings.TokenRefused;
+                    break;
             }
         }
         catch (Exception)

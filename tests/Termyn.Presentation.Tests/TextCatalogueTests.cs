@@ -55,6 +55,7 @@ public class TextCatalogueTests
     public void Each_sync_state_reads_what_the_catalogue_says()
     {
         Assert.Equal("Offline (showing cached)", new SyncStatus(SyncState.Offline).Describe());
+        Assert.Equal("Refused by Todoist (showing cached)", new SyncStatus(SyncState.Refused).Describe());
         Assert.Equal("Paused", new SyncStatus(SyncState.Paused).Describe());
         Assert.Equal("Paused (retry in 5s)", new SyncStatus(SyncState.Paused, RetryIn: TimeSpan.FromSeconds(5)).Describe());
         Assert.Equal("Reconnect needed", new SyncStatus(SyncState.ReconnectNeeded).Describe());

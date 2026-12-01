@@ -266,6 +266,45 @@ public class AttachmentApiTests
     }
 
     [Fact]
+    public async Task A_403_about_the_token_s_scope_is_an_ordinary_failure()
+    {
+        // A working token that may not do this one thing. Read as a bad token, it signed the user out.
+        var client = new TodoistApiClient(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("""{"error_tag":"AUTH_INSUFFICIENT_TOKEN_SCOPE","http_code":403}""", Encoding.UTF8, "application/json"),
+        })));
+        using var destination = new MemoryStream();
+        using var file = new MemoryStream([1]);
+
+        var download = await Assert.ThrowsAsync<TodoistNetworkException>(
+            () => client.DownloadAsync("tok", "https://files.todoist.com/a", destination, ct: TestContext.Current.CancellationToken));
+        var upload = await Assert.ThrowsAsync<TodoistNetworkException>(
+            () => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+        var delete = await Assert.ThrowsAsync<TodoistNetworkException>(
+            () => client.DeleteUploadAsync("tok", "https://files.todoist.com/a", TestContext.Current.CancellationToken));
+
+        Assert.All([download, upload, delete], ex => Assert.Equal(403, ex.Status));
+    }
+
+    [Fact]
+    public async Task A_403_tagged_as_an_auth_failure_is_a_rejected_token()
+    {
+        // What Todoist sends for a token with a space in it.
+        var client = new TodoistApiClient(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("""{"error_tag":"AUTH_INVALID_AUTHENTICATION_HEADER","http_code":403}""", Encoding.UTF8, "application/json"),
+        })));
+        using var destination = new MemoryStream();
+        using var file = new MemoryStream([1]);
+
+        await Assert.ThrowsAsync<TodoistAuthException>(
+            () => client.DownloadAsync("tok", "https://files.todoist.com/a", destination, ct: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<TodoistAuthException>(() => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<TodoistAuthException>(
+            () => client.DeleteUploadAsync("tok", "https://files.todoist.com/a", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task A_refused_delete_is_still_reported()
     {
         var client = new TodoistApiClient(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError))));

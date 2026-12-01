@@ -112,8 +112,7 @@ public sealed class TodoistApiClient : ITodoistApi
             using var deadline = Deadline(ct);
             using var req = SyncRequest(token, "*", ["user"], []);
             using var resp = await SendRawAsync(req, deadline.Token);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return TokenProbe.Rejected;
+            if (await TokenTurnedAwayAsync(resp, deadline.Token)) return TokenProbe.Rejected;
             EnsureReachable(resp);
 
             try
@@ -141,11 +140,7 @@ public sealed class TodoistApiClient : ITodoistApi
             using var deadline = Deadline(ct);
             using var req = SyncRequest(token, syncToken, resourceTypes, commands);
             using var resp = await SendRawAsync(req, deadline.Token);
-
-            // A 403 counts here as well as a 401. The sync is the whole account rather than one thing in
-            // it, so there's nothing narrower for it to be about than the token.
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new TodoistAuthException(Strings.TokenRejected);
+            await RejectBadTokenAsync(resp, deadline.Token);
             EnsureReachable(resp);
 
             // Parse straight off the response stream: buffering the whole body as a string first would
@@ -194,9 +189,7 @@ public sealed class TodoistApiClient : ITodoistApi
 
             using var deadline = Deadline(ct);
             using var resp = await SendRawAsync(req, deadline.Token);
-
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new TodoistAuthException(Strings.TokenRejected);
+            await RejectBadTokenAsync(resp, deadline.Token);
             EnsureReachable(resp);
 
             try
@@ -258,8 +251,7 @@ public sealed class TodoistApiClient : ITodoistApi
             using var resp = await SendRawAsync(req, stall.Token, waitsForHeaders: false);
 
             // Somebody else's server turning us away says nothing about a token it was never sent.
-            if (authorised)
-                RejectBadToken(resp);
+            if (authorised) await RejectBadTokenAsync(resp, stall.Token);
             EnsureReachable(resp);
 
             try
@@ -321,7 +313,7 @@ public sealed class TodoistApiClient : ITodoistApi
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
             using var resp = await SendRawAsync(req, stall.Token, waitsForHeaders: false);
-            RejectBadToken(resp);
+            await RejectBadTokenAsync(resp, stall.Token);
             EnsureReachable(resp);
 
             try
@@ -354,7 +346,7 @@ public sealed class TodoistApiClient : ITodoistApi
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
             using var resp = await SendRawAsync(req, deadline.Token);
-            RejectBadToken(resp);
+            await RejectBadTokenAsync(resp, deadline.Token);
 
             // Already gone is the outcome asked for. Todoist answers a second delete with a not-found,
             // and treating that as a failure would leave a retry that can never succeed.
@@ -369,16 +361,83 @@ public sealed class TodoistApiClient : ITodoistApi
         }
     }
 
-    /// <summary>Throws for an upload or file request whose token was turned away.</summary>
-    /// <remarks>
-    /// A 401 only. A 403 here is about the file — one the account may not see, or a project it has
-    /// left — and reading it as a bad token would sign somebody out over a permission. It goes on to
-    /// be reported as the failure it is.
-    /// </remarks>
-    private static void RejectBadToken(HttpResponseMessage resp)
+    /// <summary>Throws for a request whose token was turned away.</summary>
+    /// <param name="resp">The answer to the request</param>
+    /// <param name="ct">The call's deadline, for reading a 403's body</param>
+    private static async Task RejectBadTokenAsync(HttpResponseMessage resp, CancellationToken ct)
     {
-        if (resp.StatusCode is HttpStatusCode.Unauthorized)
-            throw new TodoistAuthException(Strings.TokenRejected);
+        if (await TokenTurnedAwayAsync(resp, ct)) throw new TodoistAuthException(Strings.TokenRejected);
+    }
+
+    /// <summary>
+    /// The tags Todoist puts on a 403 that's about the token itself, as it sent them for a token
+    /// with a space in it, an empty one, and none at all.
+    /// </summary>
+    /// <remarks>
+    /// Named one by one rather than matched on their <c>AUTH_</c> prefix: a tag like
+    /// <c>AUTH_INSUFFICIENT_TOKEN_SCOPE</c> is about what a working token may do, and reading it as
+    /// a bad one would sign somebody out over a permission.
+    /// </remarks>
+    private static readonly HashSet<string> BadTokenTags = new(StringComparer.Ordinal)
+    {
+        "AUTH_INVALID_TOKEN",
+        "AUTH_INVALID_AUTHENTICATION_HEADER",
+    };
+
+    /// <summary>The most of a 403's body read to find its tag.</summary>
+    /// <remarks>
+    /// Todoist's error bodies run to a few hundred bytes, so one longer than this isn't one of them,
+    /// and a file host's error page shouldn't be read whole to find that out.
+    /// </remarks>
+    private const int MaxErrorBody = 16 * 1024;
+
+    /// <summary>Whether Todoist turned the request away over its token.</summary>
+    /// <remarks>
+    /// A 401 always is. A 403 is only when it's tagged as one of <see cref="BadTokenTags"/>: Todoist
+    /// sends one with <c>AUTH_INVALID_AUTHENTICATION_HEADER</c> for a token with a space in it, so a
+    /// pasted token with a stray space wouldn't read as rejected without the tag. Any other 403 is
+    /// about something the account isn't allowed, like a file a collaborator uploaded, and signing
+    /// somebody out over a permission is wrong. That one goes on to be reported as the failure it is.
+    ///
+    /// A made-up token gets a 401 tagged <c>AUTH_INVALID_TOKEN</c>, on the sync and the
+    /// completed-tasks endpoints alike.
+    /// </remarks>
+    /// <param name="resp">The answer to the request</param>
+    /// <param name="ct">The call's deadline, for reading a 403's body</param>
+    /// <returns>True for a 401, or a 403 whose <c>error_tag</c> is one of <see cref="BadTokenTags"/></returns>
+    private static async Task<bool> TokenTurnedAwayAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        if (resp.StatusCode is HttpStatusCode.Unauthorized) return true;
+        if (resp.StatusCode is not HttpStatusCode.Forbidden) return false;
+
+        try
+        {
+            var body = new byte[MaxErrorBody];
+            var length = 0;
+            await using (var stream = await resp.Content.ReadAsStreamAsync(ct))
+            {
+                int read;
+                while (length < body.Length && (read = await stream.ReadAsync(body.AsMemory(length), ct)) > 0)
+                {
+                    length += read;
+                }
+            }
+
+            if (length == body.Length) return false;
+
+            // JsonDocument rather than JsonNode: it takes a repeated key as it comes, where a
+            // JsonObject throws an ArgumentException on the first lookup.
+            using var doc = JsonDocument.Parse(body.AsMemory(0, length));
+            return doc.RootElement.ValueKind is JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error_tag", out var tag)
+                && tag.ValueKind is JsonValueKind.String
+                && BadTokenTags.Contains(tag.GetString()!);
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException)
+        {
+            // A body that won't read names no tag, so it's left as an ordinary 403.
+            return false;
+        }
     }
 
     /// <summary>Sends a prepared request, turning transport failures into the exception callers expect.</summary>

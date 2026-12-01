@@ -48,6 +48,10 @@
     <value>Couldn't reach Todoist. Check your connection and try again.</value>
     <comment>Shown under the token field when Todoist couldn't be reached to check the token.</comment>
   </data>
+  <data name="TokenRefused" xml:space="preserve">
+    <value>Todoist refused the check, for a reason other than the token. Try again later.</value>
+    <comment>Shown under the token field when Todoist answered, but said no to checking the token for some reason that isn't the token being wrong.</comment>
+  </data>
   <data name="TokenSaveFailed" xml:space="preserve">
     <value>The token couldn't be saved to your Keychain. Try again.</value>
     <comment>Shown under the token field when Todoist accepted the token but the Keychain wouldn't store it.</comment>
