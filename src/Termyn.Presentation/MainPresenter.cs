@@ -79,7 +79,15 @@ public sealed record TaskRow(
     /// <summary>
     /// The section the task is in, or the one a section's heading heads, or null for neither.
     /// </summary>
-    string? SectionId = null);
+    string? SectionId = null,
+
+    /// <summary>
+    /// The id of the project named in <c>Project</c>, or null when the task's project isn't held.
+    /// </summary>
+    /// <remarks>
+    /// For grouping by project. Two projects can have the same name, and they're two groups.
+    /// </remarks>
+    string? ProjectId = null);
 
 /// <summary>
 /// One comment, as the pane draws it.
@@ -1517,6 +1525,30 @@ public sealed class MainPresenter
             {
                 _recent[i] = RenamedLabelKey(_recent[i], renames);
             }
+        }
+
+        Rekey(_groupBy, key => RenamedLabelKey(key, renames));
+    }
+
+    /// <summary>
+    /// Moves each view's grouping onto the key its view goes by now.
+    /// </summary>
+    /// <remarks>
+    /// A project made here gets the server's id at the next sync, and a label renamed anywhere
+    /// gets its new name. Left under the old key, the view lost its grouping and the old key was
+    /// saved for nothing. A key already in use keeps what it had.
+    /// </remarks>
+    /// <param name="groupings">Each view's column, by its key</param>
+    /// <param name="renamed">The key a view goes by now, given the one it went by</param>
+    private static void Rekey(Dictionary<string, TaskColumn> groupings, Func<string, string> renamed)
+    {
+        foreach (var (key, column) in groupings.ToList())
+        {
+            var now = renamed(key);
+            if (now == key) continue;
+
+            groupings.Remove(key);
+            groupings.TryAdd(now, column);
         }
     }
 
@@ -3484,6 +3516,7 @@ public sealed class MainPresenter
             FollowRename();
             FollowRenameInRecent();
             FollowRenameInTasks();
+            Rekey(_groupBy, RenamedKey);
             FollowLabelRename(_projectedFrom, snapshot);
 
             // After the sidebar, which is what it's checked against, and before the path and the
@@ -3785,7 +3818,8 @@ public sealed class MainPresenter
                 Deadline: DateShown(item.Deadline, snapshot.TimeZone, snapshot.Today),
                 DeadlineOn: SmartViews.DeadlineOn(item, snapshot.TimeZone),
                 Advancing: item.IsRecurring && snapshot.Closing.Contains(item.Id),
-                SectionId: item.SectionId);
+                SectionId: item.SectionId,
+                ProjectId: project.Name is null ? null : item.ProjectId);
         }
     }
 
@@ -4377,9 +4411,8 @@ public sealed class MainPresenter
         var settled = new List<TaskRow>();
         var stretch = new List<TaskRow>();
 
-        // Under another heading, the column's go one level in, so the two read as a heading and
-        // the groups within it.
-        var depth = rows.Any(r => r.IsHeading) ? 1 : 0;
+        // The heading the stretch is under, or none: a project's tasks in no section come before
+        // its first section's heading.
         var scope = string.Empty;
 
         foreach (var row in rows)
@@ -4400,9 +4433,11 @@ public sealed class MainPresenter
         grouped.AddRange(settled);
         return grouped;
 
+        // Under another heading, the column's go one level in, so the two read as a heading and
+        // the groups within it. With nothing over them they're not indented.
         void Flush()
         {
-            grouped.AddRange(Grouped(stretch, column, scope, depth, snapshot.Today));
+            grouped.AddRange(Grouped(stretch, column, scope, scope.Length == 0 ? 0 : 1, snapshot.Today));
             stretch.Clear();
         }
     }
@@ -4492,8 +4527,10 @@ public sealed class MainPresenter
                     task.Priority);
                 break;
 
+            // By id, so two projects of the same name are two groups. Both are headed by name,
+            // and come out in the order their ids give, which is the same each time.
             case TaskColumn.Project when task.Project.Length > 0:
-                yield return new GroupValue(task.Project, task.Project);
+                yield return new GroupValue(task.ProjectId ?? task.Project, task.Project);
                 break;
 
             // The day it falls on rather than the words in the column, which for a repeat are

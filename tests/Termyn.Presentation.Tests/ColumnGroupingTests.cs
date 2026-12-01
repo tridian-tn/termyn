@@ -114,6 +114,24 @@ public class ColumnGroupingTests
     }
 
     [Fact]
+    public void Two_projects_with_one_name_are_two_groups()
+    {
+        var store = Store();
+        store.PutResource("projects", "r", """{"id":"r","name":"Work","child_order":3}""");
+        store.PutResource("items", "w", """{"id":"w","content":"Other work","project_id":"r","child_order":1}""");
+        var presenter = NewPresenter(store);
+        presenter.Select(ViewSelection.Of(SmartView.All));
+
+        presenter.GroupBy(TaskColumn.Project);
+
+        // Tied on name, they come in the order of their ids, so "p" before "r" every time.
+        Assert.Equal(
+            ["Home", "Mow lawn", "Work", "Call bank", "Buy milk", "Oat milk", "File taxes", "Work", "Other work"],
+            presenter.Rows.Select(r => r.Content));
+        Assert.Equal(3, presenter.Rows.Where(r => r.IsHeading).Select(r => r.Id).Distinct().Count());
+    }
+
+    [Fact]
     public void Sorted_the_other_way_by_the_same_column_the_groups_turn_round()
     {
         var presenter = InProject();
@@ -144,6 +162,8 @@ public class ColumnGroupingTests
     [Fact]
     public void Under_sections_the_column_groups_each_section_one_level_in()
     {
+        // The tasks in no section come first, with no heading over them, so their groups aren't
+        // indented. Admin's are.
         var presenter = InProject();
         presenter.SetGroupBySection(true);
 
@@ -153,7 +173,7 @@ public class ColumnGroupingTests
             ["Priority 1", "Call bank", "Priority 2", "Oat milk", "Priority 4", "Buy milk", "Admin", "Priority 4", "File taxes"],
             Shown(presenter));
         Assert.Equal(
-            [1, 1, 1, 0, 1],
+            [0, 0, 0, 0, 1],
             presenter.Rows.Where(r => r.IsHeading).Select(r => r.Depth).ToArray());
 
         // Two headings saying the same thing under different sections are still two rows.
