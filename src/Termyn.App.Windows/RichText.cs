@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Termyn.App.Windows;
@@ -117,6 +118,36 @@ internal static class RichText
     }
 
     /// <summary>
+    /// Stops a box drawing while its document is replaced, if it's on screen to draw at all.
+    /// </summary>
+    /// <remarks>
+    /// WM_SETREDRAW does its work through WS_VISIBLE: turning drawing off clears the style and
+    /// turning it back on sets it, whatever it was before. So a hidden box that was restyled came
+    /// back on screen while WinForms still had it as hidden. The markdown turned up over the
+    /// rendering and took the typing, with the pencil and the ring both saying it was being read.
+    /// A hidden box draws nothing anyway, so it's left alone.
+    /// </remarks>
+    /// <param name="box">The box about to be handed a document</param>
+    /// <returns>True when drawing was stopped, and so has to be started again</returns>
+    internal static bool StopDrawing(RichTextBox box)
+    {
+        if ((GetWindowLong(box.Handle, GwlStyle) & WsVisible) == 0) return false;
+
+        SendMessage(box.Handle, WmSetRedraw, 0, 0);
+        return true;
+    }
+
+    /// <summary>Lets a box draw again after <see cref="StopDrawing"/>, and draws it.</summary>
+    /// <param name="box">The box that was handed a document</param>
+    /// <param name="stopped">What StopDrawing returned</param>
+    internal static void StartDrawing(RichTextBox box, bool stopped)
+    {
+        if (stopped) SendMessage(box.Handle, WmSetRedraw, 1, 0);
+
+        box.Invalidate();
+    }
+
+    /// <summary>
     /// Writes text into a rich text document without any of it being read as instructions.
     /// </summary>
     /// <remarks>
@@ -185,4 +216,14 @@ internal static class RichText
         => char.IsHighSurrogate(text[i])
             ? i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1])
             : i == 0 || !char.IsHighSurrogate(text[i - 1]);
+
+    private const int WmSetRedraw = 0x000B;
+    private const int GwlStyle = -16;
+    private const int WsVisible = 0x10000000;
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(nint window, int index);
 }

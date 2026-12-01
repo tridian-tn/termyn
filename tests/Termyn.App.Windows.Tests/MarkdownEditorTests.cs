@@ -64,6 +64,34 @@ public class MarkdownEditorTests
         Assert.Equal(0, editor.SelectionLength);
     }
 
+    [WinFormsFact]
+    public void Restyling_a_hidden_box_leaves_it_hidden()
+    {
+        // Drawing's switched off around a restyle with WM_SETREDRAW, which works by clearing and
+        // setting WS_VISIBLE. Switched back on regardless, it showed a box WinForms had hidden, so
+        // a description changed elsewhere while it was being read put the markdown over the
+        // rendering.
+        using var editor = Editing("First");
+        editor.Visible = false;
+
+        editor.Text = "**Second**";
+        editor.Restyle();
+
+        Assert.False(editor.Visible);
+        Assert.False(HasVisibleStyle(editor), "the restyle put the hidden box's window back on screen");
+    }
+
+    /// <summary>Whether Windows has the box's own window as shown, whatever WinForms thinks.</summary>
+    /// <param name="box">The box to ask about</param>
+    /// <returns>True when its window has WS_VISIBLE</returns>
+    internal static bool HasVisibleStyle(Control box) => (GetWindowLong(box.Handle, GwlStyle) & WsVisible) != 0;
+
+    private const int GwlStyle = -16;
+    private const int WsVisible = 0x10000000;
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(nint window, int index);
+
     /// <param name="host">
     /// A window to put it in, for a test that presses keys at it. Left on its own the control has no
     /// form above it, and a key held with Alt never reaches it the way it would in the app
