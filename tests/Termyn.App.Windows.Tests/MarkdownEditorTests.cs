@@ -69,7 +69,8 @@ public class MarkdownEditorTests
     {
         // Drawing's switched off around a restyle with WM_SETREDRAW, which works by clearing and
         // setting WS_VISIBLE. Switched back on regardless, it showed a box WinForms had hidden, so
-        // selecting another task put the markdown over the rendering.
+        // a description changed elsewhere while it was being read put the markdown over the
+        // rendering.
         using var editor = Editing("First");
         editor.Visible = false;
 
