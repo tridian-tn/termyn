@@ -1229,6 +1229,10 @@ public sealed class SyncEngine
     /// <remarks>
     /// Built once for a batch of deletes rather than for each of them: built for each, deleting
     /// the whole account read it once per task.
+    ///
+    /// The two ids are read straight from each task's JSON, the way the projection reads them,
+    /// rather than projecting every task to get at them. After an undo or a sync none of them are
+    /// projected yet, and projecting the whole account cost a third of deleting it.
     /// </remarks>
     private Dictionary<string, List<string>> ChildrenByParent()
     {
@@ -1242,9 +1246,9 @@ public sealed class SyncEngine
             list.Add(child);
         }
 
-        foreach (var item in Model.Items())
+        foreach (var json in Model.All(ResourceType.Items))
         {
-            Add(item.ParentId, item.Id);
+            Add(JsonRead.String(json, "parent_id"), JsonRead.String(json, "id") ?? string.Empty);
         }
 
         foreach (var (id, json) in _completed)
@@ -2480,6 +2484,9 @@ public sealed class SyncEngine
     /// <returns>The ids under it, nearest first</returns>
     private static List<string> DescendantsOf(string id, Dictionary<string, List<string>> byParent)
     {
+        // Most tasks have nothing under them, and a batch delete asks once for each.
+        if (!byParent.ContainsKey(id)) return [];
+
         var seen = new HashSet<string>(StringComparer.Ordinal) { id };
         var found = new List<string>();
         var level = new List<string> { id };
