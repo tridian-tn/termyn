@@ -55,7 +55,7 @@ public class HeaderGroupByTests
         try
         {
             Assert.True(menu.Visible);
-            Assert.Equal(["Group by priority", "Reset column grouping"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
+            Assert.Equal(["Group by priority"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
 
             menu.Items.OfType<ToolStripMenuItem>().First().PerformClick();
         }
@@ -79,6 +79,8 @@ public class HeaderGroupByTests
         var menu = window.HeaderMenu;
         try
         {
+            Assert.Equal(["Group by priority", "Stop grouping"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
+
             var entry = menu.Items.OfType<ToolStripMenuItem>().First();
             Assert.True(entry.Checked);
 
@@ -91,6 +93,42 @@ public class HeaderGroupByTests
 
         Assert.Equal(TaskColumn.None, presenter.GroupedBy);
         Assert.DoesNotContain(presenter.Rows, r => r.IsHeading);
+    }
+
+    [WinFormsFact]
+    public void Grouped_by_another_column_a_header_offers_its_own_and_stop_grouping()
+    {
+        using var window = Window("termyn-header-stop.json", out var presenter);
+        var outline = TestWindow.Find<OutlineView>(window);
+        presenter.GroupBy(TaskColumn.Priority);
+
+        RightClick(outline, HeaderPoint(outline, TaskColumn.Project));
+        var menu = window.HeaderMenu;
+        try
+        {
+            var items = menu.Items.OfType<ToolStripMenuItem>().ToList();
+            Assert.Equal(["Group by project", "Stop grouping"], items.Select(i => i.Text).ToArray());
+            Assert.All(items, i => Assert.False(i.Checked));
+
+            items[1].PerformClick();
+        }
+        finally
+        {
+            menu.Close();
+        }
+
+        Assert.Equal(TaskColumn.None, presenter.GroupedBy);
+    }
+
+    [WinFormsFact]
+    public void The_task_header_of_an_ungrouped_view_opens_no_menu()
+    {
+        using var window = Window("termyn-header-task.json", out _);
+        var outline = TestWindow.Find<OutlineView>(window);
+
+        RightClick(outline, HeaderPoint(outline, TaskColumn.Content));
+
+        Assert.False(window.HeaderMenu.Visible);
     }
 
     // ---- Helpers -------------------------------------------------------------------------------

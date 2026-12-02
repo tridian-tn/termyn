@@ -26,18 +26,15 @@ public class GroupByCommandTests
     }
 
     [Fact]
-    public void Reset_is_offered_only_while_the_view_is_grouped_by_a_column()
+    public void None_is_ticked_while_the_view_is_not_grouped_by_a_column()
     {
         var ungrouped = new CommandContext(Groupable: [TaskColumn.Priority]);
         var grouped = new CommandContext(GroupedBy: TaskColumn.Priority, Groupable: [TaskColumn.Priority]);
 
-        Assert.Equal("Reset column grouping", Commands.StateOf(AppCommand.GroupByNone, grouped).Label);
-        Assert.False(Commands.StateOf(AppCommand.GroupByNone, ungrouped).Enabled);
-        Assert.True(Commands.StateOf(AppCommand.GroupByNone, grouped).Enabled);
-
-        // An action rather than a state, so never ticked.
-        Assert.False(Commands.StateOf(AppCommand.GroupByNone, ungrouped).Checked);
+        Assert.Equal("None", Commands.StateOf(AppCommand.GroupByNone, ungrouped).Label);
+        Assert.True(Commands.StateOf(AppCommand.GroupByNone, ungrouped).Checked);
         Assert.False(Commands.StateOf(AppCommand.GroupByNone, grouped).Checked);
+        Assert.True(Commands.StateOf(AppCommand.GroupByNone, grouped).Enabled);
     }
 
     [Fact]
@@ -72,18 +69,26 @@ public class GroupByCommandTests
     }
 
     [Fact]
-    public void A_header_offers_its_own_column_and_the_way_back()
+    public void An_ungrouped_header_offers_only_its_own_column()
     {
-        var entries = Menus.HeaderContext(TaskColumn.Project);
-
-        Assert.Equal([AppCommand.GroupByProject, AppCommand.GroupByNone], entries.Select(e => e.Command).ToArray());
-        Assert.True(entries[1].SeparatorBefore);
+        Assert.Equal([AppCommand.GroupByProject], Menus.HeaderContext(TaskColumn.Project, grouped: false).Select(e => e.Command).ToArray());
     }
 
     [Fact]
-    public void The_task_column_header_offers_only_the_way_back()
+    public void A_grouped_header_offers_its_own_column_and_stop_grouping()
     {
-        Assert.Equal([AppCommand.GroupByNone], Menus.HeaderContext(TaskColumn.Content).Select(e => e.Command).ToArray());
+        var entries = Menus.HeaderContext(TaskColumn.Project, grouped: true);
+
+        Assert.Equal([AppCommand.GroupByProject, AppCommand.GroupByNone], entries.Select(e => e.Command).ToArray());
+        Assert.Equal([null, "Stop grouping"], entries.Select(e => e.Label).ToArray());
+        Assert.False(entries[1].SeparatorBefore);
+    }
+
+    [Fact]
+    public void The_task_column_header_offers_stop_grouping_or_nothing()
+    {
+        Assert.Empty(Menus.HeaderContext(TaskColumn.Content, grouped: false));
+        Assert.Equal([AppCommand.GroupByNone], Menus.HeaderContext(TaskColumn.Content, grouped: true).Select(e => e.Command).ToArray());
     }
 
     [Fact]

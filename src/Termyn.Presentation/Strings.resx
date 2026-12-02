@@ -1086,8 +1086,12 @@
     <comment>The View menu's submenu of columns to group the list by. The ampersand marks the menu's access key.</comment>
   </data>
   <data name="CommandGroupByNone" xml:space="preserve">
-    <value>Reset column grouping</value>
-    <comment>Stops grouping the open view by a column. Section and day headings are separate and stay.</comment>
+    <value>None</value>
+    <comment>First in the View menu's Group by column submenu, ticked while the open view isn't grouped by a column. Section and day headings are separate and stay.</comment>
+  </data>
+  <data name="CommandStopGrouping" xml:space="preserve">
+    <value>Stop grouping</value>
+    <comment>In a column header's right-click menu while the view is grouped by a column. Takes the grouping off.</comment>
   </data>
   <data name="CommandGroupByPriority" xml:space="preserve">
     <value>Group by priority</value>

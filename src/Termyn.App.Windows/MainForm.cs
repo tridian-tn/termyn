@@ -438,8 +438,10 @@ internal sealed class MainForm : Form
         _headerMenu = new ContextMenuStrip();
         _outline.HeaderMenuRequested += (column, at) =>
         {
-            Refill(_headerMenu.Items, Menus.HeaderContext(column));
-            _headerMenu.Show(at);
+            Refill(_headerMenu.Items, Menus.HeaderContext(column, _presenter.GroupedBy != TaskColumn.None));
+
+            // The task's header in a view that isn't grouped has nothing to offer.
+            if (_headerMenu.Items.Count > 0) _headerMenu.Show(at);
         };
 
         _unsupported = new LinkLabel
@@ -3631,7 +3633,7 @@ internal sealed class MainForm : Form
             }
 
             var state = Presentation.Commands.StateOf(entry.Command, context);
-            var item = new ToolStripMenuItem(state.Label)
+            var item = new ToolStripMenuItem(entry.Label ?? state.Label)
             {
                 Enabled = state.Enabled,
                 Checked = state.Checked,
