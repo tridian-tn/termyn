@@ -474,12 +474,12 @@ public static class Commands
                 context.CanGroupBySection,
                 context.GroupingBySection),
 
-            // One of these is ticked for the open view, None when it isn't grouped by a column.
-            // Each column's is greyed where the view can't be grouped by it, Due in Upcoming say.
+            // The column the open view is grouped by is ticked. Each column's is greyed where the
+            // view can't be grouped by it, Due in Upcoming say. Reset is an action rather than a
+            // state, so it's never ticked, and it's greyed while there's nothing to reset.
             AppCommand.GroupByNone => new CommandState(
                 Strings.CommandGroupByNone,
-                context.Groupable is { Count: > 0 },
-                context.GroupedBy == TaskColumn.None),
+                context.GroupedBy != TaskColumn.None),
             AppCommand.GroupByPriority => GroupBy(Strings.CommandGroupByPriority, TaskColumn.Priority),
             AppCommand.GroupByProject => GroupBy(Strings.CommandGroupByProject, TaskColumn.Project),
             AppCommand.GroupByDue => GroupBy(Strings.CommandGroupByDue, TaskColumn.Due),

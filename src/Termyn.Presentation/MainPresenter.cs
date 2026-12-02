@@ -4305,6 +4305,26 @@ public sealed class MainPresenter
     };
 
     /// <summary>
+    /// Groups the open view by a column, or stops grouping it when it's already grouped by that
+    /// one.
+    /// </summary>
+    /// <remarks>
+    /// What clicking a column's entry does. It's ticked while the view is grouped by it, and
+    /// clicking a ticked entry takes the tick off.
+    /// </remarks>
+    /// <param name="column">The column</param>
+    /// <returns>False when nothing changed, as for <see cref="GroupBy"/></returns>
+    public bool ToggleGroupBy(TaskColumn column)
+    {
+        lock (_publishing)
+        {
+            if (column != TaskColumn.None && ColumnGroup == column) column = TaskColumn.None;
+        }
+
+        return GroupBy(column);
+    }
+
+    /// <summary>
     /// Groups the open view by a column, or stops grouping it.
     /// </summary>
     /// <remarks>

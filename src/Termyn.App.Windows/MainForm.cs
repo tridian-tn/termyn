@@ -3935,7 +3935,7 @@ internal sealed class MainForm : Form
 
             case AppCommand.GroupByNone or AppCommand.GroupByPriority or AppCommand.GroupByProject
                 or AppCommand.GroupByDue or AppCommand.GroupByDeadline or AppCommand.GroupByLabels:
-                Guarded(() => _presenter.GroupBy(Commands.GroupColumnOf(command) ?? TaskColumn.None));
+                Guarded(() => _presenter.ToggleGroupBy(Commands.GroupColumnOf(command) ?? TaskColumn.None));
                 return false;
 
             case AppCommand.History:

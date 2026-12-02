@@ -55,7 +55,7 @@ public class HeaderGroupByTests
         try
         {
             Assert.True(menu.Visible);
-            Assert.Equal(["Group by priority", "No column grouping"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
+            Assert.Equal(["Group by priority", "Reset column grouping"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
 
             menu.Items.OfType<ToolStripMenuItem>().First().PerformClick();
         }
@@ -66,6 +66,31 @@ public class HeaderGroupByTests
 
         Assert.Equal(TaskColumn.Priority, presenter.GroupedBy);
         Assert.Equal("Priority 1", presenter.Rows[0].Content);
+    }
+
+    [WinFormsFact]
+    public void Clicking_the_ticked_column_in_the_header_menu_ungroups_the_view()
+    {
+        using var window = Window("termyn-header-ungroup.json", out var presenter);
+        var outline = TestWindow.Find<OutlineView>(window);
+        presenter.GroupBy(TaskColumn.Priority);
+
+        RightClick(outline, HeaderPoint(outline, TaskColumn.Priority));
+        var menu = window.HeaderMenu;
+        try
+        {
+            var entry = menu.Items.OfType<ToolStripMenuItem>().First();
+            Assert.True(entry.Checked);
+
+            entry.PerformClick();
+        }
+        finally
+        {
+            menu.Close();
+        }
+
+        Assert.Equal(TaskColumn.None, presenter.GroupedBy);
+        Assert.DoesNotContain(presenter.Rows, r => r.IsHeading);
     }
 
     // ---- Helpers -------------------------------------------------------------------------------

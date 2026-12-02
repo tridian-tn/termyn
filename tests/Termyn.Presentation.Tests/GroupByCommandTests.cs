@@ -26,12 +26,18 @@ public class GroupByCommandTests
     }
 
     [Fact]
-    public void None_is_ticked_while_the_view_is_not_grouped_by_a_column()
+    public void Reset_is_offered_only_while_the_view_is_grouped_by_a_column()
     {
-        var context = new CommandContext(Groupable: [TaskColumn.Priority]);
+        var ungrouped = new CommandContext(Groupable: [TaskColumn.Priority]);
+        var grouped = new CommandContext(GroupedBy: TaskColumn.Priority, Groupable: [TaskColumn.Priority]);
 
-        Assert.True(Commands.StateOf(AppCommand.GroupByNone, context).Checked);
-        Assert.True(Commands.StateOf(AppCommand.GroupByNone, context).Enabled);
+        Assert.Equal("Reset column grouping", Commands.StateOf(AppCommand.GroupByNone, grouped).Label);
+        Assert.False(Commands.StateOf(AppCommand.GroupByNone, ungrouped).Enabled);
+        Assert.True(Commands.StateOf(AppCommand.GroupByNone, grouped).Enabled);
+
+        // An action rather than a state, so never ticked.
+        Assert.False(Commands.StateOf(AppCommand.GroupByNone, ungrouped).Checked);
+        Assert.False(Commands.StateOf(AppCommand.GroupByNone, grouped).Checked);
     }
 
     [Fact]

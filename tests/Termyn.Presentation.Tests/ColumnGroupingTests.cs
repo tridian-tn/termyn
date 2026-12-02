@@ -253,6 +253,22 @@ public class ColumnGroupingTests
     }
 
     [Fact]
+    public void Toggling_the_column_it_is_grouped_by_ungroups_it()
+    {
+        var presenter = InProject();
+
+        Assert.True(presenter.ToggleGroupBy(TaskColumn.Priority));
+        Assert.Equal(TaskColumn.Priority, presenter.GroupedBy);
+
+        Assert.True(presenter.ToggleGroupBy(TaskColumn.Labels));
+        Assert.Equal(TaskColumn.Labels, presenter.GroupedBy);
+
+        Assert.True(presenter.ToggleGroupBy(TaskColumn.Labels));
+        Assert.Equal(TaskColumn.None, presenter.GroupedBy);
+        Assert.Empty(presenter.GroupedViews);
+    }
+
+    [Fact]
     public void Grouping_the_same_way_twice_changes_nothing()
     {
         var presenter = InProject();
