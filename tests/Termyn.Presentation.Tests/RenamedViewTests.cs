@@ -220,6 +220,39 @@ public class RenamedViewTests
     }
 
     [Fact]
+    public async Task A_label_renamed_elsewhere_keeps_its_views_grouping()
+    {
+        var (presenter, api) = SeededWithLabel();
+        presenter.Select(ViewSelection.OfLabel("home"));
+        presenter.GroupBy(TaskColumn.Priority);
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(TaskColumn.Priority, presenter.GroupedBy);
+        Assert.Equal(new Dictionary<string, string> { [SidebarKeys.For(SidebarKind.Label, "house")] = "Priority" }, presenter.GroupedViews);
+    }
+
+    [Fact]
+    public async Task A_project_made_here_keeps_its_views_grouping_once_the_server_names_it()
+    {
+        var (presenter, api) = Seeded();
+        presenter.AddProject("Errands");
+        presenter.Select(ViewSelection.OfProject(IdOf(presenter, SidebarKind.Project, "Errands")));
+        presenter.GroupBy(TaskColumn.Priority);
+        await presenter.CaptureAsync("Buy milk", TestContext.Current.CancellationToken);
+
+        api.Next = FakeApi.Naming(
+            new Dictionary<string, string> { ["project_add"] = "p2", ["item_add"] = "i1" },
+            Json.Change("projects", "p2", """{"id":"p2","name":"Errands","child_order":2}"""),
+            Json.Change("items", "i1", """{"id":"i1","content":"Buy milk","project_id":"p2","child_order":1}"""));
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(TaskColumn.Priority, presenter.GroupedBy);
+        Assert.Equal(new Dictionary<string, string> { [SidebarKeys.For(SidebarKind.Project, "p2")] = "Priority" }, presenter.GroupedViews);
+    }
+
+    [Fact]
     public async Task A_label_opened_from_Favourites_stays_on_the_Favourites_row_when_renamed_elsewhere()
     {
         var (presenter, api) = SeededWithLabel();

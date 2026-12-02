@@ -1081,4 +1081,60 @@
     <value>Tomorrow</value>
     <comment>Names tomorrow in its heading, in place of the weekday, after the date: "27 Oct · Tomorrow".</comment>
   </data>
+  <data name="MenuGroupBy" xml:space="preserve">
+    <value>Group b&amp;y column</value>
+    <comment>The View menu's submenu of columns to group the list by. The ampersand marks the menu's access key.</comment>
+  </data>
+  <data name="CommandGroupByNone" xml:space="preserve">
+    <value>None</value>
+    <comment>First in the View menu's Group by column submenu, ticked while the open view isn't grouped by a column. Section and day headings are separate and stay.</comment>
+  </data>
+  <data name="CommandStopGrouping" xml:space="preserve">
+    <value>Stop grouping</value>
+    <comment>In a column header's right-click menu while the view is grouped by a column. Takes the grouping off.</comment>
+  </data>
+  <data name="CommandGroupByPriority" xml:space="preserve">
+    <value>Group by priority</value>
+    <comment>Lays the open view out under a heading for each priority.</comment>
+  </data>
+  <data name="CommandGroupByProject" xml:space="preserve">
+    <value>Group by project</value>
+    <comment>Lays the open view out under a heading for each project.</comment>
+  </data>
+  <data name="CommandGroupByDue" xml:space="preserve">
+    <value>Group by due date</value>
+    <comment>Lays the open view out under a heading for each due date.</comment>
+  </data>
+  <data name="CommandGroupByDeadline" xml:space="preserve">
+    <value>Group by deadline</value>
+    <comment>Lays the open view out under a heading for each deadline.</comment>
+  </data>
+  <data name="CommandGroupByLabels" xml:space="preserve">
+    <value>Group by label</value>
+    <comment>Lays the open view out under a heading for each label. A task with several labels shows under each.</comment>
+  </data>
+  <data name="GroupHeadingPriority" xml:space="preserve">
+    <value>Priority {0}</value>
+    <comment>Heads the tasks of one priority when the list is grouped by priority. {0} is Todoist's number, 1 the highest.</comment>
+  </data>
+  <data name="GroupHeadingNoProject" xml:space="preserve">
+    <value>No project</value>
+    <comment>Heads the tasks with no project when the list is grouped by project.</comment>
+  </data>
+  <data name="GroupHeadingNoDue" xml:space="preserve">
+    <value>No due date</value>
+    <comment>Heads the tasks with no due date when the list is grouped by due date.</comment>
+  </data>
+  <data name="GroupHeadingNoDeadline" xml:space="preserve">
+    <value>No deadline</value>
+    <comment>Heads the tasks with no deadline when the list is grouped by deadline.</comment>
+  </data>
+  <data name="GroupHeadingNoLabels" xml:space="preserve">
+    <value>No labels</value>
+    <comment>Heads the tasks with no labels when the list is grouped by label.</comment>
+  </data>
+  <data name="DayHeadingToday" xml:space="preserve">
+    <value>Today</value>
+    <comment>Names today in a date heading, in place of the weekday, after the date: "27 Oct · Today".</comment>
+  </data>
 </root>

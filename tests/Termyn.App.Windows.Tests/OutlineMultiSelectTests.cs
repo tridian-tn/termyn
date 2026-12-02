@@ -79,6 +79,19 @@ public class OutlineMultiSelectTests
     }
 
     [WinFormsFact]
+    public void A_task_shown_twice_is_read_back_once()
+    {
+        // Grouped by label, a task with two labels is under each of them. Selecting both copies
+        // mustn't hand it to an indent or a move twice.
+        using var view = Outline(Heading("errand"), Row("a"), Row("b"), Heading("phone"), Row("a"));
+
+        Select(view, 1, 2, 4);
+
+        Assert.Equal(["a", "b"], view.SelectedIds);
+        Assert.Equal(2, view.SelectedRows.Count);
+    }
+
+    [WinFormsFact]
     public void With_several_selected_there_is_no_one_task_to_act_on()
     {
         // Everything that reads this is about to act on a single task, and picking one of the

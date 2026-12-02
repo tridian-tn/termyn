@@ -146,6 +146,16 @@ public sealed record ViewState
     public bool GroupBySection { get; init; }
 
     /// <summary>
+    /// The column each view is grouped by, by the view's sidebar key. A view not in here isn't
+    /// grouped by any column.
+    /// </summary>
+    /// <remarks>
+    /// One per view, unlike grouping by section: grouping a project by priority says nothing about
+    /// how anyone wants Upcoming laid out. The columns are held by name.
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> GroupedViews { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
     /// How tall the description panel is, in pixels at 100% scale off the bottom of the outline, or
     /// null until the window has saved it.
     /// </summary>
@@ -178,12 +188,12 @@ public sealed record ViewState
     /// The same window with nothing left in it that belongs to the account.
     /// </summary>
     /// <remarks>
-    /// For signing out. The selection and the folds point at the account's projects, labels and
-    /// tasks, labels by name, and none of it means anything to whoever signs in next. Where the
+    /// For signing out. The selection, the folds and the groupings point at the account's projects,
+    /// labels and tasks, labels by name, and none of it means anything to whoever signs in next. Where the
     /// window sat and how its panels were sized belong to the machine, so they stay.
     /// </remarks>
-    /// <returns>This state with the selection and every fold cleared</returns>
-    public ViewState WithoutAccount() => this with { SelectedKey = null, CollapsedKeys = [], CollapsedTasks = [] };
+    /// <returns>This state with the selection, every fold and every view's grouping cleared</returns>
+    public ViewState WithoutAccount() => this with { SelectedKey = null, CollapsedKeys = [], CollapsedTasks = [], GroupedViews = new Dictionary<string, string>() };
 
     /// <summary>
     /// Compares by what the state holds, not by which list instance holds it. A record compares a
@@ -204,6 +214,7 @@ public sealed record ViewState
            && WindowHeight == other.WindowHeight
            && Maximized == other.Maximized
            && SameWidths(ColumnWidths, other.ColumnWidths)
+           && SameGroupings(GroupedViews, other.GroupedViews)
            && CollapsedKeys.Count == other.CollapsedKeys.Count
            && !CollapsedKeys.Except(other.CollapsedKeys, StringComparer.Ordinal).Any()
            && CollapsedTasks.Count == other.CollapsedTasks.Count
@@ -229,6 +240,7 @@ public sealed record ViewState
         hash.Add(Unordered(CollapsedKeys));
         hash.Add(Unordered(CollapsedTasks));
         hash.Add(UnorderedWidths(ColumnWidths));
+        hash.Add(UnorderedGroupings(GroupedViews));
 
         return hash.ToHashCode();
     }
@@ -273,6 +285,32 @@ public sealed record ViewState
         var folded = byName.Count;
         foreach (var (name, width) in byName)
             folded ^= HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(name), width);
+
+        return folded;
+    }
+
+    /// <summary>Whether two sets of groupings name the same column for the same views.</summary>
+    /// <remarks>
+    /// The views are keys with ids and label names in them, so their case counts. The column names
+    /// don't, since the file is read however they're cased.
+    /// </remarks>
+    /// <param name="first">One set of groupings</param>
+    /// <param name="second">The other</param>
+    /// <returns>True when each groups the same views by the same columns</returns>
+    private static bool SameGroupings(IReadOnlyDictionary<string, string> first, IReadOnlyDictionary<string, string> second)
+        => first.Count == second.Count
+           && first.All(g => second.TryGetValue(g.Key, out var column) && string.Equals(column, g.Value, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A hash of groupings that agrees with <see cref="SameGroupings"/>.</summary>
+    /// <param name="groupings">The groupings to fold together</param>
+    /// <returns>The same answer for groupings that compare the same</returns>
+    private static int UnorderedGroupings(IReadOnlyDictionary<string, string> groupings)
+    {
+        var folded = groupings.Count;
+        foreach (var (view, column) in groupings)
+        {
+            folded ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(view), StringComparer.OrdinalIgnoreCase.GetHashCode(column));
+        }
 
         return folded;
     }

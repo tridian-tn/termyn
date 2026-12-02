@@ -1064,4 +1064,12 @@
     <value>Removing {0}…</value>
     <comment>Under the comments while a file is being taken off one. {0} is the file's name.</comment>
   </data>
+  <data name="MenuGroupBy" xml:space="preserve">
+    <value>Group By</value>
+    <comment>View menu submenu, and one in the table header's right-click menu, that lays the tasks out under a heading for each value of a column.</comment>
+  </data>
+  <data name="GroupByNone" xml:space="preserve">
+    <value>None</value>
+    <comment>The first item in Group By, ticked when the open view isn't grouped by a column.</comment>
+  </data>
 </root>

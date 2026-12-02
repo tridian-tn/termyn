@@ -55,6 +55,12 @@ public enum AppCommand
     SyncNow,
     ToggleCompleted,
     GroupBySection,
+    GroupByNone,
+    GroupByPriority,
+    GroupByProject,
+    GroupByDue,
+    GroupByDeadline,
+    GroupByLabels,
     History,
     SortDefault,
     ExpandAll,
@@ -184,6 +190,8 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// Whether there is an undo to do again. Last, rather than beside <paramref name="CanUndo"/>, so a
 /// context built in order keeps every other answer where it was
 /// </param>
+/// <param name="GroupedBy">The column the open view is grouped by, or none</param>
+/// <param name="Groupable">The columns the open view can be grouped by, or null for none of them</param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -205,7 +213,9 @@ public sealed record CommandContext(
     bool GroupingBySection = false,
     bool CanGroupBySection = false,
     bool CanWriteDescription = false,
-    bool CanRedo = false)
+    bool CanRedo = false,
+    TaskColumn GroupedBy = TaskColumn.None,
+    IReadOnlyCollection<TaskColumn>? Groupable = null)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -464,6 +474,18 @@ public static class Commands
                 context.CanGroupBySection,
                 context.GroupingBySection),
 
+            // One of these is ticked for the open view, None when it isn't grouped by a column.
+            // Each column's is greyed where the view can't be grouped by it, Due in Upcoming say.
+            AppCommand.GroupByNone => new CommandState(
+                Strings.CommandGroupByNone,
+                context.Groupable is { Count: > 0 },
+                context.GroupedBy == TaskColumn.None),
+            AppCommand.GroupByPriority => GroupBy(Strings.CommandGroupByPriority, TaskColumn.Priority),
+            AppCommand.GroupByProject => GroupBy(Strings.CommandGroupByProject, TaskColumn.Project),
+            AppCommand.GroupByDue => GroupBy(Strings.CommandGroupByDue, TaskColumn.Due),
+            AppCommand.GroupByDeadline => GroupBy(Strings.CommandGroupByDeadline, TaskColumn.Deadline),
+            AppCommand.GroupByLabels => GroupBy(Strings.CommandGroupByLabels, TaskColumn.Labels),
+
             // Folding the whole view at once, which the expander on a row does one task at a time.
             // Each is greyed when there is nothing left for it to do, which is also how the pair
             // says which way the outline currently stands.
@@ -544,6 +566,9 @@ public static class Commands
 
         CommandState Always(string label) => new(label, true);
 
+        CommandState GroupBy(string label, TaskColumn column)
+            => new(label, context.Groupable?.Contains(column) == true, context.GroupedBy == column);
+
         // The day beside the label, the way Todoist's scheduler shows it: the weekday alone for the
         // next two days, and the date with it further out, where the weekday alone could be either
         // of two.
@@ -618,5 +643,32 @@ public static class Commands
         Priority.P2 => Strings.CommandPriority2,
         Priority.P3 => Strings.CommandPriority3,
         _ => Strings.CommandPriority4,
+    };
+
+    /// <summary>The column a Group By command groups by.</summary>
+    /// <param name="command">The command</param>
+    /// <returns>The column, <see cref="TaskColumn.None"/> for the one that stops grouping, or null for any other command</returns>
+    public static TaskColumn? GroupColumnOf(AppCommand command) => command switch
+    {
+        AppCommand.GroupByNone => TaskColumn.None,
+        AppCommand.GroupByPriority => TaskColumn.Priority,
+        AppCommand.GroupByProject => TaskColumn.Project,
+        AppCommand.GroupByDue => TaskColumn.Due,
+        AppCommand.GroupByDeadline => TaskColumn.Deadline,
+        AppCommand.GroupByLabels => TaskColumn.Labels,
+        _ => null,
+    };
+
+    /// <summary>The Group By command for a column.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>The command, or <see cref="AppCommand.None"/> for a column that can't be grouped by</returns>
+    public static AppCommand GroupCommandFor(TaskColumn column) => column switch
+    {
+        TaskColumn.Priority => AppCommand.GroupByPriority,
+        TaskColumn.Project => AppCommand.GroupByProject,
+        TaskColumn.Due => AppCommand.GroupByDue,
+        TaskColumn.Deadline => AppCommand.GroupByDeadline,
+        TaskColumn.Labels => AppCommand.GroupByLabels,
+        _ => AppCommand.None,
     };
 }

@@ -258,7 +258,7 @@ internal sealed class TaskListController : NSViewController
         _grid.DataSource = new Source(this);
         _grid.Delegate = new GridDelegate(this);
         _grid.Menu = TaskMenu.Build(Strings.MenuTask);
-        _grid.HeaderView!.Menu = ViewMenus.ColumnsMenu(Strings.MenuColumns);
+        _grid.HeaderView!.Menu = ViewMenus.HeaderMenu();
         _grid.Target = this;
         _grid.DoubleAction = new Selector("renameClicked:");
 
@@ -863,7 +863,7 @@ internal sealed class TaskListController : NSViewController
             if (task.IsHeading)
             {
                 var day = tableView.MakeView(DayId, owner) as NSTableCellView ?? TaskCell.Day(DayId);
-                day.TextField!.StringValue = task.Content;
+                TaskCell.ShowHeading(day, task, compact: false);
                 return day;
             }
 
@@ -913,7 +913,7 @@ internal sealed class TaskListController : NSViewController
                     return null!;
 
                 var day = tableView.MakeView(DayId, owner) as NSTableCellView ?? TaskCell.Day(DayId);
-                day.TextField!.StringValue = task.Content;
+                TaskCell.ShowHeading(day, task, compact: true);
                 return day;
             }
 

@@ -4,8 +4,8 @@ using Termyn.Presentation;
 namespace Termyn.App.Mac;
 
 /// <summary>
-/// The menus about how the tasks are laid out — Sort By and Columns — which turn up in three
-/// places: the View menu, the toolbar's Sort button and a right-click on the table's header.
+/// The menus about how the tasks are laid out — Sort By, Group By and Columns — which turn up in
+/// three places: the View menu, the toolbar's Sort button and a right-click on the table's header.
 /// </summary>
 /// <remarks>
 /// Built fresh for each, since a menu item belongs to one menu at a time, but every copy sends the
@@ -28,6 +28,9 @@ internal static class ViewMenus
     public const string ToggleColumn = "toggleTaskColumn:";
     public const string ShowAllColumns = "showAllTaskColumns:";
     public const string GroupBySection = "toggleGroupBySection:";
+
+    /// <summary>Groups the open view by the column in the item's tag, or stops grouping it for none.</summary>
+    public const string GroupBy = "groupByColumn:";
     public const string ExpandAll = "expandAllTasks:";
     public const string CollapseAll = "collapseAllTasks:";
 
@@ -41,6 +44,29 @@ internal static class ViewMenus
         menu.AddItem(NSMenuItem.SeparatorItem);
         menu.AddItem(Item(Strings.SortAscending, SortAscending));
         menu.AddItem(Item(Strings.SortDescending, SortDescending));
+        return menu;
+    }
+
+    /// <summary>
+    /// No grouping, then every column the tasks can be grouped by. Each is greyed as the menu opens
+    /// where the open view can't be grouped by it.
+    /// </summary>
+    public static NSMenu GroupByMenu(string title)
+    {
+        var menu = new NSMenu(title);
+        menu.AddItem(Item(Strings.GroupByNone, GroupBy, TaskColumn.None));
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        foreach (var column in TaskListController.Columns.Where(c => c != TaskColumn.Content))
+            menu.AddItem(Item(TaskListController.Heading(column), GroupBy, column));
+        return menu;
+    }
+
+    /// <summary>The table header's right-click menu: which columns are shown, and Group By.</summary>
+    public static NSMenu HeaderMenu()
+    {
+        var menu = ColumnsMenu(Strings.MenuColumns);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        menu.AddItem(new NSMenuItem(Strings.MenuGroupBy) { Submenu = GroupByMenu(Strings.MenuGroupBy) });
         return menu;
     }
 

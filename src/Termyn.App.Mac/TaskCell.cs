@@ -138,6 +138,27 @@ internal sealed class TaskCell : NSTableCellView
         return cell;
     }
 
+    /// <summary>
+    /// Puts a heading's words in a cell made by <see cref="Day"/>, a level in for one under
+    /// another heading: a column's groups under a section or a day.
+    /// </summary>
+    /// <param name="cell">The heading's cell</param>
+    /// <param name="row">The heading</param>
+    /// <param name="compact">Whether it's the table's, which indents by less than the list</param>
+    public static void ShowHeading(NSTableCellView cell, TaskRow row, bool compact)
+    {
+        var text = cell.TextField!;
+        text.StringValue = row.Content;
+
+        foreach (var constraint in cell.Constraints)
+        {
+            if (constraint.FirstItem?.Handle == text.Handle && constraint.FirstAttribute == NSLayoutAttribute.Leading)
+            {
+                constraint.Constant = 4 + ((compact ? CompactIndentPerLevel : IndentPerLevel) * row.Depth);
+            }
+        }
+    }
+
     /// <summary>What clicking the circle does, given the task's id.</summary>
     public Action<string>? Toggle { get; set; }
 

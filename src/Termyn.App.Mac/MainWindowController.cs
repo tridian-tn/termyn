@@ -559,6 +559,10 @@ internal sealed class MainWindowController : NSWindowController
         if (_presenter.CanGroupBySection) _presenter.SetGroupBySection(!_presenter.GroupBySection);
     }
 
+    /// <summary>Groups the open view by the column an item in Group By names, or stops grouping it.</summary>
+    [Export(ViewMenus.GroupBy)]
+    private void GroupByColumn(NSMenuItem sender) => _presenter.GroupBy(ViewMenus.ColumnOf(sender));
+
     [Export(ViewMenus.ExpandAll)]
     private void ExpandAll(NSObject sender) => _tasks.FoldAll(collapsed: false);
 
@@ -641,6 +645,13 @@ internal sealed class MainWindowController : NSWindowController
                 var grouping = _commands.State(AppCommand.GroupBySection, null);
                 item.State = grouping.Checked ? NSCellStateValue.On : NSCellStateValue.Off;
                 return grouping.Enabled;
+
+            // Ticked for the open view's column, None when it isn't grouped by one. Greyed where the
+            // view can't be grouped by it, Due in Upcoming say, as on Windows.
+            case ViewMenus.GroupBy:
+                var by = ViewMenus.ColumnOf(item);
+                item.State = _presenter.GroupedBy == by ? NSCellStateValue.On : NSCellStateValue.Off;
+                return by == TaskColumn.None ? _presenter.GroupableColumns.Count > 0 : _presenter.CanGroupBy(by);
 
             case ViewMenus.ExpandAll:
                 return _commands.State(AppCommand.ExpandAll, null).Enabled;

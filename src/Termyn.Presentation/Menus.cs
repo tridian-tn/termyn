@@ -12,11 +12,16 @@ namespace Termyn.Presentation;
 /// </param>
 /// <param name="SeparatorBefore">Opens a new group, so related entries read together.</param>
 /// <param name="Children">The entries beneath a heading.</param>
+/// <param name="Label">
+/// What an entry that runs a command says, where one menu words it differently from the rest: a
+/// header's "Stop grouping" is the View menu's None. Null for the command's own label
+/// </param>
 public sealed record MenuEntry(
     AppCommand Command,
     string? Heading = null,
     bool SeparatorBefore = false,
-    IReadOnlyList<MenuEntry>? Children = null)
+    IReadOnlyList<MenuEntry>? Children = null,
+    string? Label = null)
 {
     /// <summary>A heading with entries under it, which does nothing itself.</summary>
     public static MenuEntry Group(string heading, params MenuEntry[] children)
@@ -115,6 +120,28 @@ public static class Menus
     /// <summary>The right-click menu on a sidebar row.</summary>
     public static IReadOnlyList<MenuEntry> SidebarContext => SelectionEntries;
 
+    /// <summary>
+    /// The right-click menu on a column's header: group by that column, and stop grouping while
+    /// the view is grouped by any column.
+    /// </summary>
+    /// <remarks>
+    /// Laid out as Directory Opus lays out its own. The column's entry is ticked while the view is
+    /// grouped by it, and Stop grouping sits under it only while there's a grouping to stop. The
+    /// task's own column can't be grouped by, so its header has only Stop grouping, or nothing.
+    /// </remarks>
+    /// <param name="column">The column whose header was clicked</param>
+    /// <param name="grouped">Whether the open view is grouped by a column</param>
+    /// <returns>The entries to show, which can be none</returns>
+    public static IReadOnlyList<MenuEntry> HeaderContext(TaskColumn column, bool grouped)
+    {
+        var entries = new List<MenuEntry>();
+
+        if (Presentation.Commands.GroupCommandFor(column) is var command and not AppCommand.None) entries.Add(MenuEntry.Of(command));
+        if (grouped) entries.Add(new MenuEntry(AppCommand.GroupByNone, Label: Strings.CommandStopGrouping));
+
+        return entries;
+    }
+
     /// <summary>The menu bar, in the order its headings are laid out.</summary>
     public static IReadOnlyList<MenuEntry> Bar { get; } =
     [
@@ -146,6 +173,16 @@ public static class Menus
             MenuEntry.Of(AppCommand.NextView),
             MenuEntry.AfterRule(AppCommand.ToggleCompleted),
             MenuEntry.Of(AppCommand.GroupBySection),
+
+            // Remembered for each view, and also on a right-click on a column's header.
+            MenuEntry.Group(
+                Strings.MenuGroupBy,
+                MenuEntry.Of(AppCommand.GroupByNone),
+                MenuEntry.AfterRule(AppCommand.GroupByPriority),
+                MenuEntry.Of(AppCommand.GroupByProject),
+                MenuEntry.Of(AppCommand.GroupByDue),
+                MenuEntry.Of(AppCommand.GroupByDeadline),
+                MenuEntry.Of(AppCommand.GroupByLabels)),
             MenuEntry.AfterRule(AppCommand.ToggleDescription),
             MenuEntry.Of(AppCommand.ViewDescription),
             MenuEntry.Of(AppCommand.ViewComments),

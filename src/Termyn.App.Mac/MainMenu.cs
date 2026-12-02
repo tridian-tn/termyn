@@ -119,6 +119,7 @@ internal static class MainMenu
             NSMenuItem.SeparatorItem,
             new NSMenuItem(Strings.MenuSortBy) { Submenu = ViewMenus.SortByMenu(Strings.MenuSortBy) },
             new NSMenuItem(Strings.MenuColumns) { Submenu = ViewMenus.ColumnsMenu(Strings.MenuColumns) },
+            new NSMenuItem(Strings.MenuGroupBy) { Submenu = ViewMenus.GroupByMenu(Strings.MenuGroupBy) },
             Item(Strings.MenuGroupBySection, ViewMenus.GroupBySection, "0", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
 
             // ⇧⌘H, Reminders' key for its own Show Completed. ⌘H alone hides the app.

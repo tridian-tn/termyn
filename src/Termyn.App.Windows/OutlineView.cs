@@ -185,6 +185,12 @@ internal sealed class OutlineView : ListView
     /// <summary>Raised when a header is clicked, with the column it stands for.</summary>
     public event Action<TaskColumn>? SortRequested;
 
+    /// <summary>
+    /// Raised when a header is right-clicked, with the column it stands for and where on the screen
+    /// the menu should open.
+    /// </summary>
+    public event Action<TaskColumn, Point>? HeaderMenuRequested;
+
     private TaskSort _sort = TaskSort.Default;
 
     /// <summary>
@@ -386,11 +392,17 @@ internal sealed class OutlineView : ListView
     /// Asked of the native list rather than of the cache painting reads, so it's right even in the
     /// middle of the list's own handling of a click, before the change has been published.
     /// </remarks>
+    /// <remarks>
+    /// One row for each task. Grouped by label, a task with two labels is on screen twice, and a
+    /// selection taking in both copies would otherwise hand it to everything twice: indented two
+    /// levels, or moved up two places.
+    /// </remarks>
     public IReadOnlyList<TaskRow> SelectedRows
         => SelectedIndices.Cast<int>()
             .Where(i => i < _rows.Count && !_rows[i].IsHeading)
             .Order()
             .Select(i => _rows[i])
+            .DistinctBy(r => r.Id, StringComparer.Ordinal)
             .ToList();
 
     /// <summary>The tasks selected, by id, top to bottom.</summary>
@@ -1622,6 +1634,15 @@ internal sealed class OutlineView : ListView
         // last task there is no row for it to be about, so the click gets nothing rather than a menu
         // aimed at whichever row was selected somewhere else. The two are told apart by lParam,
         // which the keyboard sends as -1.
+        //
+        // Over a column's header, it's a menu about that column instead. The header sends its
+        // right-click here, since it's a window of the list's own.
+        if (m.Msg == WmContextMenu && m.LParam != -1 && HeaderColumnAt(m.LParam) is { } header)
+        {
+            HeaderMenuRequested?.Invoke(header, ScreenPointOf(m.LParam));
+            return;
+        }
+
         if (m.Msg == WmContextMenu && m.LParam != -1 && !PointsAtRow(m.LParam))
             return;
 
@@ -1701,11 +1722,64 @@ internal sealed class OutlineView : ListView
 
     /// <summary>Whether a screen position packed into an lParam is over a row.</summary>
     private bool PointsAtRow(nint lParam)
-    {
+        => HitTest(PointToClient(ScreenPointOf(lParam))).Item?.Index is { } index && index >= 0 && index < _rows.Count;
+
+    /// <summary>A screen position packed into an lParam, as a context menu message carries it.</summary>
+    /// <param name="lParam">The position, as the message carries it</param>
+    /// <returns>The point, in screen coordinates</returns>
+    private static Point ScreenPointOf(nint lParam)
         // Signed: a second monitor to the left of the main one puts the pointer at a negative x.
-        var screen = new Point((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
-        return HitTest(PointToClient(screen)).Item?.Index is { } index && index >= 0 && index < _rows.Count;
+        => new((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+
+    /// <summary>
+    /// The column whose header is under a screen position, or null when it isn't over a header.
+    /// </summary>
+    /// <remarks>
+    /// Asked of the header itself, which knows where its columns are however they've been dragged
+    /// about and however far the list is scrolled sideways.
+    /// </remarks>
+    /// <param name="lParam">The position, as a context menu message carries it</param>
+    /// <returns>The column, or null</returns>
+    private TaskColumn? HeaderColumnAt(nint lParam)
+    {
+        const int LvmGetHeader = 0x101F;
+        const int HdmHitTest = 0x1206;
+        const int HhtOnHeader = 0x0002;
+        const int HhtOnDivider = 0x0004;
+
+        var header = SendMessage(Handle, LvmGetHeader, 0, 0);
+        if (header == 0 || !GetWindowRect(header, out var bounds)) return null;
+
+        var screen = ScreenPointOf(lParam);
+        if (screen.X < bounds.Left || screen.X >= bounds.Right || screen.Y < bounds.Top || screen.Y >= bounds.Bottom)
+        {
+            return null;
+        }
+
+        var hit = new HeaderHitTest { X = screen.X - bounds.Left, Y = screen.Y - bounds.Top };
+        SendMessage(header, HdmHitTest, 0, ref hit);
+
+        return (hit.Flags & (HhtOnHeader | HhtOnDivider)) != 0 && hit.Item >= 0 && hit.Item < Columns.Count && Columns[hit.Item].Tag is TaskColumn column
+            ? column
+            : null;
     }
+
+    /// <summary>What the header is asked about a point, and answers with the column there.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HeaderHitTest
+    {
+        public int X;
+        public int Y;
+        public int Flags;
+        public int Item;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern nint SendMessage(nint window, int message, nint wParam, ref HeaderHitTest lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint window, out NativeRect bounds);
 
     protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
     {
@@ -1812,7 +1886,13 @@ internal sealed class OutlineView : ListView
         if (column != TaskColumn.Content)
             return;
 
-        TextRenderer.DrawText(g, row.Content, Heading, Inset(bounds), colour, Flags);
+        // A column's heading under a section's or a day's sits one level in, so the two read as
+        // a heading and the groups within it.
+        var words = Inset(bounds);
+        words.X += row.Depth * IndentWidth;
+        words.Width = Math.Max(0, words.Width - (row.Depth * IndentWidth));
+
+        TextRenderer.DrawText(g, row.Content, Heading, words, colour, Flags);
     }
 
     /// <summary>
