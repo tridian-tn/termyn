@@ -309,6 +309,57 @@ public class SortingTests
         Assert.Equal(DisplayDates.DayMonth(Today, CultureInfo.CurrentCulture), presenter.Rows[1].CompletedDate);
     }
 
+    [Fact]
+    public async Task Tasks_ticked_off_offline_keep_the_moment_they_were_ticked()
+    {
+        // No sync answers, so neither tick is acked: a day on, each is still dated when it was
+        // ticked off, and the later one is still the later.
+        var clock = new FixedClock(Today);
+        var presenter = new Fixture().Task("a", "First").Task("b", "Second").Presenter(new FakeApi(), clock);
+        await presenter.ToggleCompletedAsync(TestContext.Current.CancellationToken);
+
+        presenter.Complete("a");
+        clock.Advance(TimeSpan.FromMinutes(10));
+        presenter.Complete("b");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        presenter.DropTicked();
+        clock.Advance(TimeSpan.FromDays(1));
+
+        presenter.SortBy(new TaskSort(TaskColumn.Completed, Descending: true));
+
+        Assert.Equal(["Second", "First"], Contents(presenter));
+        Assert.All(presenter.Rows, r => Assert.Equal(DisplayDates.DayMonth(Today, CultureInfo.CurrentCulture), r.CompletedDate));
+    }
+
+    [Theory]
+    [InlineData("America/Los_Angeles", "2026-07-03T02:00:00Z", 2026, 7, 2)]
+    [InlineData("America/Los_Angeles", "2026-01-01T03:00:00.791288Z", 2025, 12, 31)]
+    [InlineData("Asia/Tokyo", "2026-07-02T20:00:00Z", 2026, 7, 3)]
+    public async Task The_created_and_completed_days_are_the_account_s_not_utc(string zone, string at, int year, int month, int day)
+    {
+        var done = Json.Change(
+            "items",
+            "done",
+            $$"""{"id":"done","content":"Finished","project_id":"p","checked":true,"completed_at":"{{at}}"}""");
+
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            Completed = _ => new CompletedPage([done], null),
+        };
+
+        var presenter = new Fixture().Zone(zone).Task("a", "Added", added: at).Presenter(api);
+        await presenter.ToggleCompletedAsync(TestContext.Current.CancellationToken);
+
+        // The year's only shown when the day it lands on in the account's zone isn't in this one.
+        var date = new DateOnly(year, month, day);
+        var culture = CultureInfo.CurrentCulture;
+        var shown = year == Today.Year ? DisplayDates.DayMonth(date, culture) : DisplayDates.DayMonthYear(date, culture);
+
+        Assert.Equal(shown, presenter.Rows.Single(r => r.Id == "a").CreatedDate);
+        Assert.Equal(shown, presenter.Rows.Single(r => r.Id == "done").CompletedDate);
+    }
+
     // ---- Getting back --------------------------------------------------------------------------
 
     [Fact]
@@ -434,6 +485,13 @@ public class SortingTests
             if (added is not null) fields.Add($"\"added_at\":\"{added}\"");
 
             _store.PutResource("items", id, "{" + string.Join(",", fields) + "}");
+            return this;
+        }
+
+        /// <summary>Gives the account a timezone, which its dates are shown in.</summary>
+        public Fixture Zone(string zone)
+        {
+            _store.PutResource("user", "user", $$$"""{"id":"u","tz_info":{"timezone":"{{{zone}}}"}}""");
             return this;
         }
 

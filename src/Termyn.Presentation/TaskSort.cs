@@ -13,7 +13,7 @@ public enum TaskColumn
     Deadline,
     Labels,
 
-    /// <summary>The section the task's filed under, which is most use where a view crosses sections.</summary>
+    /// <summary>The section the task's filed under, which is most useful where a view crosses sections.</summary>
     Section,
 
     /// <summary>The day the task was added.</summary>

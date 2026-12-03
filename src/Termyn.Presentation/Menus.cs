@@ -141,8 +141,9 @@ public static class Menus
     /// <remarks>
     /// Laid out as Directory Opus lays out its own. The column's entry is ticked while the view is
     /// grouped by it, and Stop grouping sits under it only while there's a grouping to stop. The
-    /// task's own column can't be grouped by, and nor can the part of the header past the last
-    /// column, so their menus start at the columns.
+    /// task's own column can't be grouped by, nor can Section, Created and Completed, nor the part
+    /// of the header past the last column, so their menus have no Group by entry. Stop grouping
+    /// is still there while the view is grouped.
     /// </remarks>
     /// <param name="column">The column whose header was clicked, or none for the header past the last one</param>
     /// <param name="grouped">Whether the open view is grouped by a column</param>

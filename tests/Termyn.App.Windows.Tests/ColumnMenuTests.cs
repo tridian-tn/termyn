@@ -99,10 +99,12 @@ public class ColumnMenuTests
         using var window = HeaderGroupByTests.Window("termyn-columns-hide.json", out _);
         var outline = TestWindow.Find<OutlineView>(window);
 
-        // Widened out of the task column's room, so the columns still fit the outline.
-        var labels = outline.Columns.Cast<ColumnHeader>().Single(c => c.Tag is TaskColumn.Labels);
-        outline.Columns[0].Width -= 150 - labels.Width;
-        labels.Width = 150;
+        // Wide enough that the columns fit with room to spare and the task column is well above its
+        // least, whatever screen the tests run on, so all 150px can go back to it and come out again.
+        window.ClientSize = new Size(1600, 900);
+        Application.DoEvents();
+        outline.Columns[0].Width = StartupLayout.Scaled(StartupLayout.TaskColumnLeast, outline.DeviceDpi) + 300;
+        outline.Columns.Cast<ColumnHeader>().Single(c => c.Tag is TaskColumn.Labels).Width = 150;
         var task = outline.ColumnWidths[TaskColumn.Content];
 
         window.Run(AppCommand.ColumnLabels);
@@ -159,6 +161,49 @@ public class ColumnMenuTests
         window.Run(AppCommand.ColumnSection);
 
         Assert.Equal(outline.Columns.Count, outline.Items[0].SubItems.Count);
+    }
+
+    [WinFormsFact]
+    public void A_row_s_cells_follow_the_columns_after_one_is_hidden_and_another_shown()
+    {
+        // The whole row, so a cell built for the column that used to stand there shows up.
+        using var window = HeaderGroupByTests.Window("termyn-columns-cell-text.json", out var presenter);
+        var outline = TestWindow.Find<OutlineView>(window);
+        _ = outline.Items[0];
+
+        window.Run(AppCommand.ColumnPriority);
+        window.Run(AppCommand.ColumnSection);
+
+        Assert.Equal(
+            [TaskColumn.Content, TaskColumn.Project, TaskColumn.Section, TaskColumn.Due, TaskColumn.Deadline, TaskColumn.Labels],
+            outline.ShownColumns);
+        Assert.Equal(
+            outline.Cells(presenter.Rows[0]),
+            outline.Items[0].SubItems.Cast<ListViewItem.ListViewSubItem>().Select(s => s.Text).ToArray());
+        Assert.Equal("Work", outline.Items[0].SubItems[1].Text);
+    }
+
+    [WinFormsFact]
+    public void Resetting_the_columns_puts_the_account_s_order_back_when_it_hides_the_sorted_one()
+    {
+        using var window = HeaderGroupByTests.Window("termyn-columns-reset-sort.json", out var presenter);
+        window.Run(AppCommand.ColumnSection);
+        presenter.SortBy(TaskColumn.Section);
+
+        window.Run(AppCommand.ResetColumns);
+
+        Assert.True(presenter.Sort.IsDefault);
+    }
+
+    [WinFormsFact]
+    public void Resetting_the_columns_leaves_a_sort_on_one_still_showing()
+    {
+        using var window = HeaderGroupByTests.Window("termyn-columns-reset-kept.json", out var presenter);
+        presenter.SortBy(TaskColumn.Due);
+
+        window.Run(AppCommand.ResetColumns);
+
+        Assert.Equal(TaskColumn.Due, presenter.Sort.Column);
     }
 
     [WinFormsFact]

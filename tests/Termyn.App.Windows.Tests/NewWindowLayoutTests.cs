@@ -112,6 +112,24 @@ public class NewWindowLayoutTests : IDisposable
     }
 
     [WinFormsFact]
+    public void A_width_saved_for_a_column_that_starts_hidden_doesn_t_stop_the_rest_fitting()
+    {
+        // Section's known, but not showing, so the columns that are were never sized.
+        File.WriteAllText(_config, """{"view":{"windowWidth":1100,"windowHeight":700,"columnWidths":{"Section":200}}}""");
+
+        using var window = Shown();
+        var outline = TestWindow.Find<OutlineView>(window);
+        var taken = Widths(window).Sum();
+
+        Assert.True(
+            taken <= outline.ClientSize.Width,
+            $"the columns take {taken}px of an outline {outline.ClientSize.Width}px wide");
+
+        window.Run(AppCommand.ColumnSection);
+        Assert.Equal(StartupLayout.Scaled(200, outline.DeviceDpi), outline.ColumnWidths[TaskColumn.Section]);
+    }
+
+    [WinFormsFact]
     public void A_window_too_narrow_for_them_all_still_leaves_the_task_room_to_read()
     {
         // Past this the other columns are what give way: a task's name is what the row is for.

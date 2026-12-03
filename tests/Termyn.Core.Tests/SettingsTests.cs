@@ -945,6 +945,22 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_shown_column_from_a_later_version_stays_in_the_file()
+    {
+        // This version saves only the columns it knows of, so one a later version added is kept
+        // because the shown columns are merged into the file rather than written whole.
+        File.WriteAllText(Config, """{"view":{"shownColumns":{"Assignee":true,"Section":false}}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } } });
+
+        Assert.Equal(
+            new Dictionary<string, bool> { ["Assignee"] = true, ["Section"] = true },
+            new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
     public void Signing_out_keeps_the_columns()
     {
         // How somebody likes the list laid out belongs to the machine, not the account.

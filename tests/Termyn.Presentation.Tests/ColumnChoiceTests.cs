@@ -206,6 +206,8 @@ public class ColumnChoiceTests
     [InlineData(TaskColumn.Project, false)]
     [InlineData(TaskColumn.Content, true)]
     [InlineData(TaskColumn.None, false)]
+    [InlineData(TaskColumn.None, true)]
+    [InlineData(TaskColumn.Section, false)]
     public void A_header_menu_ends_with_every_column_then_reset(TaskColumn column, bool grouped)
     {
         var entries = Menus.HeaderContext(column, grouped);
@@ -220,10 +222,25 @@ public class ColumnChoiceTests
         Assert.All(columns.Skip(1).SkipLast(1), e => Assert.False(e.SeparatorBefore));
     }
 
-    [Fact]
-    public void The_header_past_the_last_column_offers_the_columns_alone()
+    [Theory]
+    [InlineData(TaskColumn.None)]
+    [InlineData(TaskColumn.Section)]
+    [InlineData(TaskColumn.Created)]
+    [InlineData(TaskColumn.Completed)]
+    public void A_header_that_can_t_be_grouped_by_offers_the_columns_alone(TaskColumn column)
     {
-        Assert.Equal(AppCommand.ColumnTask, Menus.HeaderContext(TaskColumn.None, grouped: false)[0].Command);
+        Assert.Equal(AppCommand.ColumnTask, Menus.HeaderContext(column, grouped: false)[0].Command);
+    }
+
+    [Theory]
+    [InlineData(TaskColumn.None)]
+    [InlineData(TaskColumn.Section)]
+    public void A_header_that_can_t_be_grouped_by_still_offers_stop_grouping_while_grouped(TaskColumn column)
+    {
+        var entries = Menus.HeaderContext(column, grouped: true);
+
+        Assert.Equal(AppCommand.GroupByNone, entries[0].Command);
+        Assert.Equal(AppCommand.ColumnTask, entries[1].Command);
     }
 
     [Fact]

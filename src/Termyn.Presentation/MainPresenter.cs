@@ -3825,9 +3825,10 @@ public sealed class MainPresenter
 
             var created = Instant(item.AddedAt);
 
-            // One ticked off here has no time until the server acks it, and it was finished a moment
-            // ago, so it's dated then rather than left blank at the bottom of a sort by the column.
-            DateTimeOffset? completed = item.Completed ? Instant(item.CompletedAt) ?? TickedAt(item.Id) : null;
+            // The engine dates a task ticked off here as it does it. One ticked off by an older
+            // version and not yet acked has no time, and is taken as just now rather than left
+            // blank at the bottom of a sort by the column.
+            DateTimeOffset? completed = item.Completed ? Instant(item.CompletedAt) ?? Now() : null;
 
             return new TaskRow(
                 item.Id,
@@ -3860,8 +3861,7 @@ public sealed class MainPresenter
                 ? TimeZoneInfo.ConvertTime(instant, snapshot.TimeZone)
                 : null;
 
-        DateTimeOffset TickedAt(string id)
-            => TimeZoneInfo.ConvertTime(_ticked.TryGetValue(id, out var ticked) ? ticked.At : _clock.UtcNow, snapshot.TimeZone);
+        DateTimeOffset Now() => TimeZoneInfo.ConvertTime(_clock.UtcNow, snapshot.TimeZone);
     }
 
     /// <summary>

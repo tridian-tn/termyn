@@ -425,6 +425,8 @@ internal sealed class TaskListController : NSViewController
             found.Width = StartWidth(Columns[place]);
         }
 
+        // Forgotten too, so a table made later is fitted to its own window as on a first run.
+        NSUserDefaults.StandardUserDefaults.RemoveObject(FittedKey);
         FitTaskColumn();
     }
 
