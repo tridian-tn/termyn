@@ -71,13 +71,13 @@ public class GroupByCommandTests
     [Fact]
     public void An_ungrouped_header_offers_only_its_own_column()
     {
-        Assert.Equal([AppCommand.GroupByProject], Menus.HeaderContext(TaskColumn.Project, grouped: false).Select(e => e.Command).ToArray());
+        Assert.Equal([AppCommand.GroupByProject], Grouping(Menus.HeaderContext(TaskColumn.Project, grouped: false)).Select(e => e.Command).ToArray());
     }
 
     [Fact]
     public void A_grouped_header_offers_its_own_column_and_stop_grouping()
     {
-        var entries = Menus.HeaderContext(TaskColumn.Project, grouped: true);
+        var entries = Grouping(Menus.HeaderContext(TaskColumn.Project, grouped: true));
 
         Assert.Equal([AppCommand.GroupByProject, AppCommand.GroupByNone], entries.Select(e => e.Command).ToArray());
         Assert.Equal([null, "Stop grouping"], entries.Select(e => e.Label).ToArray());
@@ -85,11 +85,15 @@ public class GroupByCommandTests
     }
 
     [Fact]
-    public void The_task_column_header_offers_stop_grouping_or_nothing()
+    public void The_task_column_header_offers_stop_grouping_or_no_grouping_at_all()
     {
-        Assert.Empty(Menus.HeaderContext(TaskColumn.Content, grouped: false));
-        Assert.Equal([AppCommand.GroupByNone], Menus.HeaderContext(TaskColumn.Content, grouped: true).Select(e => e.Command).ToArray());
+        Assert.Empty(Grouping(Menus.HeaderContext(TaskColumn.Content, grouped: false)));
+        Assert.Equal([AppCommand.GroupByNone], Grouping(Menus.HeaderContext(TaskColumn.Content, grouped: true)).Select(e => e.Command).ToArray());
     }
+
+    /// <summary>A header menu's grouping entries, which come before its columns.</summary>
+    private static List<MenuEntry> Grouping(IReadOnlyList<MenuEntry> entries)
+        => entries.TakeWhile(e => Commands.ShownColumnOf(e.Command) is null).ToList();
 
     [Fact]
     public void The_view_menu_holds_every_group_by_entry()

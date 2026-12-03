@@ -87,7 +87,25 @@ public sealed record TaskRow(
     /// <remarks>
     /// For grouping by project. Two projects can have the same name, and they're two groups.
     /// </remarks>
-    string? ProjectId = null);
+    string? ProjectId = null,
+
+    /// <summary>The name of the section the task's in, or empty when it's in none.</summary>
+    string Section = "",
+
+    /// <summary>The day the task was added, as its column shows it, or empty when the server hasn't said.</summary>
+    string CreatedDate = "",
+
+    /// <summary>When the task was added, for ordering by it.</summary>
+    DateTimeOffset? CreatedAt = null,
+
+    /// <summary>
+    /// The day the task was ticked off, as its column shows it, or empty for one still open or one
+    /// ticked off here that the server hasn't acknowledged yet.
+    /// </summary>
+    string CompletedDate = "",
+
+    /// <summary>When the task was ticked off, for ordering by it.</summary>
+    DateTimeOffset? CompletedAt = null);
 
 /// <summary>
 /// One comment, as the pane draws it.
@@ -3748,6 +3766,10 @@ public sealed class MainPresenter
             .DistinctBy(p => p.Id)
             .ToDictionary(p => p.Id, p => (p.Name, Colour: TodoistPalette.Of(p.Color)));
 
+        var sections = snapshot.Sections
+            .DistinctBy(s => s.Id)
+            .ToDictionary(s => s.Id, s => s.Name, StringComparer.Ordinal);
+
         // Counted once for the whole outline rather than looked up per row.
         var reminderCounts = snapshot.Reminders
             .Where(r => r.ItemId is not null)
@@ -3801,6 +3823,12 @@ public sealed class MainPresenter
                 ? found
                 : default;
 
+            var created = Instant(item.AddedAt);
+
+            // One ticked off here has no time until the server acks it, and it was finished a moment
+            // ago, so it's dated then rather than left blank at the bottom of a sort by the column.
+            DateTimeOffset? completed = item.Completed ? Instant(item.CompletedAt) ?? TickedAt(item.Id) : null;
+
             return new TaskRow(
                 item.Id,
                 item.Content,
@@ -3819,8 +3847,21 @@ public sealed class MainPresenter
                 DeadlineOn: SmartViews.DeadlineOn(item, snapshot.TimeZone),
                 Advancing: item.IsRecurring && snapshot.Closing.Contains(item.Id),
                 SectionId: item.SectionId,
-                ProjectId: project.Name is null ? null : item.ProjectId);
+                ProjectId: project.Name is null ? null : item.ProjectId,
+                Section: item.SectionId is not null && sections.TryGetValue(item.SectionId, out var section) ? section : string.Empty,
+                CreatedDate: DayShown(created, snapshot.Today),
+                CreatedAt: created,
+                CompletedDate: DayShown(completed, snapshot.Today),
+                CompletedAt: completed);
         }
+
+        DateTimeOffset? Instant(string? stored)
+            => DateTimeOffset.TryParse(stored, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)
+                ? TimeZoneInfo.ConvertTime(instant, snapshot.TimeZone)
+                : null;
+
+        DateTimeOffset TickedAt(string id)
+            => TimeZoneInfo.ConvertTime(_ticked.TryGetValue(id, out var ticked) ? ticked.At : _clock.UtcNow, snapshot.TimeZone);
     }
 
     /// <summary>
@@ -3874,6 +3915,26 @@ public sealed class MainPresenter
                 (false, false) => DisplayDates.DayMonthYear(day, culture),
             };
         }
+    }
+
+    /// <summary>
+    /// The day a moment in the task's history fell on, as the Created and Completed columns show it.
+    /// </summary>
+    /// <remarks>
+    /// The day without the time, unlike a due date: when a task was added or ticked off is worth
+    /// knowing to the day, and the time would make both columns twice as wide for every row. The
+    /// year only when it isn't this one, as the other date columns have it.
+    /// </remarks>
+    /// <param name="at">The moment, already in the account's timezone, or null</param>
+    /// <param name="today">Today in the account's timezone, for deciding whether to show the year</param>
+    /// <returns>A short date, or empty when there's no moment to show</returns>
+    private static string DayShown(DateTimeOffset? at, DateOnly today)
+    {
+        if (at is not { } moment) return string.Empty;
+
+        var culture = CultureInfo.CurrentCulture;
+        var day = DateOnly.FromDateTime(moment.DateTime);
+        return DisplayDates.SameYear(day, today, culture) ? DisplayDates.DayMonth(day, culture) : DisplayDates.DayMonthYear(day, culture);
     }
 
     /// <summary>
@@ -5035,12 +5096,19 @@ public sealed class MainPresenter
             TaskColumn.Due => Nullable.Compare(a.DueOn, b.DueOn),
             TaskColumn.Deadline => Nullable.Compare(a.DeadlineOn, b.DeadlineOn),
             TaskColumn.Labels => string.Compare(LabelKey(a), LabelKey(b), StringComparison.CurrentCultureIgnoreCase),
+            TaskColumn.Section => string.Compare(a.Section, b.Section, StringComparison.CurrentCultureIgnoreCase),
+
+            // By the moment rather than the day the column shows, so a day's tasks keep the order
+            // they were added or ticked off in.
+            TaskColumn.Created => Nullable.Compare(a.CreatedAt, b.CreatedAt),
+            TaskColumn.Completed => Nullable.Compare(a.CompletedAt, b.CompletedAt),
             _ => 0,
         };
 
         bool Blank(TaskRow row) => Sort.Column switch
         {
             TaskColumn.Project => row.Project.Length == 0,
+            TaskColumn.Section => row.Section.Length == 0,
 
             // Undated is not "furthest away" — it isn't on the calendar at all. The same goes for a
             // task nobody has given a deadline: it isn't the most distant one, it hasn't got one.
@@ -5048,6 +5116,8 @@ public sealed class MainPresenter
             TaskColumn.Deadline => row.DeadlineOn is null,
 
             TaskColumn.Labels => row.Labels.Count == 0,
+            TaskColumn.Created => row.CreatedAt is null,
+            TaskColumn.Completed => row.CompletedAt is null,
             _ => false,
         };
 

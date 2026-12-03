@@ -1113,6 +1113,86 @@
     <value>Group by label</value>
     <comment>Lays the open view out under a heading for each label. A task with several labels shows under each.</comment>
   </data>
+  <data name="MenuColumns" xml:space="preserve">
+    <value>Colu&amp;mns</value>
+    <comment>The View menu's submenu of the task list's columns, each ticked while it's showing. The ampersand marks the menu's access key.</comment>
+  </data>
+  <data name="CommandColumnTask" xml:space="preserve">
+    <value>Task column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list. The task's own column, which can't be hidden, so it's always ticked and greyed.</comment>
+  </data>
+  <data name="CommandColumnPriority" xml:space="preserve">
+    <value>Priority column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnProject" xml:space="preserve">
+    <value>Project column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnSection" xml:space="preserve">
+    <value>Section column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnDue" xml:space="preserve">
+    <value>Due date column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnDeadline" xml:space="preserve">
+    <value>Deadline column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnLabels" xml:space="preserve">
+    <value>Labels column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnCreated" xml:space="preserve">
+    <value>Created column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list. The day the task was added.</comment>
+  </data>
+  <data name="CommandColumnCompleted" xml:space="preserve">
+    <value>Completed column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list. The day the task was ticked off.</comment>
+  </data>
+  <data name="CommandResetColumns" xml:space="preserve">
+    <value>Reset columns</value>
+    <comment>Puts the task list's columns back as they started: the usual ones showing, at their usual widths, with the task column fitted to the window.</comment>
+  </data>
+  <data name="ColumnNameTask" xml:space="preserve">
+    <value>Task</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing. The task's own column, which can't be hidden.</comment>
+  </data>
+  <data name="ColumnNamePriority" xml:space="preserve">
+    <value>Priority</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameProject" xml:space="preserve">
+    <value>Project</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameSection" xml:space="preserve">
+    <value>Section</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameDue" xml:space="preserve">
+    <value>Due date</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameDeadline" xml:space="preserve">
+    <value>Deadline</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameLabels" xml:space="preserve">
+    <value>Labels</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameCreated" xml:space="preserve">
+    <value>Created</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing. The day the task was added.</comment>
+  </data>
+  <data name="ColumnNameCompleted" xml:space="preserve">
+    <value>Completed</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing. The day the task was ticked off.</comment>
+  </data>
   <data name="GroupHeadingPriority" xml:space="preserve">
     <value>Priority {0}</value>
     <comment>Heads the tasks of one priority when the list is grouped by priority. {0} is Todoist's number, 1 the highest.</comment>

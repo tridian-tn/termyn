@@ -552,6 +552,9 @@ internal sealed class MainWindowController : NSWindowController
     [Export(ViewMenus.ShowAllColumns)]
     private void ShowAllColumns(NSObject sender) => _tasks.ShowAllColumns();
 
+    [Export(ViewMenus.ResetColumns)]
+    private void ResetColumns(NSObject sender) => _tasks.ResetColumns();
+
     /// <summary>Turns grouping by section on or off, where the open view is a project with sections.</summary>
     [Export(ViewMenus.GroupBySection)]
     private void ToggleGroupBySection(NSObject sender)
@@ -638,6 +641,9 @@ internal sealed class MainWindowController : NSWindowController
 
             case ViewMenus.ShowAllColumns:
                 return table && !_tasks.AllShown;
+
+            case ViewMenus.ResetColumns:
+                return table;
 
             // Ticked for the setting, which holds for every project, and greyed where the open view
             // isn't a project with sections, as on Windows.

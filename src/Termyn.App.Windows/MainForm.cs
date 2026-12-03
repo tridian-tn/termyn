@@ -224,6 +224,15 @@ internal sealed class MainForm : Form
     /// <summary>The outline's column widths as they were saved, at 100%, until the window lays them out.</summary>
     private readonly Dictionary<TaskColumn, int> _savedColumns = [];
 
+    /// <summary>The outline's columns to show, as they were saved, until the window lays them out.</summary>
+    private IReadOnlyList<TaskColumn> _savedShown = OutlineColumns.Defaults;
+
+    /// <summary>
+    /// Widths the settings hold for columns this version hasn't got, written back as they came so
+    /// a later version that has them doesn't find them gone.
+    /// </summary>
+    private readonly Dictionary<string, int> _foreignWidths = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// True while the panels are being sized by us rather than dragged by the user, so the layout
     /// settling doesn't get recorded as a size anybody chose. Starts true: everything up to the
@@ -434,14 +443,13 @@ internal sealed class MainForm : Form
         _sidebarMenu.Opening += OnSidebarMenuOpening;
         _sidebar.ContextMenuStrip = _sidebarMenu;
 
-        // A column's header has a menu of its own, built for the column it opened over.
+        // A column's header has a menu of its own, built for the column it opened over. Past the
+        // last column it's built for none, which leaves only the columns to choose from.
         _headerMenu = new ContextMenuStrip();
         _outline.HeaderMenuRequested += (column, at) =>
         {
             Refill(_headerMenu.Items, Menus.HeaderContext(column, _presenter.GroupedBy != TaskColumn.None));
-
-            // The task's header in a view that isn't grouped has nothing to offer.
-            if (_headerMenu.Items.Count > 0) _headerMenu.Show(at);
+            _headerMenu.Show(at);
         };
 
         _unsupported = new LinkLabel
@@ -1446,11 +1454,14 @@ internal sealed class MainForm : Form
         // By name, so a column added since they were saved keeps its default. Laid out once the
         // window is on its screen and has a size to give the outline.
         _savedColumns.Clear();
+        _foreignWidths.Clear();
         foreach (var (name, saved) in state.ColumnWidths)
         {
-            if (Enum.TryParse<TaskColumn>(name, ignoreCase: true, out var column))
-                _savedColumns[column] = saved;
+            if (OutlineColumns.Named(name) is { } column) _savedColumns[column] = saved;
+            else _foreignWidths[name] = saved;
         }
+
+        _savedShown = OutlineColumns.Shown(state.ShownColumns);
 
         _restoreCollapsed = state.CollapsedKeys.Count > 0
             ? state.CollapsedKeys.ToHashSet(StringComparer.Ordinal)
@@ -1540,7 +1551,10 @@ internal sealed class MainForm : Form
             SelectedKey = _sidebarKey,
             CollapsedKeys = CollapsedKeys().ToList(),
             CollapsedTasks = _presenter.CollapsedTasks,
-            ColumnWidths = _outline.ColumnWidths.ToDictionary(c => c.Key.ToString(), c => AtHundred(c.Value)),
+            ColumnWidths = _foreignWidths
+                .Concat(_outline.ColumnWidths.Select(c => KeyValuePair.Create(c.Key.ToString(), AtHundred(c.Value))))
+                .ToDictionary(c => c.Key, c => c.Value),
+            ShownColumns = OutlineColumns.Saved(_outline.ShownColumns),
             SidebarWidth = AtHundred(_split.SplitterDistance),
             ShowDescription = !_detail.Panel2Collapsed,
             GroupBySection = _presenter.GroupBySection,
@@ -3573,7 +3587,8 @@ internal sealed class MainForm : Form
             !_description.ReadOnly,
             _presenter.CanRedo,
             _presenter.GroupedBy,
-            _presenter.GroupableColumns);
+            _presenter.GroupableColumns,
+            _outline.ShownColumns);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
@@ -3831,6 +3846,22 @@ internal sealed class MainForm : Form
             Refill(heading.DropDownItems, children);
     }
 
+    /// <summary>
+    /// Puts the outline back in the account's own order when the column it's sorted by has been
+    /// hidden.
+    /// </summary>
+    /// <remarks>
+    /// The arrow on the header is the only thing that says a sort is on, so a sort by a column
+    /// nobody can see would leave the rows in an order there's no way to read off the screen.
+    /// </remarks>
+    private void KeepSortShowing()
+    {
+        if (!_presenter.Sort.IsDefault && !_outline.ShownColumns.Contains(_presenter.Sort.Column))
+        {
+            _presenter.ClearSort();
+        }
+    }
+
     /// <summary>Runs a command from wherever it was asked for.</summary>
     /// <remarks>
     /// Internal so a test can run one the way a keystroke does. A menu isn't the same road: opening
@@ -3938,6 +3969,28 @@ internal sealed class MainForm : Form
             case AppCommand.GroupByNone or AppCommand.GroupByPriority or AppCommand.GroupByProject
                 or AppCommand.GroupByDue or AppCommand.GroupByDeadline or AppCommand.GroupByLabels:
                 Guarded(() => _presenter.ToggleGroupBy(Commands.GroupColumnOf(command) ?? TaskColumn.None));
+                return false;
+
+            case AppCommand.ColumnTask or AppCommand.ColumnPriority or AppCommand.ColumnProject
+                or AppCommand.ColumnSection or AppCommand.ColumnDue or AppCommand.ColumnDeadline
+                or AppCommand.ColumnLabels or AppCommand.ColumnCreated or AppCommand.ColumnCompleted:
+                if (Commands.ShownColumnOf(command) is { } column)
+                {
+                    Guarded(() =>
+                    {
+                        _outline.ShowColumn(column, !_outline.ShownColumns.Contains(column));
+                        KeepSortShowing();
+                    });
+                }
+
+                return false;
+
+            case AppCommand.ResetColumns:
+                Guarded(() =>
+                {
+                    _outline.ResetColumns();
+                    KeepSortShowing();
+                });
                 return false;
 
             case AppCommand.History:
@@ -4904,7 +4957,7 @@ internal sealed class MainForm : Form
             ApplyPanelSizes();
 
             // After the sidebar, whose width decides what the outline is left with.
-            _outline.LayColumns(_savedColumns.ToDictionary(c => c.Key, c => AtScale(c.Value)));
+            _outline.LayColumns(_savedColumns.ToDictionary(c => c.Key, c => AtScale(c.Value)), _savedShown);
         });
 
         // The loop's told what the first sync asked for. Otherwise it starts on its ordinary

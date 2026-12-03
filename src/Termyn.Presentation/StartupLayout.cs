@@ -71,6 +71,9 @@ public static class StartupLayout
         TaskColumn.Due => 110,
         TaskColumn.Deadline => 100,
         TaskColumn.Labels => 120,
+        TaskColumn.Section => 120,
+        TaskColumn.Created => 100,
+        TaskColumn.Completed => 100,
         _ => 0,
     };
 
@@ -122,6 +125,40 @@ public static class StartupLayout
         => Math.Max(room - others, Scaled(TaskColumnLeast, dpi));
 
     /// <summary>
+    /// How wide the task column is left when another column is shown beside it.
+    /// </summary>
+    /// <remarks>
+    /// The new column's width comes out of the task column's, so it opens inside the outline rather
+    /// than past its right-hand edge. Never below <see cref="TaskColumnLeast"/>: past that the
+    /// outline scrolls sideways, as it does on a screen too small for every column. A task column
+    /// that's narrower than that already is left as it is rather than widened.
+    /// </remarks>
+    /// <param name="task">The task column's width now, in pixels</param>
+    /// <param name="shown">The width of the column being shown, in pixels</param>
+    /// <param name="dpi">The outline's dots per inch</param>
+    /// <returns>The task column's new width in pixels</returns>
+    public static int TaskColumnAfterShowing(int task, int shown, int dpi)
+        => Math.Max(task - shown, Math.Min(task, Scaled(TaskColumnLeast, dpi)));
+
+    /// <summary>
+    /// How wide the task column is made when another column is hidden: the hidden one's width is
+    /// given back to it, as far as filling the outline.
+    /// </summary>
+    /// <remarks>
+    /// Only as far as that, since showing a column takes no more than leaves the task column at its
+    /// least. Handing back the whole width after one that took less would leave the task column
+    /// wider than it started, and the outline scrolling further sideways than it did. One already
+    /// past the outline's edge is left as it is rather than narrowed.
+    /// </remarks>
+    /// <param name="task">The task column's width now, in pixels</param>
+    /// <param name="hidden">The width of the column being hidden, in pixels</param>
+    /// <param name="room">How wide the outline is, in pixels</param>
+    /// <param name="others">How wide the columns left beside the task column are together, in pixels</param>
+    /// <returns>The task column's new width in pixels</returns>
+    public static int TaskColumnAfterHiding(int task, int hidden, int room, int others)
+        => Math.Max(task, Math.Min(task + hidden, room - others));
+
+    /// <summary>
     /// How wide a column starts when no width has been saved for it.
     /// </summary>
     /// <remarks>
@@ -159,11 +196,11 @@ public static class StartupLayout
     /// <returns>The dates as the column would show them, or none for a column that shows no dates</returns>
     public static IReadOnlyList<string> WidestDates(TaskColumn column, CultureInfo culture)
     {
-        if (column is not (TaskColumn.Due or TaskColumn.Deadline)) return [];
+        if (column is not (TaskColumn.Due or TaskColumn.Deadline or TaskColumn.Created or TaskColumn.Completed)) return [];
 
         var days = Enumerable.Range(1, 12).Select(month => new DateOnly(DateTime.Today.Year, month, 28)).ToList();
         var dated = days.Select(day => DisplayDates.DayMonthYear(day, culture)).ToList();
-        if (column is TaskColumn.Deadline) return dated;
+        if (column is not TaskColumn.Due) return dated;
 
         var timed = days.Select(day => DisplayDates.DayMonthAndTime(day.ToDateTime(new TimeOnly(22, 30)), culture));
         return dated.Concat(timed).Select(date => OutlineCells.Marked(date, recurring: false, reminded: true)).ToList();

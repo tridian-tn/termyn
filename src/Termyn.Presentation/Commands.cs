@@ -61,6 +61,16 @@ public enum AppCommand
     GroupByDue,
     GroupByDeadline,
     GroupByLabels,
+    ColumnTask,
+    ColumnPriority,
+    ColumnProject,
+    ColumnSection,
+    ColumnDue,
+    ColumnDeadline,
+    ColumnLabels,
+    ColumnCreated,
+    ColumnCompleted,
+    ResetColumns,
     History,
     SortDefault,
     ExpandAll,
@@ -192,6 +202,7 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// </param>
 /// <param name="GroupedBy">The column the open view is grouped by, or none</param>
 /// <param name="Groupable">The columns the open view can be grouped by, or null for none of them</param>
+/// <param name="ShownColumns">The outline's columns that are showing, or null where there's no outline to ask</param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -215,7 +226,8 @@ public sealed record CommandContext(
     bool CanWriteDescription = false,
     bool CanRedo = false,
     TaskColumn GroupedBy = TaskColumn.None,
-    IReadOnlyCollection<TaskColumn>? Groupable = null)
+    IReadOnlyCollection<TaskColumn>? Groupable = null,
+    IReadOnlyCollection<TaskColumn>? ShownColumns = null)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -486,6 +498,22 @@ public static class Commands
             AppCommand.GroupByDeadline => GroupBy(Strings.CommandGroupByDeadline, TaskColumn.Deadline),
             AppCommand.GroupByLabels => GroupBy(Strings.CommandGroupByLabels, TaskColumn.Labels),
 
+            // Ticked for each column that's showing. The task's own is always ticked and always
+            // greyed: it's listed so the menu names every column, but it can't be taken away.
+            AppCommand.ColumnTask => Column(Strings.CommandColumnTask, TaskColumn.Content),
+            AppCommand.ColumnPriority => Column(Strings.CommandColumnPriority, TaskColumn.Priority),
+            AppCommand.ColumnProject => Column(Strings.CommandColumnProject, TaskColumn.Project),
+            AppCommand.ColumnSection => Column(Strings.CommandColumnSection, TaskColumn.Section),
+            AppCommand.ColumnDue => Column(Strings.CommandColumnDue, TaskColumn.Due),
+            AppCommand.ColumnDeadline => Column(Strings.CommandColumnDeadline, TaskColumn.Deadline),
+            AppCommand.ColumnLabels => Column(Strings.CommandColumnLabels, TaskColumn.Labels),
+            AppCommand.ColumnCreated => Column(Strings.CommandColumnCreated, TaskColumn.Created),
+            AppCommand.ColumnCompleted => Column(Strings.CommandColumnCompleted, TaskColumn.Completed),
+
+            // Always offered while there's an outline. It puts the widths back as well as which
+            // columns show, and the widths aren't something the menu is told.
+            AppCommand.ResetColumns => new CommandState(Strings.CommandResetColumns, context.ShownColumns is not null),
+
             // Folding the whole view at once, which the expander on a row does one task at a time.
             // Each is greyed when there is nothing left for it to do, which is also how the pair
             // says which way the outline currently stands.
@@ -568,6 +596,12 @@ public static class Commands
 
         CommandState GroupBy(string label, TaskColumn column)
             => new(label, context.Groupable?.Contains(column) == true, context.GroupedBy == column);
+
+        CommandState Column(string label, TaskColumn column)
+            => new(
+                label,
+                context.ShownColumns is not null && OutlineColumns.CanHide(column),
+                context.ShownColumns?.Contains(column) == true || column == TaskColumn.Content);
 
         // The day beside the label, the way Todoist's scheduler shows it: the weekday alone for the
         // next two days, and the date with it further out, where the weekday alone could be either
@@ -670,5 +704,56 @@ public static class Commands
         TaskColumn.Deadline => AppCommand.GroupByDeadline,
         TaskColumn.Labels => AppCommand.GroupByLabels,
         _ => AppCommand.None,
+    };
+
+    /// <summary>The column a Columns command shows or hides.</summary>
+    /// <param name="command">The command</param>
+    /// <returns>The column, or null for any other command</returns>
+    public static TaskColumn? ShownColumnOf(AppCommand command) => command switch
+    {
+        AppCommand.ColumnTask => TaskColumn.Content,
+        AppCommand.ColumnPriority => TaskColumn.Priority,
+        AppCommand.ColumnProject => TaskColumn.Project,
+        AppCommand.ColumnSection => TaskColumn.Section,
+        AppCommand.ColumnDue => TaskColumn.Due,
+        AppCommand.ColumnDeadline => TaskColumn.Deadline,
+        AppCommand.ColumnLabels => TaskColumn.Labels,
+        AppCommand.ColumnCreated => TaskColumn.Created,
+        AppCommand.ColumnCompleted => TaskColumn.Completed,
+        _ => null,
+    };
+
+    /// <summary>The Columns command that shows or hides a column.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>The command, or <see cref="AppCommand.None"/> for no column</returns>
+    public static AppCommand ShowCommandFor(TaskColumn column) => column switch
+    {
+        TaskColumn.Content => AppCommand.ColumnTask,
+        TaskColumn.Priority => AppCommand.ColumnPriority,
+        TaskColumn.Project => AppCommand.ColumnProject,
+        TaskColumn.Section => AppCommand.ColumnSection,
+        TaskColumn.Due => AppCommand.ColumnDue,
+        TaskColumn.Deadline => AppCommand.ColumnDeadline,
+        TaskColumn.Labels => AppCommand.ColumnLabels,
+        TaskColumn.Created => AppCommand.ColumnCreated,
+        TaskColumn.Completed => AppCommand.ColumnCompleted,
+        _ => AppCommand.None,
+    };
+
+    /// <summary>A column's name as the Columns menus list it, without the word "column" the palette needs.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>Its name in the user's language</returns>
+    public static string ColumnName(TaskColumn column) => column switch
+    {
+        TaskColumn.Content => Strings.ColumnNameTask,
+        TaskColumn.Priority => Strings.ColumnNamePriority,
+        TaskColumn.Project => Strings.ColumnNameProject,
+        TaskColumn.Section => Strings.ColumnNameSection,
+        TaskColumn.Due => Strings.ColumnNameDue,
+        TaskColumn.Deadline => Strings.ColumnNameDeadline,
+        TaskColumn.Labels => Strings.ColumnNameLabels,
+        TaskColumn.Created => Strings.ColumnNameCreated,
+        TaskColumn.Completed => Strings.ColumnNameCompleted,
+        _ => string.Empty,
     };
 }

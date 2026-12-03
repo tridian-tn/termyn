@@ -392,6 +392,10 @@
     <value>Show All Columns</value>
     <comment>Columns menu item that shows every column the table has hidden.</comment>
   </data>
+  <data name="ResetColumns" xml:space="preserve">
+    <value>Reset Columns</value>
+    <comment>In the Columns menu, under Show All Columns. Puts back the columns that show to begin with, in their first order and at their first widths.</comment>
+  </data>
   <data name="ColumnTask" xml:space="preserve">
     <value>Task</value>
     <comment>The table's column for the task's name.</comment>
@@ -415,6 +419,18 @@
   <data name="ColumnLabels" xml:space="preserve">
     <value>Labels</value>
     <comment>The table's column for the task's labels.</comment>
+  </data>
+  <data name="ColumnSection" xml:space="preserve">
+    <value>Section</value>
+    <comment>The table's column for the section the task is in.</comment>
+  </data>
+  <data name="ColumnCreated" xml:space="preserve">
+    <value>Created</value>
+    <comment>The table's column for the day the task was added.</comment>
+  </data>
+  <data name="ColumnCompleted" xml:space="preserve">
+    <value>Completed</value>
+    <comment>The table's column for the day the task was ticked off.</comment>
   </data>
   <data name="ShowSubtasks" xml:space="preserve">
     <value>Show Sub-tasks</value>

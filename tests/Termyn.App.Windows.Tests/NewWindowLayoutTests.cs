@@ -145,6 +145,48 @@ public class NewWindowLayoutTests : IDisposable
     }
 
     [WinFormsFact]
+    public void Columns_shown_and_hidden_come_back_after_a_restart_with_their_widths()
+    {
+        File.WriteAllText(_config, """{"view":{"windowWidth":1100,"windowHeight":700}}""");
+
+        int[] sized;
+        using (var window = Shown())
+        {
+            var outline = TestWindow.Find<OutlineView>(window);
+            window.Run(AppCommand.ColumnSection);
+            outline.Columns.Cast<ColumnHeader>().Single(c => c.Tag is TaskColumn.Section).Width = 140;
+            outline.Columns.Cast<ColumnHeader>().Single(c => c.Tag is TaskColumn.Labels).Width = 160;
+            window.Run(AppCommand.ColumnLabels);
+            sized = Widths(window);
+
+            window.Close();
+        }
+
+        using var second = Shown();
+        var restored = TestWindow.Find<OutlineView>(second);
+
+        Assert.Equal(
+            [TaskColumn.Content, TaskColumn.Priority, TaskColumn.Project, TaskColumn.Section, TaskColumn.Due, TaskColumn.Deadline],
+            restored.ShownColumns);
+        Assert.Equal(sized, Widths(second));
+
+        // And the hidden one comes back as wide as it was before it was hidden.
+        second.Run(AppCommand.ColumnLabels);
+        Assert.Equal(160, restored.ColumnWidths[TaskColumn.Labels]);
+    }
+
+    [WinFormsFact]
+    public void A_width_saved_by_a_later_version_for_a_column_this_one_hasn_t_got_is_written_back()
+    {
+        File.WriteAllText(_config, """{"view":{"windowWidth":1100,"windowHeight":700,"columnWidths":{"Assignee":90}}}""");
+
+        using (var window = Shown())
+            window.Close();
+
+        Assert.Contains("\"Assignee\": 90", File.ReadAllText(_config), StringComparison.Ordinal);
+    }
+
+    [WinFormsFact]
     public void A_window_sized_by_hand_comes_back_that_size()
     {
         // Smaller than the 1024 by 768 a build agent's screen can be, which Windows holds a window to.

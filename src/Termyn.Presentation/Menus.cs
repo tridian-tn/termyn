@@ -121,23 +121,41 @@ public static class Menus
     public static IReadOnlyList<MenuEntry> SidebarContext => SelectionEntries;
 
     /// <summary>
-    /// The right-click menu on a column's header: group by that column, and stop grouping while
-    /// the view is grouped by any column.
+    /// Every column with a tick for the ones showing, then the way back to how they started. The
+    /// View menu's Columns and the bottom of a header's right-click menu are this same list.
+    /// </summary>
+    /// <remarks>
+    /// Each is listed by its name alone, as Directory Opus lists its own. The palette names them as
+    /// columns, since it has no heading over them to say so.
+    /// </remarks>
+    private static readonly MenuEntry[] ColumnEntries =
+    [
+        .. OutlineColumns.All.Select(c => new MenuEntry(Presentation.Commands.ShowCommandFor(c), Label: Presentation.Commands.ColumnName(c))),
+        MenuEntry.AfterRule(AppCommand.ResetColumns),
+    ];
+
+    /// <summary>
+    /// The right-click menu on a column's header: group by that column, stop grouping while the
+    /// view is grouped by any column, and which columns are showing.
     /// </summary>
     /// <remarks>
     /// Laid out as Directory Opus lays out its own. The column's entry is ticked while the view is
     /// grouped by it, and Stop grouping sits under it only while there's a grouping to stop. The
-    /// task's own column can't be grouped by, so its header has only Stop grouping, or nothing.
+    /// task's own column can't be grouped by, and nor can the part of the header past the last
+    /// column, so their menus start at the columns.
     /// </remarks>
-    /// <param name="column">The column whose header was clicked</param>
+    /// <param name="column">The column whose header was clicked, or none for the header past the last one</param>
     /// <param name="grouped">Whether the open view is grouped by a column</param>
-    /// <returns>The entries to show, which can be none</returns>
+    /// <returns>The entries to show</returns>
     public static IReadOnlyList<MenuEntry> HeaderContext(TaskColumn column, bool grouped)
     {
         var entries = new List<MenuEntry>();
 
         if (Presentation.Commands.GroupCommandFor(column) is var command and not AppCommand.None) entries.Add(MenuEntry.Of(command));
         if (grouped) entries.Add(new MenuEntry(AppCommand.GroupByNone, Label: Strings.CommandStopGrouping));
+
+        entries.Add(ColumnEntries[0] with { SeparatorBefore = true });
+        entries.AddRange(ColumnEntries.Skip(1));
 
         return entries;
     }
@@ -183,6 +201,9 @@ public static class Menus
                 MenuEntry.Of(AppCommand.GroupByDue),
                 MenuEntry.Of(AppCommand.GroupByDeadline),
                 MenuEntry.Of(AppCommand.GroupByLabels)),
+
+            // Also on a right-click on a column's header, and here so the keyboard can reach them.
+            new MenuEntry(AppCommand.None, Strings.MenuColumns, Children: ColumnEntries),
             MenuEntry.AfterRule(AppCommand.ToggleDescription),
             MenuEntry.Of(AppCommand.ViewDescription),
             MenuEntry.Of(AppCommand.ViewComments),
