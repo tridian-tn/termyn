@@ -99,13 +99,20 @@ public class ColumnMenuTests
         using var window = HeaderGroupByTests.Window("termyn-columns-hide.json", out _);
         var outline = TestWindow.Find<OutlineView>(window);
 
-        // Wide enough that the columns fit with room to spare and the task column is well above its
-        // least, whatever screen the tests run on, so all 150px can go back to it and come out again.
-        window.ClientSize = new Size(1600, 900);
-        Application.DoEvents();
-        outline.Columns[0].Width = StartupLayout.Scaled(StartupLayout.TaskColumnLeast, outline.DeviceDpi) + 300;
+        // Sized from the outline as it is, since a window can't be made wider than the screen and
+        // CI's is small: the other columns narrow, and the task column leaving room to spare for
+        // all 150px to go back to it, while still above its least so they can come out again.
+        foreach (var other in outline.Columns.Cast<ColumnHeader>().Where(c => c.Tag is not (TaskColumn.Content or TaskColumn.Labels)))
+        {
+            other.Width = 40;
+        }
+
         outline.Columns.Cast<ColumnHeader>().Single(c => c.Tag is TaskColumn.Labels).Width = 150;
+        outline.Columns[0].Width = outline.ClientSize.Width - (4 * 40) - 150 - 30;
         var task = outline.ColumnWidths[TaskColumn.Content];
+        Assert.True(
+            task >= StartupLayout.Scaled(StartupLayout.TaskColumnLeast, outline.DeviceDpi),
+            $"an outline {outline.ClientSize.Width}px wide leaves the task column {task}px");
 
         window.Run(AppCommand.ColumnLabels);
 
