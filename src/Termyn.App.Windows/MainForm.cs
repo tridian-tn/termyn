@@ -756,6 +756,7 @@ internal sealed class MainForm : Form
             return;
 
         _tornDown = true;
+        PerfTrace.WriteTimes(_shell.Paths);
 
         _presenter.RowsChanged -= OnRowsChanged;
         _presenter.StatusChanged -= OnStatusChanged;
@@ -839,13 +840,15 @@ internal sealed class MainForm : Form
     private void OnShown(object? sender, EventArgs e)
     {
         // Painted and taking input, which is what the startup budget is measured to.
-        StartupTrace.Interactive(_shell.Paths, _presenter.Rows.Count);
+        PerfTrace.Interactive(_shell.Paths, _presenter.Rows.Count);
 
         // Posted rather than run here, so it happens after this paint has been processed: the first
         // tray icon costs the best part of a tenth of a second, and none of it is work the user is
         // waiting on.
         BeginInvoke(() =>
         {
+            _painted.TrySetResult();
+
             _trayReady = true;
             RenderTray();
             _shell.Notifier.Visible = true;
@@ -903,20 +906,32 @@ internal sealed class MainForm : Form
             work();
     }
 
-    private void OnHotkey() => OnUi(() => Guarded(QuickAdd.Summon));
+    private void OnHotkey() => SummonQuickAdd(Stopwatch.GetTimestamp());
+
+    /// <summary>Brings the quick-add box up, noting how long that took when the trace is on.</summary>
+    /// <param name="asked">When it was asked for, as a stopwatch timestamp</param>
+    private void SummonQuickAdd(long asked) => OnUi(() => Guarded(() =>
+    {
+        QuickAdd.Summon();
+        PerfTrace.QuickAdd(_shell.Paths, asked);
+    }));
 
     private void OnTrayActivated() => OnUi(RestoreWindow);
 
     /// <summary>Fills the tray's menu as it opens, so what it offers is what has just been done.</summary>
     private void OnTrayMenuOpening() => OnUi(() => Guarded(BuildTrayMenu));
 
-    private void OnInstanceSignal(string message) => OnUi(() => Guarded(() =>
+    private void OnInstanceSignal(string message)
     {
         if (message == InstanceSignals.QuickAdd)
-            QuickAdd.Summon();
+        {
+            SummonQuickAdd(Stopwatch.GetTimestamp());
+        }
         else
-            RestoreWindow();
-    }));
+        {
+            OnUi(() => Guarded(RestoreWindow));
+        }
+    }
 
     private void RestoreWindow()
     {
@@ -4960,13 +4975,25 @@ internal sealed class MainForm : Form
             _outline.LayColumns(_savedColumns.ToDictionary(c => c.Key, c => AtScale(c.Value)), _savedShown);
         });
 
+        PerfTrace.Mark("layout");
+        Guarded(_presenter.ShowCached);
+        PerfTrace.Mark("rows");
+
+        // Not until the window's painted. Up to its first wait, a sync runs on this thread, and
+        // setting up the request — the proxy, the connection handler, the body — was about 25 ms on
+        // the way to the first paint, for a reply that can't be on screen any sooner.
+        await _painted.Task;
+
         // The loop's told what the first sync asked for. Otherwise it starts on its ordinary
         // interval, and a token that couldn't be read yet waited 45 seconds, or for ever in manual
         // mode, rather than being tried again in ten.
         SyncOutcome? first = null;
-        await GuardedAsync(async () => first = await _presenter.LoadAsync(_cts.Token));
+        await GuardedAsync(async () => first = await _presenter.SyncAsync(_cts.Token));
         Guarded(() => _scheduler.Start(first));
     }
+
+    /// <summary>Done once the window's first paint has been dealt with, for the first sync to wait on.</summary>
+    private readonly TaskCompletionSource _painted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private void Guarded(Action action)
     {

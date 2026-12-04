@@ -524,6 +524,25 @@ public class AutoStartTests : IDisposable
     public void Turning_off_something_that_was_never_on_is_not_a_failure()
         => Assert.True(Service().SetEnabled(false));
 
+    [Fact]
+    public void A_copy_over_a_profile_leaves_the_machine_s_entry_as_it_found_it()
+    {
+        // Read only, from the real key: whatever the everyday copy has there, on or off, stays.
+        static object? Entry()
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            return key?.GetValue("Termyn");
+        }
+
+        var before = Entry();
+        var detached = new DetachedAutoStart();
+
+        Assert.True(detached.SetEnabled(false));
+        Assert.False(detached.SetEnabled(true));
+        Assert.False(detached.IsEnabled);
+        Assert.Equal(before, Entry());
+    }
+
     private static WindowsAutoStart Service(string? path = @"C:\Programs\Termyn\Termyn.exe")
         => new(path, TestKey);
 }
@@ -858,5 +877,25 @@ public class AppPathsTests
         var downloads = WindowsAppPaths.Downloads();
 
         Assert.True(Path.IsPathFullyQualified(downloads), $"Downloads came back as \"{downloads}\"");
+    }
+
+    [Fact]
+    public void A_profile_keeps_everything_in_its_own_folder()
+    {
+        var profile = Path.Combine(Path.GetTempPath(), $"termyn-profile-{Guid.NewGuid():N}");
+        try
+        {
+            var paths = new WindowsAppPaths(profile);
+
+            Assert.Equal(profile, paths.ConfigDirectory);
+            Assert.Equal(profile, paths.CacheDirectory);
+            Assert.Equal(Path.Combine(profile, "logs"), paths.LogDirectory);
+            Assert.Equal(Path.Combine(profile, "attachments"), paths.AttachmentDirectory);
+            Assert.True(Directory.Exists(paths.LogDirectory));
+        }
+        finally
+        {
+            Directory.Delete(profile, recursive: true);
+        }
     }
 }

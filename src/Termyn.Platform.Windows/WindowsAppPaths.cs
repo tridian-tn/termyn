@@ -15,18 +15,31 @@ public sealed class WindowsAppPaths : IAppPaths
     private const uint DontVerify = 0x4000;
 
     public WindowsAppPaths()
+        : this(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppFolder),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppFolder))
     {
-        ConfigDirectory = EnsureDir(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppFolder));
-        CacheDirectory = EnsureDir(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppFolder));
-        LogDirectory = EnsureDir(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppFolder, "logs"));
+    }
+
+    /// <summary>
+    /// Everything under one folder of its own, for a copy of Termyn kept apart from the one in
+    /// everyday use, such as one started over a seeded cache to measure a start.
+    /// </summary>
+    /// <param name="profile">The folder, which is made if it isn't there</param>
+    public WindowsAppPaths(string profile)
+        : this(profile, profile)
+    {
+    }
+
+    private WindowsAppPaths(string roaming, string local)
+    {
+        ConfigDirectory = EnsureDir(roaming);
+        CacheDirectory = EnsureDir(local);
+        LogDirectory = EnsureDir(Path.Combine(local, "logs"));
 
         // Not created up front, unlike the others: an account that never opens an attachment should
         // not have a folder sitting there implying it downloaded something.
-        AttachmentDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppFolder, "attachments");
+        AttachmentDirectory = Path.Combine(local, "attachments");
     }
 
     public string ConfigDirectory { get; }

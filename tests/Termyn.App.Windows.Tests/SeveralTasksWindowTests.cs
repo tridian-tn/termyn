@@ -46,6 +46,10 @@ public class SeveralTasksWindowTests
     {
         var window = TestWindow.Build(name, store, out _, out presenter);
         TestWindow.ShowOffScreen(window);
+
+        // The first sync waits for the window to be painted, and says it's synced when it's back. It
+        // runs here, so it can't land on top of what a test is reading off the status line.
+        Application.DoEvents();
         presenter.Select(ViewSelection.Of(SmartView.All));
 
         var outline = TestWindow.Find<OutlineView>(window);

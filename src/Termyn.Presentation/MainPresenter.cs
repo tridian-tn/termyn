@@ -438,13 +438,27 @@ public sealed class MainPresenter
     /// <returns>What the sync loop should do next, for <see cref="SyncScheduler.Start"/> to begin from</returns>
     public async Task<SyncOutcome> LoadAsync(CancellationToken ct = default)
     {
+        ShowCached();
+        return await SyncAsync(ct);
+    }
+
+    /// <summary>
+    /// Publishes the cached model, for a window to show before its first sync.
+    /// </summary>
+    /// <remarks>
+    /// Raised again rather than worked out again. The constructor projected the model, and
+    /// everything that changes it since publishes as it does, so what's there is current, and
+    /// building five thousand rows a second time was a cost on every start for nothing. The window
+    /// only needs telling, since it wasn't listening the first time.
+    /// </remarks>
+    public void ShowCached()
+    {
         // Set rather than noted (see NoteReachable): nothing has been tried yet, so this is where
         // the session starts from and not something learnt about the network.
         lock (_publishing)
             IsOffline = false;
 
-        Publish();
-        return await SyncAsync(ct);
+        Republish();
     }
 
     /// <summary>Reconciles with the server and republishes, keeping the current view if offline.</summary>
