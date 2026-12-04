@@ -31,6 +31,10 @@ function Start-Once([string] $exe, [string] $folder) {
     $exePath = (Resolve-Path $exe).Path
     $before = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }
 
+    # What's already running, so only the copy this starts is closed afterwards: through `start`
+    # its id isn't known, and an everyday copy may be running from the same build.
+    $running = @(Get-Process Termyn -ErrorAction SilentlyContinue | ForEach-Object Id)
+
     if ($Affinity) {
         # Through Start-Process, and waited on alone: a plain `cmd /c start` hands the new process
         # this function's output pipe, and Start-Process -Wait waits for its children as well, and
@@ -53,7 +57,7 @@ function Start-Once([string] $exe, [string] $folder) {
 
     # Left a moment for what follows the first paint, then closed as a user would.
     Start-Sleep -Milliseconds 700
-    foreach ($p in @(Get-Process Termyn -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath })) {
+    foreach ($p in @(Get-Process Termyn -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath -and $_.Id -notin $running })) {
         [void]$p.CloseMainWindow()
         if (-not $p.WaitForExit(10000)) { $p.Kill() }
     }

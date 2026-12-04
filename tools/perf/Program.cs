@@ -24,6 +24,15 @@ var tasks = args.Length > 1 && int.TryParse(args[1], NumberStyles.None, CultureI
 
 const string Marker = ".termyn-perf-profile";
 
+// The lock a copy running over this profile holds, taken and kept until the seeding's done, so a
+// running copy doesn't have its cache cleared out from under it, and one can't start halfway through.
+using var instance = new WindowsSingleInstance(WindowsSingleInstance.ProfileScope(folder));
+if (!instance.TryAcquire())
+{
+    Console.Error.WriteLine($"Termyn is running over {folder}, so it's been left alone. Close that copy first.");
+    return 1;
+}
+
 if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
 {
     if (!File.Exists(Path.Combine(folder, Marker)))

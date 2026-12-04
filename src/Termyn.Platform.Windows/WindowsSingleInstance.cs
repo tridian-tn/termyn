@@ -261,6 +261,18 @@ public sealed class WindowsSingleInstance : ISingleInstance
         return process.SessionId;
     }
 
+    /// <summary>The scope for a copy of Termyn running over a profile folder of its own.</summary>
+    /// <remarks>
+    /// The user's SID as well as the folder, for the reason the usual scope is the SID: a local and a
+    /// domain account can share a name. The folder however it's written, since Windows doesn't care
+    /// about case or a trailing slash, and two copies over one folder written two ways would
+    /// otherwise both open its cache.
+    /// </remarks>
+    /// <param name="folder">The profile's folder</param>
+    /// <returns>The scope to give the constructor</returns>
+    public static string ProfileScope(string folder)
+        => $"{CurrentUserSid()}|{Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)).ToUpperInvariant()}";
+
     private static string CurrentUserSid()
     {
         try

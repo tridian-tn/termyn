@@ -1,3 +1,5 @@
+using Termyn.Platform.Windows;
+
 namespace Termyn.App.Windows;
 
 /// <summary>
@@ -22,15 +24,5 @@ internal static class Profile
     /// one doesn't hand itself to the everyday copy, or a copy over another profile.
     /// </summary>
     /// <returns>The scope for the lock, or null for the usual one</returns>
-    public static string? InstanceScope() => Folder is { } folder ? ScopeFor(folder) : null;
-
-    /// <summary>The single-instance scope for a profile in a folder.</summary>
-    /// <remarks>
-    /// The folder however it's written, since Windows doesn't care about case or a trailing slash and
-    /// two copies over one folder written two ways would otherwise both open its cache.
-    /// </remarks>
-    /// <param name="folder">The profile's folder</param>
-    /// <returns>The scope for the lock</returns>
-    internal static string ScopeFor(string folder)
-        => $"{Environment.UserName}|{Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)).ToUpperInvariant()}";
+    public static string? InstanceScope() => Folder is { } folder ? WindowsSingleInstance.ProfileScope(folder) : null;
 }

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Termyn.Core;
 using Termyn.Core.Api;
 using Termyn.Core.Attachments;
@@ -839,12 +840,18 @@ internal sealed class MainForm : Form
     /// </summary>
     private void OnShown(object? sender, EventArgs e)
     {
+        // Painted here, the outline and the rest with it, rather than left to Windows. Shown comes
+        // before the first paint, and Windows only paints once nothing else is waiting, so whatever's
+        // posted below would run first and hold it back. A window with nothing on screen to paint,
+        // minimised or off the edge, comes straight back.
+        RedrawWindow(Handle, 0, 0, RedrawUpdateNow | RedrawAllChildren);
+
         // Painted and taking input, which is what the startup budget is measured to.
         PerfTrace.Interactive(_shell.Paths, _presenter.Rows.Count);
 
-        // Posted rather than run here, so it happens after this paint has been processed: the first
-        // tray icon costs the best part of a tenth of a second, and none of it is work the user is
-        // waiting on.
+        // Posted, so it's after the paint: the first tray icon costs the best part of a tenth of a
+        // second, the first sync sets its request up on this thread, and none of it is work the user
+        // is waiting on.
         BeginInvoke(() =>
         {
             _painted.TrySetResult();
@@ -869,6 +876,14 @@ internal sealed class MainForm : Form
                 Guarded(QuickAdd.Summon);
         });
     }
+
+    private const uint RedrawAllChildren = 0x0080;
+    private const uint RedrawUpdateNow = 0x0100;
+
+    // DllImport rather than LibraryImport, matching the rest of the app.
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(nint window, nint updateRect, nint updateRegion, uint flags);
 
     /// <summary>The quick-add box, built on first use.</summary>
     /// <remarks>Internal so a test can see a box that's been closed replaced by a new one.</remarks>

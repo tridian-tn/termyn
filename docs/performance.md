@@ -26,7 +26,7 @@ so both saw the same noise. "Reproducing these" below says how.
 
 | Metric | Target | Measured | |
 |---|---|---|---|
-| Cold start → interactive (cache present), 5,000 tasks | p95 < 500 ms | median 458 ms, **p95 511 ms** (all cores); median 551 ms, **p95 657 ms** (4 logical) | ✗ |
+| Cold start → interactive (cache present), 5,000 tasks | p95 < 500 ms | median 493 ms, **p95 626 ms** (all cores); median 505 ms, **p95 582 ms** (4 logical) | ✗ |
 | Idle private working set | < 100 MB | **17.6 MB** (82 MB total working set) | ✓ |
 | Write → visible | < 16 ms | 8–13 ms at 5,000 tasks | ✓ |
 | Snapshot load + first projection, 5,000 tasks | (part of cold start) | 134–142 ms | — |
@@ -40,25 +40,27 @@ so both saw the same noise. "Reproducing these" below says how.
 ## Cold start — closer, not there
 
 Thirty starts of each build, alternated, over a seeded five-thousand-task profile, measured from
-process creation to the window being painted and taking input:
+process creation to the end of the window's first paint, the outline's included:
 
 | Build | Processors | Median | p90 | p95 | Slowest |
 |---|---|---|---|---|---|
-| `main` before #161 | all 14 | 543 | 583 | 593 | 605 |
-| this | all 14 | **458** | 495 | **511** | 511 |
-| `main` before #161 | 4 logical | 647 | 712 | 812 | 816 |
-| this | 4 logical | **551** | 646 | **657** | 680 |
+| `main` before #161 | all 14 | 598 | 644 | 675 | 754 |
+| this | all 14 | **493** | 588 | **626** | 862 |
+| `main` before #161 | 4 logical | 577 | 662 | 671 | 683 |
+| this | 4 logical | **505** | 560 | **582** | 591 |
 
-Over the six-task account the median is 354 ms on 4 logical processors. In a quieter hour earlier the
-same day, the five-thousand-task profile came in at a median of 461 ms and a p95 of 491 ms on 4
-logical processors, and 471 ms and 513 ms on all of them.
+Between 70 and 105 ms comes off the median. **The gate still isn't met:** p95 is 80–130 ms over the
+line whichever way the processors are set.
 
-About 90 ms comes off the median, with or without the processors limited. **The gate still isn't
-demonstrated met:** p95 sits right on the line with every processor and well over it with four.
+The clock used to stop when the window raised `Shown`, taken to mean it had painted. It hadn't:
+`Shown` comes before the first paint, and the outline finished painting about 90 ms later. Figures
+from before this were short by that much. `main` above was measured with its clock moved to the end
+of the outline's first paint and nothing else about it changed, so the two builds are compared at the
+same point.
 
 ### What changed
 
-The start was traced stage by stage (`TERMYN_PERF_TRACE`, below), and three things came out of it.
+The start was traced stage by stage (`TERMYN_PERF_TRACE`, below), and four things came out of it.
 
 **The cache loads on a thread of its own.** Opening SQLite, reading five thousand tasks into the
 engine and parsing them for the first projection took about 116 ms, and nothing on the window's
@@ -72,25 +74,30 @@ was being started from the window's load. Up to its first wait it runs on the UI
 setting up the request (the proxy, the connection handler, the body) took about 25 ms before the
 window was shown. It now waits until the window has painted.
 
+**The window paints before anything else gets a turn.** What follows the first paint (the tray
+icon, the quick-add box, letting the sync go) was posted from `Shown` to run after it. Windows only
+paints once nothing else is waiting, though, so all of that ran first and held the paint back. The
+window now paints itself in `Shown`, children and all, and the rest comes after.
+
 **The view isn't worked out twice.** The presenter's constructor projects the model, and loading
 the window then projected it again, for a window that only needed telling. That's about 14 ms at
 five thousand tasks. The window now asks the presenter to raise what it already has.
 
 ### Where the time goes now
 
-Median of twenty starts on 4 logical processors, five thousand tasks, in the quieter hour:
+Median of the thirty starts on 4 logical processors above:
 
 | Stage | ms |
 |---|---|
 | Process creation to `Main` (the runtime coming up) | 56 |
-| Single-instance lock, log, token store, settings, framework set-up | 63 |
-| Hotkey and the tray's menu, while the cache loads | 60 |
-| Waiting for the cache to finish loading | 46 |
-| Presenter construction and first projection | 53 |
-| `MainForm` construction | 70 |
-| Layout | 38 |
-| First rows into the outline and sidebar | 28 |
-| To the first paint | 42 |
+| Single-instance lock, log, token store, settings, framework set-up | 60 |
+| Hotkey and the tray's menu, while the cache loads | 48 |
+| Waiting for the cache to finish loading | 60 |
+| Presenter construction and first projection | 51 |
+| `MainForm` construction | 73 |
+| Layout | 39 |
+| First rows into the outline and sidebar | 27 |
+| To the end of the first paint | 80 |
 
 What's left is mostly the cache, which is still the slowest single thing and still waited on, and
 building and painting the window. Closing the rest of the gap means one of: building the window's
@@ -174,8 +181,9 @@ reference account). The undo was 53–74 ms until the queue was indexed by uuid:
 off it was found by reading the whole queue.
 
 Then the start itself (#161), described under cold start above: the cache loads on a thread of its
-own, the first sync waits for the first paint, and the view is worked out once rather than twice.
-That's about 90 ms off the median at five thousand tasks.
+own, the first sync waits for the first paint, the paint goes ahead of what was posted from `Shown`,
+and the view is worked out once rather than twice. That's 70–105 ms off the median at five thousand
+tasks.
 
 And the outline's drawing, described under scrolling: words written as a single line and only
 where there are some, and label widths measured once. A page of rows went from a median of
