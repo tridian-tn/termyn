@@ -87,6 +87,40 @@ public class OutlineColumnTests
         Assert.Equal([("@followup", teal), ("@waiting", muted)], runs);
     }
 
+    [WinFormsFact]
+    public void A_label_s_width_is_measured_again_in_a_new_font()
+    {
+        // Kept once measured, since the same few labels are on thousands of rows. A move to a
+        // screen of another scale changes the font, and a width kept from the old one would set
+        // the next label too close or too far along.
+        using var outline = new OutlineView { Font = new Font("Segoe UI", 9f) };
+        using var bitmap = new Bitmap(10, 10);
+        using var g = Graphics.FromImage(bitmap);
+
+        var small = outline.LabelWidth(g, "@followup");
+        Assert.Equal(small, outline.LabelWidth(g, "@followup"));
+
+        outline.Font = new Font("Segoe UI", 18f);
+
+        Assert.True(outline.LabelWidth(g, "@followup") > small);
+    }
+
+    [WinFormsFact]
+    public void Label_widths_kept_stop_growing_past_the_limit()
+    {
+        // Labels renamed or deleted over a long session would otherwise be kept as long as it runs.
+        using var outline = new OutlineView();
+        using var bitmap = new Bitmap(10, 10);
+        using var g = Graphics.FromImage(bitmap);
+
+        for (var i = 0; i < OutlineView.LabelWidthsKept * 2; i++)
+        {
+            outline.LabelWidth(g, $"@label{i}");
+        }
+
+        Assert.InRange(outline.LabelWidthCount, 1, OutlineView.LabelWidthsKept);
+    }
+
     // ---- Widths ----------------------------------------------------------------------------------
 
     [WinFormsFact]

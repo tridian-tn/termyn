@@ -11,70 +11,135 @@ these figures come from a **12-core (14 logical) Intel Core Ultra 7 155U / 31.5 
 developer laptop with a build toolchain and real-time antivirus active, which shows up in the tail
 of the cold-start figures.
 
-The account used for the cold-start and memory numbers is a real Todoist account holding **6 tasks**.
-The five-thousand-task figures come from the automated budget tests (`tests/Termyn.Perf.Tests`),
-which seed the reference account described in §14 into a real SQLite cache.
+The cold-start, quick-add and scrolling figures are from the published build running over a
+profile folder seeded with the **five-thousand-task reference account** described in §14, the same
+one the automated budget tests (`tests/Termyn.Perf.Tests`) seed. "4 logical processors" means the
+process was held to processors 0–3. On this machine that's two performance cores with two threads
+each, which is less than the reference profile's four cores, not more. The memory figures are from
+an earlier run against a real account holding 6 tasks.
+
+The laptop was in use while these were taken, so whole sets of runs move by 50–100 ms from one hour
+to the next. Where two builds are compared, they were started alternately, one start each in turn,
+so both saw the same noise. "Reproducing these" below says how.
 
 ## Where Termyn stands
 
 | Metric | Target | Measured | |
 |---|---|---|---|
-| Cold start → interactive (cache present) | p95 < 500 ms | median 454 ms, **p95 ~620–760 ms** | ✗ |
+| Cold start → interactive (cache present), 5,000 tasks | p95 < 500 ms | median 458 ms, **p95 511 ms** (all cores); median 551 ms, **p95 657 ms** (4 logical) | ✗ |
 | Idle private working set | < 100 MB | **17.6 MB** (82 MB total working set) | ✓ |
 | Write → visible | < 16 ms | 8–13 ms at 5,000 tasks | ✓ |
 | Snapshot load + first projection, 5,000 tasks | (part of cold start) | 134–142 ms | — |
 | Allocated by that load + first projection | (regression gate: < 33 MB) | 30.3 MB | ✓ |
 | Switching view, 5,000 tasks | one frame | 4–8 ms | ✓ |
 | Search keystroke, 5,000 tasks | interactive | 0.4 ms | ✓ |
-| Quick-add after hotkey | < 100 ms | not measured numerically | ? |
-| Outline scroll, large list | 60 fps | not measured numerically | ? |
+| Quick-add after hotkey | < 100 ms | median 20.5 ms, p95 26 ms | ✓ |
+| Outline scroll, a line at a time (the wheel) | 60 fps (16.7 ms a frame) | median 1.8 ms, p95 3–4 ms a step | ✓ |
+| Outline scroll, a page at a time (dragging the scroll bar) | 60 fps (16.7 ms a frame) | median 11.3 ms, p95 14–16 ms a step (19.5 ms in one run of nine) | ✓ |
 
-## Cold start — the one that misses
+## Cold start — closer, not there
 
-Twenty consecutive launches, machine otherwise idle, measured from process creation to the window
-being painted and taking input:
+Thirty starts of each build, alternated, over a seeded five-thousand-task profile, measured from
+process creation to the window being painted and taking input:
 
-```
-396 407 409 414 417 421 432 436 438 449 454 460 472 486 501 513 534 649 756 1250
-```
+| Build | Processors | Median | p90 | p95 | Slowest |
+|---|---|---|---|---|---|
+| `main` before #161 | all 14 | 543 | 583 | 593 | 605 |
+| this | all 14 | **458** | 495 | **511** | 511 |
+| `main` before #161 | 4 logical | 647 | 712 | 812 | 816 |
+| this | 4 logical | **551** | 646 | **657** | 680 |
 
-Median **454 ms**, p90 **649 ms**, p95 **756 ms**. A second run of twenty on the same build gave a
-median of 513 ms and a p95 of 624 ms. The median is inside the budget; the p95 is not, and the tail
-is dominated by variance this machine can't be made to sit still for — the slowest runs are several
-times the median, which is the signature of the antivirus and the background build tooling rather
-than of anything Termyn does.
+Over the six-task account the median is 354 ms on 4 logical processors. In a quieter hour earlier the
+same day, the five-thousand-task profile came in at a median of 461 ms and a p95 of 491 ms on 4
+logical processors, and 471 ms and 513 ms on all of them.
 
-**So the gate is not demonstrated met.** The median says the code is close; the tail says this
-machine can't answer a p95 question.
+About 90 ms comes off the median, with or without the processors limited. **The gate still isn't
+demonstrated met:** p95 sits right on the line with every processor and well over it with four.
 
-Where the time goes, from a staged trace of a single start (before the two deferrals below):
+### What changed
+
+The start was traced stage by stage (`TERMYN_PERF_TRACE`, below), and three things came out of it.
+
+**The cache loads on a thread of its own.** Opening SQLite, reading five thousand tasks into the
+engine and parsing them for the first projection took about 116 ms, and nothing on the window's
+side needs any of it until the presenter is built. It now starts as soon as the single-instance lock
+is held and the log and token store exist. The settings, the framework's set-up, the hotkey and the
+tray's menu (the first menu in the process, which costs about 35 ms to bring menus up at all) are
+done meanwhile.
+
+**The first sync waits for the first paint.** §14 says to sync after the first paint, and the sync
+was being started from the window's load. Up to its first wait it runs on the UI thread, and
+setting up the request (the proxy, the connection handler, the body) took about 25 ms before the
+window was shown. It now waits until the window has painted.
+
+**The view isn't worked out twice.** The presenter's constructor projects the model, and loading
+the window then projected it again, for a window that only needed telling. That's about 14 ms at
+five thousand tasks. The window now asks the presenter to raise what it already has.
+
+### Where the time goes now
+
+Median of twenty starts on 4 logical processors, five thousand tasks, in the quieter hour:
 
 | Stage | ms |
 |---|---|
-| Single-instance mutex and pipe | 13 |
-| Paths and settings | 15 |
-| Colour mode and `ApplicationConfiguration.Initialize` | 9 |
-| `HttpClient` and the API client | 14 |
-| Token read | 4 |
-| **Open SQLite and load the cache** | **70** |
-| **Presenter construction and first projection** | **57** |
-| Global hotkey registration | 12 |
-| **Tray icon** | **92** |
-| `MainForm` construction | 52 |
-| **`Application.Run` → first paint** | **203** |
+| Process creation to `Main` (the runtime coming up) | 56 |
+| Single-instance lock, log, token store, settings, framework set-up | 63 |
+| Hotkey and the tray's menu, while the cache loads | 60 |
+| Waiting for the cache to finish loading | 46 |
+| Presenter construction and first projection | 53 |
+| `MainForm` construction | 70 |
+| Layout | 38 |
+| First rows into the outline and sidebar | 28 |
+| To the first paint | 42 |
 
-Two of those were work the user waits on for no reason, and both have been moved off the startup
-path: the tray icon is now drawn just after the window appears rather than before it, and the
-quick-add window is built at the same point rather than during startup. That took the median from
-513 ms to 454 ms.
+What's left is mostly the cache, which is still the slowest single thing and still waited on, and
+building and painting the window. Closing the rest of the gap means one of: building the window's
+controls while the cache loads, which needs `MainForm` to be made without its presenter; making the
+cache load itself cheaper; or making the first projection's code cheaper to run for the first time.
+Two things tried and dropped: switching off tiered PGO made it slower, and making the window's
+controls once while waiting for the cache took longer than the wait it filled.
 
-What is left is mostly floor: opening SQLite pulls in its native library, and creating and painting
-a themed WinForms window with a splitter, a tree and an owner-drawn list is the 203 ms. Closing the
-remaining gap means attacking one of those, not trimming around them.
+## Quick-add — inside the budget
 
-Note also that these are a **6-task** account. A five-thousand-task account adds the measured
-134–142 ms of load and first projection on top, so the reference-profile figure would be worse
-again.
+Twenty-one times over the five-thousand-task profile, from the request reaching the window to the
+box being painted: median **20.5 ms**, p95 26 ms, slowest 29.5 ms. The request came from a second
+launch with `--quick-add`, which ends in the same call the hotkey does. The profile copy can't take
+the hotkey while the everyday copy holds it, so the moment Windows takes to deliver the key isn't
+counted. That's a single message and nothing like the 80 ms of headroom.
+
+## Scrolling — inside a frame
+
+Each step of a scroll is timed in the outline's own handling of the scroll message, which paints
+what it uncovers before it returns. Ninety steps each way, a frame apart, on all processors, in a
+1,900 × 900 window over the five-thousand-task profile, with the Labels column in view. The
+drawing before and after the changes below was run alternately:
+
+| Step | Before | After |
+|---|---|---|
+| A line, which is what the mouse wheel does (three to a notch) | median 2.0 ms, p95 3.0–3.7 ms | median 1.8 ms, p95 3.1–4.3 ms |
+| A page, which redraws every row showing, as dragging the scroll bar or holding Page Down does | median 15.0–19.5 ms, p95 19.9–34 ms | median 11.3–11.4 ms, p95 14.8–19.5 ms |
+
+Over nine runs of the new drawing, a page step's p95 was under 16.7 ms in eight, from 13.8 ms to
+16.4 ms, and 19.5 ms in the other. The slowest steps, 50–60 ms, come and go with what else the
+laptop is doing, as they did before.
+
+A page's rows were most of the cost, and most of that was writing words. Timing each part of a
+cell over a run of ninety pages gave about 42 µs a write, five or six writes to a row, against
+10 µs for filling a cell's background and less for its dot or checkbox. Three changes, none of
+which moves a pixel. Images of the outline from each build, rendered with `PrintWindow`, are
+identical to the pixel, labels and the ellipses that cut them short included.
+
+- **Words are written as a single line.** Without the flag, centring top to bottom is worked out
+  by measuring the words first, and with the ellipsis that doubled each write, from about 28 µs to
+  55 (a benchmark on a device context, as the list draws on). A cell never holds more than one line.
+- **Nothing's written where there's nothing to write.** An undated task's due date, and a deadline
+  most tasks don't have, were each a call into GDI.
+- **A label's width is measured once.** It placed the label after it, and was measured afresh on
+  every row; an account has a few dozen labels and thousands of rows. It's measured again when the
+  font changes, as it does on a screen of another scale. The two backgrounds' brushes are kept too.
+
+What's left of a page is about a third WinForms' and the list's own handling of the owner-drawn
+rows, outside Termyn's drawing code, and the rest mostly the writes that remain.
 
 ## Memory — comfortable
 
@@ -108,13 +173,13 @@ transaction they take **28–31 ms** and **27–30 ms** (Debug, the SQLite cache
 reference account). The undo was 53–74 ms until the queue was indexed by uuid: each command taken
 off it was found by reading the whole queue.
 
-## Metrics not measured numerically
+Then the start itself (#161), described under cold start above: the cache loads on a thread of its
+own, the first sync waits for the first paint, and the view is worked out once rather than twice.
+That's about 90 ms off the median at five thousand tasks.
 
-- **Quick-add after hotkey (< 100 ms).** The window is created once and hidden between uses, so a
-  press positions and shows an existing form rather than building one. That is the design the budget
-  asks for, but the latency itself has not been instrumented.
-- **Outline scroll at 60 fps.** The list is virtual and owner-drawn with no per-row control, so the
-  cost per frame is the visible rows only. Again: the right shape, not a measurement.
+And the outline's drawing, described under scrolling: words written as a single line and only
+where there are some, and label widths measured once. A page of rows went from a median of
+15–19.5 ms to 11.3 ms.
 
 ## Reproducing these
 
@@ -129,6 +194,28 @@ They warm each path past tiered compilation before measuring — an unwarmed mea
 times slower than the same code in the app, which is how the write-visible figure was first
 misread as 26 ms.
 
-For the cold-start trace, set `TERMYN_STARTUP_TRACE=1` and run the published build. Each start
-appends a line to `%LOCALAPPDATA%\Termyn\logs\startup.log`. It is local to the machine and off
-unless the variable is set — a diagnostic, not telemetry.
+The figures for the app itself come from the published build with two environment variables set.
+Both are off unless set.
+
+- **`TERMYN_PERF_TRACE=1`** writes the timings to the log directory. Each start adds a line to
+  `startup.log` with its time to interactive and when each stage ended. Each quick-add box adds a
+  line to `quickadd.log`. Closing the window adds a summary of the outline's scroll and paint times
+  to `times.log`. It's local to the machine: a diagnostic, not telemetry.
+- **`TERMYN_PROFILE=<folder>`** keeps everything Termyn stores in that folder: settings, cache,
+  token, logs and downloads. It holds a single-instance lock of its own and leaves launch at login
+  alone, so a copy can run beside the everyday one without touching its account.
+
+`tools/perf` does the rest. It seeds a profile with the reference account, then starts the
+published build over it. The folder has to be new or empty, or one it seeded before, which it clears
+first; it won't touch a folder with anything else in it. The first sync goes through `HTTPS_PROXY` to a closed port on the
+machine, so it takes the path a real one does and fails there, offline, without reaching Todoist.
+
+```powershell
+dotnet publish src/Termyn.App.Windows -c Release -o publish -p:DebugType=none
+dotnet run --project tools/perf -c Release -- profile5k
+pwsh tools/perf/coldstart.ps1 -Exe publish\Termyn.exe -Profile profile5k -Runs 31 -Affinity F
+pwsh tools/perf/interact.ps1 -Exe publish\Termyn.exe -Profile profile5k
+```
+
+To compare two builds, give `coldstart.ps1` the other one as `-CompareExe` with a profile of its own
+as `-CompareProfile`, and it alternates them.
