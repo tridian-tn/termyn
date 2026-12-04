@@ -52,16 +52,11 @@ internal sealed class TaskListController : NSViewController
     /// <summary>How narrow the Task column goes before the table scrolls sideways instead.</summary>
     private const int TaskColumnLeast = 160;
 
-    /// <summary>The table's columns, in the order they start in. Task is always first.</summary>
-    public static readonly IReadOnlyList<TaskColumn> Columns =
-    [
-        TaskColumn.Content,
-        TaskColumn.Priority,
-        TaskColumn.Project,
-        TaskColumn.Due,
-        TaskColumn.Deadline,
-        TaskColumn.Labels,
-    ];
+    /// <summary>
+    /// The table's columns, in the order they start in. Task is always first. The ones added since
+    /// the first six start hidden.
+    /// </summary>
+    public static readonly IReadOnlyList<TaskColumn> Columns = OutlineColumns.All;
 
     private readonly TaskCommands _commands;
     private readonly TaskTable _list;
@@ -208,17 +203,13 @@ internal sealed class TaskListController : NSViewController
         // Before the columns, so the room their widths allow between them is the style's own. A
         // cell has its column's width less that room.
         _grid.Style = NSTableViewStyle.Inset;
-        double spacing = _grid.IntercellSpacing.Width;
 
         foreach (var each in Columns)
         {
             var column = new NSTableColumn(each.ToString())
             {
-                Width = (nfloat)StartupLayout.StartWidth(
-                    each,
-                    StartupLayout.ColumnWidth(each),
-                    CultureInfo.CurrentCulture,
-                    words => GridCell.WidthFor(words) + spacing),
+                Width = StartWidth(each),
+                Hidden = !OutlineColumns.ShownAtFirst(each),
                 MinWidth = each switch
                 {
                     TaskColumn.Content => TaskColumnLeast,
@@ -267,6 +258,24 @@ internal sealed class TaskListController : NSViewController
         _grid.AutosaveTableColumns = true;
     }
 
+    /// <summary>
+    /// How wide a column starts: the Windows outline's width, or for a date column, wide enough for
+    /// the region's widest dates if they need more.
+    /// </summary>
+    /// <param name="column">The column</param>
+    /// <returns>Its width in points</returns>
+    private nfloat StartWidth(TaskColumn column)
+    {
+        // The room the table's style allows between columns, which a cell's width doesn't include.
+        double spacing = _grid.IntercellSpacing.Width;
+
+        return (nfloat)StartupLayout.StartWidth(
+            column,
+            StartupLayout.ColumnWidth(column),
+            CultureInfo.CurrentCulture,
+            words => GridCell.WidthFor(words) + spacing);
+    }
+
     private static NSScrollView Scroll(NSTableView table) => new()
     {
         DocumentView = table,
@@ -284,6 +293,9 @@ internal sealed class TaskListController : NSViewController
         TaskColumn.Due => Strings.ColumnDue,
         TaskColumn.Deadline => Strings.ColumnDeadline,
         TaskColumn.Labels => Strings.ColumnLabels,
+        TaskColumn.Section => Strings.ColumnSection,
+        TaskColumn.Created => Strings.ColumnCreated,
+        TaskColumn.Completed => Strings.ColumnCompleted,
         _ => string.Empty,
     };
 
@@ -389,6 +401,32 @@ internal sealed class TaskListController : NSViewController
         foreach (var column in _grid.TableColumns())
             column.Hidden = false;
 
+        FitTaskColumn();
+    }
+
+    /// <summary>
+    /// Puts the table's columns back as they started: the first six showing, in their first order
+    /// and at their first widths, with the Task column fitted to the window.
+    /// </summary>
+    /// <remarks>
+    /// Set column by column rather than by clearing what AppKit has saved under the autosave name,
+    /// which it only reads back when the table's made. It saves what's set here in its place.
+    /// </remarks>
+    public void ResetColumns()
+    {
+        for (var place = 0; place < Columns.Count; place++)
+        {
+            if (Column(Columns[place]) is not { } found) continue;
+
+            var at = Array.IndexOf(_grid.TableColumns(), found);
+            if (at != place) _grid.MoveColumn(at, place);
+
+            found.Hidden = !OutlineColumns.ShownAtFirst(Columns[place]);
+            found.Width = StartWidth(Columns[place]);
+        }
+
+        // Forgotten too, so a table made later is fitted to its own window as on a first run.
+        NSUserDefaults.StandardUserDefaults.RemoveObject(FittedKey);
         FitTaskColumn();
     }
 

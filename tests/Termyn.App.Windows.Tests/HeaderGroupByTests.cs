@@ -55,7 +55,7 @@ public class HeaderGroupByTests
         try
         {
             Assert.True(menu.Visible);
-            Assert.Equal(["Group by priority"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
+            Assert.Equal(["Group by priority"], Grouping(menu).Select(i => i.Text).ToArray());
 
             menu.Items.OfType<ToolStripMenuItem>().First().PerformClick();
         }
@@ -79,7 +79,7 @@ public class HeaderGroupByTests
         var menu = window.HeaderMenu;
         try
         {
-            Assert.Equal(["Group by priority", "Stop grouping"], menu.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray());
+            Assert.Equal(["Group by priority", "Stop grouping"], Grouping(menu).Select(i => i.Text).ToArray());
 
             var entry = menu.Items.OfType<ToolStripMenuItem>().First();
             Assert.True(entry.Checked);
@@ -106,7 +106,7 @@ public class HeaderGroupByTests
         var menu = window.HeaderMenu;
         try
         {
-            var items = menu.Items.OfType<ToolStripMenuItem>().ToList();
+            var items = Grouping(menu);
             Assert.Equal(["Group by project", "Stop grouping"], items.Select(i => i.Text).ToArray());
             Assert.All(items, i => Assert.False(i.Checked));
 
@@ -121,23 +121,39 @@ public class HeaderGroupByTests
     }
 
     [WinFormsFact]
-    public void The_task_header_of_an_ungrouped_view_opens_no_menu()
+    public void The_task_header_of_an_ungrouped_view_offers_only_the_columns()
     {
         using var window = Window("termyn-header-task.json", out _);
         var outline = TestWindow.Find<OutlineView>(window);
 
         RightClick(outline, HeaderPoint(outline, TaskColumn.Content));
-
-        Assert.False(window.HeaderMenu.Visible);
+        var menu = window.HeaderMenu;
+        try
+        {
+            Assert.True(menu.Visible);
+            Assert.Empty(Grouping(menu));
+            Assert.Equal("Task", menu.Items[0].Text);
+        }
+        finally
+        {
+            menu.Close();
+        }
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
+
+    /// <summary>The header menu's grouping entries, which are the ones before its columns.</summary>
+    private static List<ToolStripMenuItem> Grouping(ContextMenuStrip menu)
+        => menu.Items.Cast<ToolStripItem>()
+            .TakeWhile(i => i is not ToolStripSeparator && i.Text != "Task")
+            .OfType<ToolStripMenuItem>()
+            .ToList();
 
     private const int WmContextMenu = 0x007B;
     private const int LvmGetHeader = 0x101F;
     private const int HdmGetItemRect = 0x1207;
 
-    private static MainForm Window(string settingsName, out MainPresenter presenter)
+    internal static MainForm Window(string settingsName, out MainPresenter presenter)
     {
         var store = new Termyn.Core.Sync.InMemorySnapshotStore();
         store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
@@ -152,7 +168,14 @@ public class HeaderGroupByTests
     }
 
     /// <summary>The middle of a column's header, on the screen.</summary>
-    private static Point HeaderPoint(OutlineView outline, TaskColumn column)
+    internal static Point HeaderPoint(OutlineView outline, TaskColumn column)
+    {
+        var bounds = HeaderBounds(outline, column);
+        return new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
+    }
+
+    /// <summary>Where a column's header is, on the screen.</summary>
+    internal static Rectangle HeaderBounds(OutlineView outline, TaskColumn column)
     {
         var index = outline.Columns.Cast<ColumnHeader>().Single(c => c.Tag is TaskColumn t && t == column).Index;
         var header = SendMessage(outline.Handle, LvmGetHeader, 0, 0);
@@ -160,12 +183,12 @@ public class HeaderGroupByTests
         var rect = new NativeRect();
         SendMessage(header, HdmGetItemRect, index, ref rect);
 
-        var middle = new NativePoint { X = (rect.Left + rect.Right) / 2, Y = (rect.Top + rect.Bottom) / 2 };
-        ClientToScreen(header, ref middle);
-        return new Point(middle.X, middle.Y);
+        var corner = new NativePoint { X = rect.Left, Y = rect.Top };
+        ClientToScreen(header, ref corner);
+        return new Rectangle(corner.X, corner.Y, rect.Right - rect.Left, rect.Bottom - rect.Top);
     }
 
-    private static void RightClick(OutlineView outline, Point screen)
+    internal static void RightClick(OutlineView outline, Point screen)
         => SendMessage(outline.Handle, WmContextMenu, outline.Handle, (screen.Y << 16) | (screen.X & 0xFFFF));
 
     [StructLayout(LayoutKind.Sequential)]

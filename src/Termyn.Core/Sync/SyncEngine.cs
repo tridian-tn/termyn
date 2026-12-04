@@ -878,8 +878,13 @@ public sealed class SyncEngine
 
                 if (!recurring)
                 {
+                    // Dated now, as the server would, so it sorts and shows as just finished
+                    // until the server's own time arrives, offline for days if need be.
+                    var at = _clock.UtcNow.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
                     completed = existing.DeepClone().AsObject();
                     completed["checked"] = true;
+                    completed["completed_at"] = at;
                     upserts.Add(new StoredResource(ResourceType.Items, id, completed.ToJsonString()));
 
                     // In the priors the way a move keeps the sub-tasks it carries, so the close owns
@@ -893,6 +898,7 @@ public sealed class SyncEngine
 
                         var ticked = json.DeepClone().AsObject();
                         ticked["checked"] = true;
+                        ticked["completed_at"] = at;
 
                         priors.Add(json.DeepClone());
                         upserts.Add(new StoredResource(ResourceType.Items, child, ticked.ToJsonString()));
@@ -1139,6 +1145,7 @@ public sealed class SyncEngine
         {
             reopened = existing.DeepClone().AsObject();
             reopened["checked"] = false;
+            reopened.Remove("completed_at");
             upserts = [new StoredResource(ResourceType.Items, id, reopened.ToJsonString())];
         }
 

@@ -65,6 +65,9 @@ public static class OutlineCells
         TaskColumn.Due => DueOf(row),
         TaskColumn.Deadline => row.Deadline,
         TaskColumn.Labels => LabelsOf(row),
+        TaskColumn.Section => row.Section,
+        TaskColumn.Created => row.CreatedDate,
+        TaskColumn.Completed => row.CompletedDate,
         _ => string.Empty,
     };
 

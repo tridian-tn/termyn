@@ -111,59 +111,205 @@ internal sealed class OutlineView : ListView
 
         // Each header carries the column it stands for, so a click has something to name without a
         // second table of indices to keep in step with this one.
-        Column(Strings.ColumnTask, TaskColumn.Content);
-        Column("!", TaskColumn.Priority, HorizontalAlignment.Center);
-        Column(Strings.ColumnProject, TaskColumn.Project);
-        Column(Strings.ColumnDue, TaskColumn.Due);
-        Column(Strings.ColumnDeadline, TaskColumn.Deadline);
-        Column(Strings.ColumnLabels, TaskColumn.Labels);
-
-        void Column(string heading, TaskColumn column, HorizontalAlignment align = HorizontalAlignment.Left)
-            => Columns.Add(heading, StartupLayout.Scaled(StartupLayout.ColumnWidth(column), DeviceDpi), align).Tag = column;
+        foreach (var column in OutlineColumns.Defaults)
+        {
+            Columns.Add(Header(column, StartupLayout.Scaled(StartupLayout.ColumnWidth(column), DeviceDpi)));
+        }
     }
 
-    /// <summary>How wide each column is, by the column it stands for.</summary>
+    /// <summary>
+    /// How wide each hidden column was when it was last showing, or was saved at, so it comes back
+    /// at that width rather than its default.
+    /// </summary>
+    /// <remarks>
+    /// At 100%, as the settings hold them, so a column hidden on one screen and shown again after
+    /// the window's moved to a screen of another scale comes back the same size to the eye.
+    /// </remarks>
+    private readonly Dictionary<TaskColumn, int> _hiddenWidths = [];
+
+    /// <summary>A width in the list's pixels as it would be at 100%.</summary>
+    private int AtHundred(int pixels) => (int)Math.Round(pixels * 96.0 / DeviceDpi);
+
+    /// <summary>A header for a column, carrying the column it stands for.</summary>
+    /// <param name="column">The column</param>
+    /// <param name="width">How wide it starts, in pixels</param>
+    /// <returns>The header, not yet in the list</returns>
+    private static ColumnHeader Header(TaskColumn column, int width) => new()
+    {
+        Text = column switch
+        {
+            TaskColumn.Content => Strings.ColumnTask,
+            TaskColumn.Priority => "!",
+            TaskColumn.Project => Strings.ColumnProject,
+            TaskColumn.Section => Strings.ColumnSection,
+            TaskColumn.Due => Strings.ColumnDue,
+            TaskColumn.Deadline => Strings.ColumnDeadline,
+            TaskColumn.Labels => Strings.ColumnLabels,
+            TaskColumn.Created => Strings.ColumnCreated,
+            TaskColumn.Completed => Strings.ColumnCompleted,
+            _ => string.Empty,
+        },
+        TextAlign = column == TaskColumn.Priority ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+        Width = width,
+        Tag = column,
+    };
+
+    /// <summary>The columns showing, in the order they stand.</summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IReadOnlyList<TaskColumn> ShownColumns
+        => Columns.Cast<ColumnHeader>().Where(c => c.Tag is TaskColumn).Select(c => (TaskColumn)c.Tag!).ToList();
+
+    /// <summary>
+    /// How wide each column is, by the column it stands for: the ones showing as they are, and the
+    /// hidden ones as they were.
+    /// </summary>
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public IReadOnlyDictionary<TaskColumn, int> ColumnWidths
-        => Columns.Cast<ColumnHeader>()
-            .Where(c => c.Tag is TaskColumn)
-            .ToDictionary(c => (TaskColumn)c.Tag!, c => c.Width);
+    {
+        get
+        {
+            var widths = _hiddenWidths.ToDictionary(h => h.Key, h => StartupLayout.Scaled(h.Value, DeviceDpi));
+            foreach (var header in Columns.Cast<ColumnHeader>().Where(c => c.Tag is TaskColumn))
+            {
+                widths[(TaskColumn)header.Tag!] = header.Width;
+            }
+
+            return widths;
+        }
+    }
 
     /// <summary>
-    /// Sizes the columns for a window that has just opened: as they were saved, or to fit.
+    /// Sets which columns show and sizes them, for a window that has just opened: as they were
+    /// saved, or to fit.
     /// </summary>
     /// <remarks>
     /// Once the list is on its screen and laid out. Before that it only knows the scale of the screen
     /// the app started on, and on a second screen scaled differently that's the wrong one.
     ///
     /// A column with no saved width takes its default, widened for a date column when the region
-    /// writes its dates longer than that has room for. When none of them had one, the task column
-    /// then takes whatever the others leave of the outline, so every column shows without scrolling
-    /// sideways. A scroll bar is allowed for, showing or not: this runs before the rows are in, and a
-    /// real account soon has more than fit.
+    /// writes its dates longer than that has room for. When none of those showing had one, the task
+    /// column then takes whatever the others leave of the outline, so every column shows without
+    /// scrolling sideways. A scroll bar is allowed for, showing or not: this runs before the rows are
+    /// in, and a real account soon has more than fit. A width saved for a hidden column is kept for
+    /// when it's shown again.
     /// </remarks>
     /// <param name="saved">The widths saved last time, by column</param>
-    public void LayColumns(IReadOnlyDictionary<TaskColumn, int> saved)
+    /// <param name="shown">The columns to show, in their order</param>
+    public void LayColumns(IReadOnlyDictionary<TaskColumn, int> saved, IReadOnlyList<TaskColumn> shown)
     {
-        var headers = Columns.Cast<ColumnHeader>().Where(c => c.Tag is TaskColumn).ToList();
-
-        foreach (var header in headers)
+        _hiddenWidths.Clear();
+        foreach (var (column, width) in saved.Where(s => !shown.Contains(s.Key) && OutlineColumns.CanHide(s.Key)))
         {
-            var column = (TaskColumn)header.Tag!;
-            header.Width = saved.TryGetValue(column, out var width) ? width : DefaultWidth(column);
+            _hiddenWidths[column] = AtHundred(width);
         }
 
-        // Asked of the outline's own columns, so a width saved for one it no longer has doesn't
-        // count as the user having sized it.
-        if (headers.Any(h => saved.ContainsKey((TaskColumn)h.Tag!)))
-            return;
+        BeginUpdate();
+        try
+        {
+            var stale = Columns.Cast<ColumnHeader>().ToList();
+            Columns.Clear();
+            foreach (var header in stale) header.Dispose();
 
-        var others = headers.Where(h => h.Tag is not TaskColumn.Content).Sum(h => h.Width);
-        var room = ClientSize.Width - SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+            foreach (var column in shown)
+            {
+                Columns.Add(Header(column, saved.TryGetValue(column, out var width) ? width : DefaultWidth(column)));
+            }
 
-        foreach (var header in headers.Where(h => h.Tag is TaskColumn.Content))
-            header.Width = StartupLayout.TaskColumnWidth(room, others, DeviceDpi);
+            ColumnsChanged();
+
+            // Asked of the columns showing, so a width saved for one that's hidden, or one the
+            // outline no longer has, doesn't count as the user having sized it.
+            if (shown.Any(saved.ContainsKey)) return;
+
+            var others = Columns.Cast<ColumnHeader>().Where(h => h.Tag is not TaskColumn.Content).Sum(h => h.Width);
+            var room = ClientSize.Width - SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+
+            if (TaskHeader is { } task) task.Width = StartupLayout.TaskColumnWidth(room, others, DeviceDpi);
+        }
+        finally
+        {
+            EndUpdate();
+        }
+    }
+
+    /// <summary>
+    /// Shows a column in its own place among the others, or hides it. The task's column stays.
+    /// </summary>
+    /// <remarks>
+    /// The task column gives up the room a column being shown needs, as far as its least, and takes
+    /// back the room of one being hidden, as far as filling the outline, so the columns go on
+    /// filling it as they did. A column comes back at the width it had when it was hidden.
+    /// </remarks>
+    /// <param name="column">The column</param>
+    /// <param name="show">True to show it, false to hide it</param>
+    /// <returns>False when there was nothing to do</returns>
+    public bool ShowColumn(TaskColumn column, bool show)
+    {
+        if (!OutlineColumns.CanHide(column)) return false;
+
+        var shown = ShownColumns;
+        if (shown.Contains(column) == show) return false;
+
+        BeginUpdate();
+        try
+        {
+            if (show)
+            {
+                var width = _hiddenWidths.Remove(column, out var was) ? StartupLayout.Scaled(was, DeviceDpi) : DefaultWidth(column);
+                if (TaskHeader is { } task)
+                {
+                    task.Width = StartupLayout.TaskColumnAfterShowing(task.Width, width, DeviceDpi);
+                }
+
+                Columns.Insert(OutlineColumns.PlaceAmong(column, shown), Header(column, width));
+            }
+            else
+            {
+                var header = Columns.Cast<ColumnHeader>().First(h => h.Tag is TaskColumn c && c == column);
+                var width = header.Width;
+                _hiddenWidths[column] = AtHundred(width);
+                Columns.Remove(header);
+                header.Dispose();
+
+                // The client width is less the scroll bar only while it shows, which is what's
+                // wanted: room for it is made when there are rows enough to need it.
+                if (TaskHeader is { } task)
+                {
+                    var others = Columns.Cast<ColumnHeader>().Where(h => h.Tag is not TaskColumn.Content).Sum(h => h.Width);
+                    task.Width = StartupLayout.TaskColumnAfterHiding(task.Width, width, ClientSize.Width, others);
+                }
+            }
+
+            ColumnsChanged();
+        }
+        finally
+        {
+            EndUpdate();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Puts the columns back as they started: the usual ones, at their usual widths, with the task
+    /// column fitted to the outline as it is on a first run.
+    /// </summary>
+    public void ResetColumns() => LayColumns(new Dictionary<TaskColumn, int>(), OutlineColumns.Defaults);
+
+    /// <summary>The task column's header, which is always there once the columns are laid.</summary>
+    private ColumnHeader? TaskHeader
+        => Columns.Cast<ColumnHeader>().FirstOrDefault(h => h.Tag is TaskColumn.Content);
+
+    /// <summary>
+    /// Drops the rows the control has been handed, since each carries a cell for every column
+    /// that was showing, and has the header drawn again.
+    /// </summary>
+    private void ColumnsChanged()
+    {
+        Array.Clear(_cache);
+        Invalidate(invalidateChildren: true);
     }
 
     /// <summary>
@@ -1732,14 +1878,14 @@ internal sealed class OutlineView : ListView
         => new((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
 
     /// <summary>
-    /// The column whose header is under a screen position, or null when it isn't over a header.
+    /// The column whose header is under a screen position, or null when it isn't over the header.
     /// </summary>
     /// <remarks>
     /// Asked of the header itself, which knows where its columns are however they've been dragged
     /// about and however far the list is scrolled sideways.
     /// </remarks>
     /// <param name="lParam">The position, as a context menu message carries it</param>
-    /// <returns>The column, or null</returns>
+    /// <returns>The column, <see cref="TaskColumn.None"/> past the last one, or null off the header</returns>
     private TaskColumn? HeaderColumnAt(nint lParam)
     {
         const int LvmGetHeader = 0x101F;
@@ -1759,9 +1905,11 @@ internal sealed class OutlineView : ListView
         var hit = new HeaderHitTest { X = screen.X - bounds.Left, Y = screen.Y - bounds.Top };
         SendMessage(header, HdmHitTest, 0, ref hit);
 
+        // The header past the last column is still the header, and its menu is the one with the
+        // columns in, so it answers with no column rather than nothing.
         return (hit.Flags & (HhtOnHeader | HhtOnDivider)) != 0 && hit.Item >= 0 && hit.Item < Columns.Count && Columns[hit.Item].Tag is TaskColumn column
             ? column
-            : null;
+            : TaskColumn.None;
     }
 
     /// <summary>What the header is asked about a point, and answers with the column there.</summary>

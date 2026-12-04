@@ -97,7 +97,7 @@ public class OutlineColumnTests
         using var spanish = new CultureScope("es-ES");
         using var outline = new OutlineView();
 
-        outline.LayColumns(new Dictionary<TaskColumn, int>());
+        outline.LayColumns(new Dictionary<TaskColumn, int>(), OutlineColumns.Defaults);
 
         Fits(outline, TaskColumn.Deadline, DisplayDates.DayMonthYear(new DateOnly(2027, 9, 28), CultureInfo.CurrentCulture));
     }
@@ -110,7 +110,7 @@ public class OutlineColumnTests
         using var korean = new CultureScope("ko-KR");
         using var outline = new OutlineView();
 
-        outline.LayColumns(new Dictionary<TaskColumn, int>());
+        outline.LayColumns(new Dictionary<TaskColumn, int>(), OutlineColumns.Defaults);
 
         var due = DisplayDates.DayMonthAndTime(new DateTime(2026, 12, 28, 22, 30, 0), CultureInfo.CurrentCulture);
         var row = new TaskRow("a", "Call", Priority.P4, string.Empty, due, [], ReminderCount: 1);
@@ -124,7 +124,7 @@ public class OutlineColumnTests
         using var figures = new CultureScope(Regions.Figures);
         using var outline = new OutlineView();
 
-        outline.LayColumns(new Dictionary<TaskColumn, int>());
+        outline.LayColumns(new Dictionary<TaskColumn, int>(), OutlineColumns.Defaults);
 
         Assert.Equal(StartupLayout.Scaled(StartupLayout.ColumnWidth(TaskColumn.Due), outline.DeviceDpi), outline.ColumnWidths[TaskColumn.Due]);
         Assert.Equal(StartupLayout.Scaled(StartupLayout.ColumnWidth(TaskColumn.Deadline), outline.DeviceDpi), outline.ColumnWidths[TaskColumn.Deadline]);
@@ -136,7 +136,7 @@ public class OutlineColumnTests
         using var spanish = new CultureScope("es-ES");
         using var outline = new OutlineView();
 
-        outline.LayColumns(new Dictionary<TaskColumn, int> { [TaskColumn.Deadline] = 60 });
+        outline.LayColumns(new Dictionary<TaskColumn, int> { [TaskColumn.Deadline] = 60 }, OutlineColumns.Defaults);
 
         Assert.Equal(60, outline.ColumnWidths[TaskColumn.Deadline]);
     }

@@ -222,6 +222,7 @@ public sealed class SettingsStore
             WindowHeight = Nullable(view, "windowHeight"),
             Maximized = Flag(view, "maximized", defaults.Maximized),
             ColumnWidths = Object(view, "columnWidths") is { } columns ? Widths(columns) : defaults.ColumnWidths,
+            ShownColumns = Object(view, "shownColumns") is { } shown ? Shown(shown) : defaults.ShownColumns,
             GroupedViews = Object(view, "groupedViews") is { } grouped ? Groupings(grouped) : defaults.GroupedViews,
         };
     }
@@ -271,6 +272,26 @@ public sealed class SettingsStore
         }
 
         return widths;
+    }
+
+    /// <summary>
+    /// Whether each column a file names is showing, leaving out anything that isn't a yes or a no.
+    /// </summary>
+    /// <remarks>
+    /// Names are matched however they're cased, as the widths are. Whether a name is a column the
+    /// outline has, and whether it's one that can be hidden, is the window's to say.
+    /// </remarks>
+    /// <param name="columns">The <c>shownColumns</c> object</param>
+    /// <returns>Whether each is showing, by column name</returns>
+    private static Dictionary<string, bool> Shown(JsonObject columns)
+    {
+        var shown = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in columns)
+        {
+            if (value is JsonValue v && v.TryGetValue(out bool showing)) shown[name] = showing;
+        }
+
+        return shown;
     }
 
     /// <summary>
@@ -342,9 +363,12 @@ public sealed class SettingsStore
     /// </summary>
     /// <remarks>
     /// Merged, a view taken out of <c>groupedViews</c> stayed in the file and came back grouped
-    /// on the next start, and signing out left every one of them there.
+    /// on the next start, and signing out left every one of them there. A width taken out of
+    /// <c>columnWidths</c> by resetting the columns would have come back the same way. A window
+    /// that's handed a width it has no column for passes it back, so a later version's columns
+    /// aren't lost to this one.
     /// </remarks>
-    private static readonly HashSet<string> Replaced = new(StringComparer.OrdinalIgnoreCase) { "groupedViews" };
+    private static readonly HashSet<string> Replaced = new(StringComparer.OrdinalIgnoreCase) { "groupedViews", "columnWidths" };
 
     /// <summary>
     /// Copies the known keys over the retained file. Nested objects are merged rather than replaced,

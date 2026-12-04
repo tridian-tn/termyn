@@ -333,6 +333,18 @@
     <value>Labels</value>
     <comment>Column heading in the task list.</comment>
   </data>
+  <data name="ColumnSection" xml:space="preserve">
+    <value>Section</value>
+    <comment>Column heading in the task list: the section the task is in.</comment>
+  </data>
+  <data name="ColumnCreated" xml:space="preserve">
+    <value>Created</value>
+    <comment>Column heading in the task list: the day the task was added.</comment>
+  </data>
+  <data name="ColumnCompleted" xml:space="preserve">
+    <value>Completed</value>
+    <comment>Column heading in the task list: the day the task was ticked off.</comment>
+  </data>
   <data name="DueTitle" xml:space="preserve">
     <value>Due date</value>
     <comment>Title bar of the dialog for setting a task's due date.</comment>

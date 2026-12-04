@@ -899,6 +899,75 @@ public class SettingsStoreTests : IDisposable
 
         Assert.True(File.Exists(nested));
     }
+
+    // ---- Which columns show ------------------------------------------------------------------------
+
+    [Fact]
+    public void A_file_from_before_columns_could_be_chosen_says_nothing_about_them()
+    {
+        File.WriteAllText(Config, """{ "schemaVersion": 1, "view": { "columnWidths": { "Content": 300 } } }""");
+
+        Assert.Empty(new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
+    public void Which_columns_show_comes_back_from_the_file()
+    {
+        var store = new SettingsStore(Config);
+        store.Save(new AppSettings { View = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = true, ["Labels"] = false } } });
+
+        Assert.Equal(
+            new Dictionary<string, bool> { ["Section"] = true, ["Labels"] = false },
+            new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
+    public void A_shown_column_that_isn_t_a_yes_or_a_no_is_left_out()
+    {
+        File.WriteAllText(Config, """{ "schemaVersion": 1, "view": { "shownColumns": { "Section": "yes", "Due": 1, "Created": true } } }""");
+
+        Assert.Equal(new KeyValuePair<string, bool>("Created", true), Assert.Single(new SettingsStore(Config).Load().View.ShownColumns));
+    }
+
+    [Fact]
+    public void A_width_taken_out_of_the_widths_stays_out_after_a_restart()
+    {
+        // Resetting the columns forgets a hidden column's width. Merged into the file, the old one
+        // would come back on the next start.
+        File.WriteAllText(Config, """{"view":{"columnWidths":{"Content":300,"Section":140},"unknownKey":1}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { ColumnWidths = new Dictionary<string, int> { ["Content"] = 320 } } });
+
+        Assert.Equal(new Dictionary<string, int> { ["Content"] = 320 }, new SettingsStore(Config).Load().View.ColumnWidths);
+        Assert.Contains("\"unknownKey\"", File.ReadAllText(Config), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_shown_column_from_a_later_version_stays_in_the_file()
+    {
+        // This version saves only the columns it knows of, so one a later version added is kept
+        // because the shown columns are merged into the file rather than written whole.
+        File.WriteAllText(Config, """{"view":{"shownColumns":{"Assignee":true,"Section":false}}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } } });
+
+        Assert.Equal(
+            new Dictionary<string, bool> { ["Assignee"] = true, ["Section"] = true },
+            new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
+    public void Signing_out_keeps_the_columns()
+    {
+        // How somebody likes the list laid out belongs to the machine, not the account.
+        var view = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } };
+
+        Assert.Equal(view.ShownColumns, view.WithoutAccount().ShownColumns);
+    }
 }
 
 public class AppSettingsTests
@@ -953,6 +1022,22 @@ public class AppSettingsTests
         Assert.True(made.Equals(read));
         Assert.True(read.Equals(made));
         Assert.Equal(made.GetHashCode(), read.GetHashCode());
+    }
+
+    [Fact]
+    public void View_states_differing_only_in_a_column_shown_are_different()
+    {
+        var shown = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } };
+        var hidden = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = false } };
+        var read = new ViewState
+        {
+            ShownColumns = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { ["section"] = true },
+        };
+
+        Assert.NotEqual(shown, hidden);
+        Assert.True(shown.Equals(read));
+        Assert.True(read.Equals(shown));
+        Assert.Equal(shown.GetHashCode(), read.GetHashCode());
     }
 
     [Fact]

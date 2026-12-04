@@ -27,6 +27,7 @@ internal static class ViewMenus
     public const string SortDescending = "sortDescending:";
     public const string ToggleColumn = "toggleTaskColumn:";
     public const string ShowAllColumns = "showAllTaskColumns:";
+    public const string ResetColumns = "resetTaskColumns:";
     public const string GroupBySection = "toggleGroupBySection:";
 
     /// <summary>Groups the open view by the column in the item's tag, or stops grouping it for none.</summary>
@@ -56,8 +57,11 @@ internal static class ViewMenus
         var menu = new NSMenu(title);
         menu.AddItem(Item(Strings.GroupByNone, GroupBy, TaskColumn.None));
         menu.AddItem(NSMenuItem.SeparatorItem);
-        foreach (var column in TaskListController.Columns.Where(c => c != TaskColumn.Content))
+        foreach (var column in TaskListController.Columns.Where(c => Commands.GroupCommandFor(c) != AppCommand.None))
+        {
             menu.AddItem(Item(TaskListController.Heading(column), GroupBy, column));
+        }
+
         return menu;
     }
 
@@ -77,6 +81,9 @@ internal static class ViewMenus
             menu.AddItem(Item(TaskListController.Heading(column), ToggleColumn, column));
         menu.AddItem(NSMenuItem.SeparatorItem);
         menu.AddItem(Item(Strings.ShowAllColumns, ShowAllColumns));
+
+        // Show All Columns only unhides, and keeps the order and widths. This puts all three back.
+        menu.AddItem(Item(Strings.ResetColumns, ResetColumns));
         return menu;
     }
 

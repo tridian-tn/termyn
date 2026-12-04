@@ -12,6 +12,15 @@ public enum TaskColumn
     Due,
     Deadline,
     Labels,
+
+    /// <summary>The section the task's filed under, which is most useful where a view crosses sections.</summary>
+    Section,
+
+    /// <summary>The day the task was added.</summary>
+    Created,
+
+    /// <summary>The day the task was ticked off, which only a view showing completed tasks has.</summary>
+    Completed,
 }
 
 /// <summary>
