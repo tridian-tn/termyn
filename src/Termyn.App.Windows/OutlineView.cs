@@ -382,12 +382,33 @@ internal sealed class OutlineView : ListView
         {
             _theme = value;
 
-            // The pen is the one colour kept rather than taken per draw, so it goes with the
-            // theme that chose it.
+            // The pen and the two backgrounds are the colours kept rather than taken per draw, so
+            // they go with the theme that chose them.
             _rule?.Dispose();
             _rule = null;
+            _panel?.Dispose();
+            _panel = null;
+            _accent?.Dispose();
+            _accent = null;
         }
     }
+
+    /// <summary>
+    /// What a cell's background is filled with, by whether its row is selected, made on first use
+    /// like the rule.
+    /// </summary>
+    /// <remarks>
+    /// Kept because every cell is filled, six to a row and a page of rows to a frame when the list
+    /// scrolls by a page.
+    /// </remarks>
+    /// <param name="selected">Whether the row is drawn selected</param>
+    /// <returns>The brush, which the list owns</returns>
+    private SolidBrush Background(bool selected)
+        => selected ? (_accent ??= new SolidBrush(Theme.Accent)) : (_panel ??= new SolidBrush(Theme.Panel));
+
+    private SolidBrush? _panel;
+
+    private SolidBrush? _accent;
 
     private Theme _theme = Theme.Resolve(ThemePreference.System);
 
@@ -397,8 +418,22 @@ internal sealed class OutlineView : ListView
         _struck = null;
         _heading?.Dispose();
         _heading = null;
+        _labelWidths.Clear();
         base.OnFontChanged(e);
     }
+
+    /// <summary>How wide each label's words are with the space after them, in the list's font.</summary>
+    /// <remarks>
+    /// Kept rather than measured on every row: an account has a few dozen labels and five thousand
+    /// tasks, and measuring was about a tenth of the time a page of rows took to draw. Forgotten
+    /// when the font changes, which a move to a screen of another scale does too, and when there are
+    /// more than <see cref="LabelWidthsKept"/>, so labels renamed or deleted over a long session
+    /// don't pile up.
+    /// </remarks>
+    private readonly Dictionary<string, int> _labelWidths = new(StringComparer.Ordinal);
+
+    /// <summary>The most label widths kept, far more than an account has labels.</summary>
+    internal const int LabelWidthsKept = 1024;
 
     protected override void Dispose(bool disposing)
     {
@@ -407,6 +442,8 @@ internal sealed class OutlineView : ListView
             _struck?.Dispose();
             _heading?.Dispose();
             _rule?.Dispose();
+            _panel?.Dispose();
+            _accent?.Dispose();
             _tips.Dispose();
         }
 
@@ -1737,6 +1774,8 @@ internal sealed class OutlineView : ListView
         const int WmRightDown = 0x0204;
         const int WmKeyDown = 0x0100;
         const int WmWindowPosChanged = 0x0047;
+        const int WmVerticalScroll = 0x0115;
+        const int WmMouseWheel = 0x020A;
 
         // WinForms leaves any row outside the size it has stored for the list to the control's plain
         // drawing — no box, no dots, the system's highlight — and only stores the new size after
@@ -1750,6 +1789,7 @@ internal sealed class OutlineView : ListView
 
         if (m.Msg == WmPaint)
         {
+            var started = PerfTrace.Now();
             _painting = true;
             try
             {
@@ -1758,6 +1798,7 @@ internal sealed class OutlineView : ListView
             finally
             {
                 _painting = false;
+                PerfTrace.Took("outline paint", started);
             }
 
             return;
@@ -1811,12 +1852,38 @@ internal sealed class OutlineView : ListView
         if (m.Msg == WmLeftDown)
             _pressedTask = HitTest(PointOf(m.LParam)).Item?.Index is { } pressed && pressed >= 0 && pressed < _rows.Count ? _rows[pressed].Id : null;
 
+        // Timed for the scrolling budget when the trace is on. The list paints what a scroll
+        // uncovers in its own handling of it, so this is the whole of a step, paint and all.
+        var scrolling = m.Msg is WmVerticalScroll or WmMouseWheel ? PerfTrace.Now() : 0;
         base.WndProc(ref m);
+        if (scrolling != 0) PerfTrace.Took(ScrollStep(m), scrolling);
 
         // A key can scroll the rows under a pointer that hasn't moved — Page Down, End, an arrow
         // off the edge — and the list scrolls in its own handling of the key, so this is after it.
         if (m.Msg == WmKeyDown)
             _tips.Recheck();
+    }
+
+    /// <summary>What kind of scroll step a message is, for the trace to time them apart.</summary>
+    /// <remarks>
+    /// A page or a drag of the thumb redraws every row showing, and a line or a turn of the wheel
+    /// only the rows it uncovers, so their times are nothing alike.
+    /// </remarks>
+    /// <param name="m">A scroll or wheel message</param>
+    /// <returns>A name for the kind of step</returns>
+    private static string ScrollStep(Message m)
+    {
+        const int WmMouseWheel = 0x020A;
+
+        if (m.Msg == WmMouseWheel) return "outline wheel";
+
+        return ((int)m.WParam & 0xFFFF) switch
+        {
+            0 or 1 => "outline line",
+            2 or 3 => "outline page",
+            4 or 5 => "outline thumb",
+            _ => "outline scroll",
+        };
     }
 
     /// <summary>
@@ -1951,8 +2018,7 @@ internal sealed class OutlineView : ListView
         var muted = selected ? Theme.OnAccent : Theme.Muted;
         var font = done ? Struck : Font;
 
-        using (var background = new SolidBrush(selected ? Theme.Accent : Theme.Panel))
-            e.Graphics.FillRectangle(background, e.Bounds);
+        e.Graphics.FillRectangle(Background(selected), e.Bounds);
 
         // Which column this is comes from the header's own tag rather than its position, so adding
         // one can't leave a cell drawn under the wrong heading.
@@ -2001,8 +2067,15 @@ internal sealed class OutlineView : ListView
 
             // The same face the task's own column uses, so a finished task's dates are struck
             // through with its name rather than left reading as though they still stood.
+            //
+            // Not at all when there's nothing to write, an undated task's due date for one. A write
+            // is a call into GDI that costs as much with no words as with some.
             default:
-                TextRenderer.DrawText(e.Graphics, OutlineCells.CellOf(row, column), font, Inset(e.Bounds), muted, Flags);
+                if (OutlineCells.CellOf(row, column) is { Length: > 0 } words)
+                {
+                    TextRenderer.DrawText(e.Graphics, words, font, Inset(e.Bounds), muted, Flags);
+                }
+
                 break;
         }
 
@@ -2176,7 +2249,7 @@ internal sealed class OutlineView : ListView
         if (OutlineCells.ProjectDot(row, selected) is { } dot)
             DrawDot(g, ref text, Theme.ToColor(dot.Colour), dot.Ringed ? Theme.OnAccent : null);
 
-        TextRenderer.DrawText(g, row.Project, Font, text, muted, Flags);
+        if (row.Project.Length > 0) TextRenderer.DrawText(g, row.Project, Font, text, muted, Flags);
     }
 
     /// <summary>
@@ -2205,12 +2278,33 @@ internal sealed class OutlineView : ListView
 
             TextRenderer.DrawText(g, written, Font, text, colour, Flags);
 
-            // Measured with the space that follows it, which is what puts the next one along.
-            var width = TextRenderer.MeasureText(g, written + " ", Font, text.Size, Flags).Width;
+            var width = LabelWidth(g, written);
             text.X += width;
             text.Width -= width;
         }
     }
+
+    /// <summary>How far a label moves the next one along: its words and the space after them.</summary>
+    /// <remarks>
+    /// Measured once in the list's font, and kept until the font changes. Not against the room left
+    /// in the cell, which only matters for words that are cut short, and the last label drawn is
+    /// the only one that can be.
+    /// </remarks>
+    /// <param name="dc">What the label is drawn on</param>
+    /// <param name="written">The label as the list writes it</param>
+    /// <returns>The width in pixels</returns>
+    internal int LabelWidth(IDeviceContext dc, string written)
+    {
+        if (_labelWidths.TryGetValue(written, out var width)) return width;
+
+        width = TextRenderer.MeasureText(dc, written + " ", Font, new Size(int.MaxValue, int.MaxValue), Flags).Width;
+        if (_labelWidths.Count >= LabelWidthsKept) _labelWidths.Clear();
+        _labelWidths[written] = width;
+        return width;
+    }
+
+    /// <summary>How many label widths are kept just now.</summary>
+    internal int LabelWidthCount => _labelWidths.Count;
 
     /// <summary>
     /// Draws a colour's dot at the left of <paramref name="bounds"/>, and takes its room.
@@ -2265,8 +2359,16 @@ internal sealed class OutlineView : ListView
             colour);
     }
 
+    /// <summary>
+    /// How a cell's words are written: on one line, centred top to bottom, cut short with an ellipsis.
+    /// </summary>
+    /// <remarks>
+    /// Single line said outright, though a cell never holds more than one. Without it, centring top
+    /// to bottom is worked out by measuring the words first, and with the ellipsis that took each
+    /// write from about 28 µs to 55. A page of rows is a hundred and more of them.
+    /// </remarks>
     private static TextFormatFlags Flags
-        => TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+        => TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
 
     private static Rectangle Inset(Rectangle bounds)
         => new(bounds.X + TextInset, bounds.Y, Math.Max(0, bounds.Width - (TextInset * 2)), bounds.Height);

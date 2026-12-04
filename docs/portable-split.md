@@ -33,7 +33,7 @@ drifted already has a portable half doing the deciding:
 
 And a good deal of the project has nothing to move because there is nothing in it but drawing:
 every `Draw*` method, the layout of every dialog, `BufferedTreeView`, `Dots`, `Faces`,
-`CalendarGlyph`, `HintTextBox`, `SearchBox`, `DetailHeader`, `StartupTrace`, and `Program.cs`,
+`CalendarGlyph`, `HintTextBox`, `SearchBox`, `DetailHeader`, `PerfTrace`, and `Program.cs`,
 which is a composition root and should be.
 
 ## What didn't
