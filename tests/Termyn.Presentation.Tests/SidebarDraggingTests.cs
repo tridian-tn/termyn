@@ -43,6 +43,16 @@ public class SidebarDraggingTests
         Assert.False(presenter.CanDragInSidebar(Row(presenter, "filter:f1")));
     }
 
+    [Fact]
+    public void Only_the_inbox_row_says_it_is_the_inbox()
+    {
+        var presenter = NewPresenter();
+
+        Assert.True(Row(presenter, "project:in").IsInbox);
+        Assert.False(Row(presenter, SidebarKeys.For(SidebarKind.Project, "p")).IsInbox);
+        Assert.False(Row(presenter, SidebarKeys.Favourite(SidebarKind.Project, "p")).IsInbox);
+    }
+
     // ---- Where a dragged row can go ------------------------------------------------------------
 
     [Fact]

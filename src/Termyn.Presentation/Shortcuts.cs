@@ -87,6 +87,11 @@ public static class Shortcuts
         // a queued write instead of the word the user has just typed.
         Bind(Ctrl, Key.Z, AppCommand.Undo, Outline),
 
+        // Both of Windows' keys for it, Ctrl+Y first since it's the one the menu shows. Kept off
+        // the window for the reason Ctrl+Z is: the description box answers both with its own redo.
+        Bind(Ctrl, Key.Y, AppCommand.Redo, Outline),
+        Bind(Ctrl | Shift, Key.Z, AppCommand.Redo, Outline),
+
         // On a row of the sidebar. F2 and Delete belong to the outline as well, which is what the
         // scope is for: the same key acts on whichever list the user is actually in.
         Bind(None, Key.F2, AppCommand.RenameSelection, Sidebar),
@@ -100,6 +105,10 @@ public static class Shortcuts
         // finger is a change nobody sees happen and nobody thinks to look for.
         Bind(Ctrl | Shift, Key.Up, AppCommand.MoveSelectionUp, Sidebar),
         Bind(Ctrl | Shift, Key.Down, AppCommand.MoveSelectionDown, Sidebar),
+
+        // The outline's key for its own row, since it's the same question: open whatever the
+        // cursor is on in the browser.
+        Bind(Ctrl, Key.O, AppCommand.ShowSelectionInTodoist, Sidebar),
 
         // Anywhere in the window.
         Bind(Ctrl, Key.N, AppCommand.NewTask, Window),

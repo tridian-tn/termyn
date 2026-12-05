@@ -1,3 +1,4 @@
+using System.Globalization;
 using Termyn.Core.Api;
 using Termyn.Core.Capture;
 using Termyn.Core.Model;
@@ -192,6 +193,173 @@ public class SortingTests
         Assert.Equal(once, Contents(presenter));
     }
 
+    // ---- The columns that start hidden ---------------------------------------------------------
+
+    [Fact]
+    public void A_row_carries_the_name_of_its_section()
+    {
+        var presenter = new Fixture()
+            .Section("s1", "Next")
+            .Task("a", "Filed", section: "s1")
+            .Task("b", "Loose")
+            .Presenter();
+
+        Assert.Equal(["Next", string.Empty], presenter.Rows.Select(r => r.Section).ToArray());
+    }
+
+    [Fact]
+    public void Sorting_by_section_puts_tasks_in_none_at_the_bottom()
+    {
+        var presenter = new Fixture()
+            .Section("s1", "Zulu")
+            .Section("s2", "Alpha")
+            .Task("a", "Loose")
+            .Task("b", "In zulu", section: "s1")
+            .Task("c", "In alpha", section: "s2")
+            .Presenter();
+
+        presenter.SortBy(TaskColumn.Section);
+        Assert.Equal(["In alpha", "In zulu", "Loose"], Contents(presenter));
+
+        presenter.SortBy(TaskColumn.Section);
+        Assert.Equal(["In zulu", "In alpha", "Loose"], Contents(presenter));
+    }
+
+    [Fact]
+    public void A_row_shows_the_day_it_was_added()
+    {
+        var presenter = new Fixture()
+            .Task("a", "This year", added: "2026-07-02T09:15:00Z")
+            .Task("b", "Last year", added: "2025-12-30T09:15:00Z")
+            .Task("c", "Unknown")
+            .Presenter();
+
+        var culture = CultureInfo.CurrentCulture;
+        Assert.Equal(
+            [DisplayDates.DayMonth(new DateOnly(2026, 7, 2), culture), DisplayDates.DayMonthYear(new DateOnly(2025, 12, 30), culture), string.Empty],
+            presenter.Rows.Select(r => r.CreatedDate).ToArray());
+    }
+
+    [Fact]
+    public void Sorting_by_created_goes_by_the_moment_not_the_day()
+    {
+        // Two on the same day, which the column writes the same: the one added first comes first.
+        var presenter = new Fixture()
+            .Task("a", "Undated")
+            .Task("b", "Afternoon", added: "2026-07-02T15:00:00Z")
+            .Task("c", "Morning", added: "2026-07-02T09:00:00Z")
+            .Task("d", "Earlier", added: "2026-06-01T09:00:00Z")
+            .Presenter();
+
+        presenter.SortBy(TaskColumn.Created);
+        Assert.Equal(["Earlier", "Morning", "Afternoon", "Undated"], Contents(presenter));
+
+        presenter.SortBy(TaskColumn.Created);
+        Assert.Equal(["Afternoon", "Morning", "Earlier", "Undated"], Contents(presenter));
+    }
+
+    [Fact]
+    public async Task A_completed_row_shows_the_day_it_was_ticked_off_and_an_open_one_none()
+    {
+        var done = Json.Change(
+            "items",
+            "done",
+            """{"id":"done","content":"Finished","project_id":"p","checked":true,"completed_at":"2026-07-30T09:00:00Z"}""");
+
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            Completed = _ => new CompletedPage([done], null),
+        };
+
+        var presenter = new Fixture().Task("a", "Open").Presenter(api);
+        await presenter.ToggleCompletedAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [string.Empty, DisplayDates.DayMonth(new DateOnly(2026, 7, 30), CultureInfo.CurrentCulture)],
+            presenter.Rows.Select(r => r.CompletedDate).ToArray());
+    }
+
+    [Fact]
+    public async Task A_task_ticked_off_here_and_not_yet_acked_sorts_as_the_latest_finished()
+    {
+        var done = Json.Change(
+            "items",
+            "done",
+            """{"id":"done","content":"Yesterday's","project_id":"p","checked":true,"completed_at":"2026-07-30T09:00:00Z"}""");
+
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            Completed = _ => new CompletedPage([done], null),
+        };
+
+        var clock = new FixedClock(Today);
+        var presenter = new Fixture().Task("a", "Open").Task("b", "Just now").Presenter(api, clock);
+        await presenter.ToggleCompletedAsync(TestContext.Current.CancellationToken);
+
+        // Long enough that it's no longer kept where it stood, and has gone down among the rest.
+        presenter.Complete("b");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        presenter.DropTicked();
+
+        presenter.SortBy(new TaskSort(TaskColumn.Completed, Descending: true));
+
+        Assert.Equal(["Open", "Just now", "Yesterday's"], Contents(presenter));
+        Assert.Equal(DisplayDates.DayMonth(Today, CultureInfo.CurrentCulture), presenter.Rows[1].CompletedDate);
+    }
+
+    [Fact]
+    public async Task Tasks_ticked_off_offline_keep_the_moment_they_were_ticked()
+    {
+        // No sync answers, so neither tick is acked: a day on, each is still dated when it was
+        // ticked off, and the later one is still the later.
+        var clock = new FixedClock(Today);
+        var presenter = new Fixture().Task("a", "First").Task("b", "Second").Presenter(new FakeApi(), clock);
+        await presenter.ToggleCompletedAsync(TestContext.Current.CancellationToken);
+
+        presenter.Complete("a");
+        clock.Advance(TimeSpan.FromMinutes(10));
+        presenter.Complete("b");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        presenter.DropTicked();
+        clock.Advance(TimeSpan.FromDays(1));
+
+        presenter.SortBy(new TaskSort(TaskColumn.Completed, Descending: true));
+
+        Assert.Equal(["Second", "First"], Contents(presenter));
+        Assert.All(presenter.Rows, r => Assert.Equal(DisplayDates.DayMonth(Today, CultureInfo.CurrentCulture), r.CompletedDate));
+    }
+
+    [Theory]
+    [InlineData("America/Los_Angeles", "2026-07-03T02:00:00Z", 2026, 7, 2)]
+    [InlineData("America/Los_Angeles", "2026-01-01T03:00:00.791288Z", 2025, 12, 31)]
+    [InlineData("Asia/Tokyo", "2026-07-02T20:00:00Z", 2026, 7, 3)]
+    public async Task The_created_and_completed_days_are_the_account_s_not_utc(string zone, string at, int year, int month, int day)
+    {
+        var done = Json.Change(
+            "items",
+            "done",
+            $$"""{"id":"done","content":"Finished","project_id":"p","checked":true,"completed_at":"{{at}}"}""");
+
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            Completed = _ => new CompletedPage([done], null),
+        };
+
+        var presenter = new Fixture().Zone(zone).Task("a", "Added", added: at).Presenter(api);
+        await presenter.ToggleCompletedAsync(TestContext.Current.CancellationToken);
+
+        // The year's only shown when the day it lands on in the account's zone isn't in this one.
+        var date = new DateOnly(year, month, day);
+        var culture = CultureInfo.CurrentCulture;
+        var shown = year == Today.Year ? DisplayDates.DayMonth(date, culture) : DisplayDates.DayMonthYear(date, culture);
+
+        Assert.Equal(shown, presenter.Rows.Single(r => r.Id == "a").CreatedDate);
+        Assert.Equal(shown, presenter.Rows.Single(r => r.Id == "done").CompletedDate);
+    }
+
     // ---- Getting back --------------------------------------------------------------------------
 
     [Fact]
@@ -297,7 +465,9 @@ public class SortingTests
             int priority = 1,
             string? due = null,
             string? labels = null,
-            string? parent = null)
+            string? parent = null,
+            string? section = null,
+            string? added = null)
         {
             var fields = new List<string>
             {
@@ -311,18 +481,34 @@ public class SortingTests
             if (due is not null) fields.Add($"\"due\":{due}");
             if (labels is not null) fields.Add($"\"labels\":{labels}");
             if (parent is not null) fields.Add($"\"parent_id\":\"{parent}\"");
+            if (section is not null) fields.Add($"\"section_id\":\"{section}\"");
+            if (added is not null) fields.Add($"\"added_at\":\"{added}\"");
 
             _store.PutResource("items", id, "{" + string.Join(",", fields) + "}");
             return this;
         }
 
-        /// <summary>A presenter over these tasks, showing all of them.</summary>
-        public MainPresenter Presenter(FakeApi? api = null)
+        /// <summary>Gives the account a timezone, which its dates are shown in.</summary>
+        public Fixture Zone(string zone)
         {
-            var engine = new SyncEngine(api ?? new FakeApi(), _store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+            _store.PutResource("user", "user", $$$"""{"id":"u","tz_info":{"timezone":"{{{zone}}}"}}""");
+            return this;
+        }
+
+        public Fixture Section(string id, string name)
+        {
+            _store.PutResource("sections", id, $$"""{"id":"{{id}}","name":"{{name}}","project_id":"p","section_order":1}""");
+            return this;
+        }
+
+        /// <summary>A presenter over these tasks, showing all of them.</summary>
+        public MainPresenter Presenter(FakeApi? api = null, FixedClock? clock = null)
+        {
+            clock ??= new FixedClock(Today);
+            var engine = new SyncEngine(api ?? new FakeApi(), _store, new FakeSecrets { Stored = "tok" }, clock);
             engine.Load();
 
-            var presenter = new MainPresenter(engine, new QuickAddParser(new FixedClock(Today)));
+            var presenter = new MainPresenter(engine, new QuickAddParser(clock), clock);
             presenter.Select(ViewSelection.Of(SmartView.All));
             return presenter;
         }

@@ -165,7 +165,7 @@ internal sealed class MarkdownEditor : RichTextBox
 
         // Drawing off for the duration: each run repaints on its own otherwise, and the whole
         // thing flickers in the box the user is typing into.
-        SendMessage(Handle, WmSetRedraw, 0, 0);
+        var stopped = RichText.StopDrawing(this);
 
         var selection = SelectionStart;
         var length = SelectionLength;
@@ -196,8 +196,7 @@ internal sealed class MarkdownEditor : RichTextBox
             Select(selection, length);
             ScrollTo(scroll);
 
-            SendMessage(Handle, WmSetRedraw, 1, 0);
-            Invalidate();
+            RichText.StartDrawing(this, stopped);
 
             _styling = false;
         }
@@ -487,7 +486,6 @@ internal sealed class MarkdownEditor : RichTextBox
 
     private void ScrollTo(Point position) => SendMessage(Handle, EmSetScrollPos, 0, ref position);
 
-    private const int WmSetRedraw = 0x000B;
     private const int WmPaint = 0x000F;
     private const int WmPaste = 0x0302;
     private const int EmSetUndoLimit = 0x0400 + 82;

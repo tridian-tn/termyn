@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Termyn.Core;
 using Termyn.Core.Api;
 using Termyn.Core.Attachments;
@@ -120,6 +121,11 @@ internal sealed class MainForm : Form
 
     /// <summary>The right-click menu on a task, refilled for whichever row it opens over.</summary>
     private readonly ContextMenuStrip _taskMenu;
+    private readonly ContextMenuStrip _sidebarMenu;
+    private readonly ContextMenuStrip _headerMenu;
+
+    /// <summary>The menu a right-click on a column's header opens, for a test to look inside.</summary>
+    internal ContextMenuStrip HeaderMenu => _headerMenu;
 
     /// <summary>Splits the outline from the description panel under it.</summary>
     private readonly SplitContainer _detail;
@@ -218,6 +224,15 @@ internal sealed class MainForm : Form
 
     /// <summary>The outline's column widths as they were saved, at 100%, until the window lays them out.</summary>
     private readonly Dictionary<TaskColumn, int> _savedColumns = [];
+
+    /// <summary>The outline's columns to show, as they were saved, until the window lays them out.</summary>
+    private IReadOnlyList<TaskColumn> _savedShown = OutlineColumns.Defaults;
+
+    /// <summary>
+    /// Widths the settings hold for columns this version hasn't got, written back as they came so
+    /// a later version that has them doesn't find them gone.
+    /// </summary>
+    private readonly Dictionary<string, int> _foreignWidths = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// True while the panels are being sized by us rather than dragged by the user, so the layout
@@ -422,6 +437,21 @@ internal sealed class MainForm : Form
         _taskMenu = new ContextMenuStrip();
         _taskMenu.Opening += OnTaskMenuOpening;
         _outline.ContextMenuStrip = _taskMenu;
+
+        // The same, for the sidebar's rows. The tree selects the row a right-click lands on
+        // before this opens, so it's filled for that one.
+        _sidebarMenu = new ContextMenuStrip();
+        _sidebarMenu.Opening += OnSidebarMenuOpening;
+        _sidebar.ContextMenuStrip = _sidebarMenu;
+
+        // A column's header has a menu of its own, built for the column it opened over. Past the
+        // last column it's built for none, which leaves only the columns to choose from.
+        _headerMenu = new ContextMenuStrip();
+        _outline.HeaderMenuRequested += (column, at) =>
+        {
+            Refill(_headerMenu.Items, Menus.HeaderContext(column, _presenter.GroupedBy != TaskColumn.None));
+            _headerMenu.Show(at);
+        };
 
         _unsupported = new LinkLabel
         {
@@ -727,6 +757,7 @@ internal sealed class MainForm : Form
             return;
 
         _tornDown = true;
+        PerfTrace.WriteTimes(_shell.Paths);
 
         _presenter.RowsChanged -= OnRowsChanged;
         _presenter.StatusChanged -= OnStatusChanged;
@@ -745,6 +776,8 @@ internal sealed class MainForm : Form
         _quickAdd?.Dispose();
         _headerFont?.Dispose();
         _taskMenu.Dispose();
+        _sidebarMenu.Dispose();
+        _headerMenu.Dispose();
 
         // Here rather than on closing, which is also Windows asking whether it may shut down. Any
         // other app can still say no to that, and the window then carries on with its work.
@@ -807,14 +840,22 @@ internal sealed class MainForm : Form
     /// </summary>
     private void OnShown(object? sender, EventArgs e)
     {
-        // Painted and taking input, which is what the startup budget is measured to.
-        StartupTrace.Interactive(_shell.Paths, _presenter.Rows.Count);
+        // Painted here, the outline and the rest with it, rather than left to Windows. Shown comes
+        // before the first paint, and Windows only paints once nothing else is waiting, so whatever's
+        // posted below would run first and hold it back. A window with nothing on screen to paint,
+        // minimised or off the edge, comes straight back.
+        RedrawWindow(Handle, 0, 0, RedrawUpdateNow | RedrawAllChildren);
 
-        // Posted rather than run here, so it happens after this paint has been processed: the first
-        // tray icon costs the best part of a tenth of a second, and none of it is work the user is
-        // waiting on.
+        // Painted and taking input, which is what the startup budget is measured to.
+        PerfTrace.Interactive(_shell.Paths, _presenter.Rows.Count);
+
+        // Posted, so it's after the paint: the first tray icon costs the best part of a tenth of a
+        // second, the first sync sets its request up on this thread, and none of it is work the user
+        // is waiting on.
         BeginInvoke(() =>
         {
+            _painted.TrySetResult();
+
             _trayReady = true;
             RenderTray();
             _shell.Notifier.Visible = true;
@@ -835,6 +876,14 @@ internal sealed class MainForm : Form
                 Guarded(QuickAdd.Summon);
         });
     }
+
+    private const uint RedrawAllChildren = 0x0080;
+    private const uint RedrawUpdateNow = 0x0100;
+
+    // DllImport rather than LibraryImport, matching the rest of the app.
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(nint window, nint updateRect, nint updateRegion, uint flags);
 
     /// <summary>The quick-add box, built on first use.</summary>
     /// <remarks>Internal so a test can see a box that's been closed replaced by a new one.</remarks>
@@ -872,20 +921,32 @@ internal sealed class MainForm : Form
             work();
     }
 
-    private void OnHotkey() => OnUi(() => Guarded(QuickAdd.Summon));
+    private void OnHotkey() => SummonQuickAdd(Stopwatch.GetTimestamp());
+
+    /// <summary>Brings the quick-add box up, noting how long that took when the trace is on.</summary>
+    /// <param name="asked">When it was asked for, as a stopwatch timestamp</param>
+    private void SummonQuickAdd(long asked) => OnUi(() => Guarded(() =>
+    {
+        QuickAdd.Summon();
+        PerfTrace.QuickAdd(_shell.Paths, asked);
+    }));
 
     private void OnTrayActivated() => OnUi(RestoreWindow);
 
     /// <summary>Fills the tray's menu as it opens, so what it offers is what has just been done.</summary>
     private void OnTrayMenuOpening() => OnUi(() => Guarded(BuildTrayMenu));
 
-    private void OnInstanceSignal(string message) => OnUi(() => Guarded(() =>
+    private void OnInstanceSignal(string message)
     {
         if (message == InstanceSignals.QuickAdd)
-            QuickAdd.Summon();
+        {
+            SummonQuickAdd(Stopwatch.GetTimestamp());
+        }
         else
-            RestoreWindow();
-    }));
+        {
+            OnUi(() => Guarded(RestoreWindow));
+        }
+    }
 
     private void RestoreWindow()
     {
@@ -1423,11 +1484,14 @@ internal sealed class MainForm : Form
         // By name, so a column added since they were saved keeps its default. Laid out once the
         // window is on its screen and has a size to give the outline.
         _savedColumns.Clear();
+        _foreignWidths.Clear();
         foreach (var (name, saved) in state.ColumnWidths)
         {
-            if (Enum.TryParse<TaskColumn>(name, ignoreCase: true, out var column))
-                _savedColumns[column] = saved;
+            if (OutlineColumns.Named(name) is { } column) _savedColumns[column] = saved;
+            else _foreignWidths[name] = saved;
         }
+
+        _savedShown = OutlineColumns.Shown(state.ShownColumns);
 
         _restoreCollapsed = state.CollapsedKeys.Count > 0
             ? state.CollapsedKeys.ToHashSet(StringComparer.Ordinal)
@@ -1437,6 +1501,7 @@ internal sealed class MainForm : Form
         // answer, so it needs these before it works the outline out rather than after.
         _presenter.RestoreCollapsed(state.CollapsedTasks);
         _presenter.SetGroupBySection(state.GroupBySection);
+        _presenter.RestoreGroupedViews(state.GroupedViews);
     }
 
     /// <summary>A size in the window's display pixels as it would be at 100%, which is how sizes are saved.</summary>
@@ -1516,10 +1581,14 @@ internal sealed class MainForm : Form
             SelectedKey = _sidebarKey,
             CollapsedKeys = CollapsedKeys().ToList(),
             CollapsedTasks = _presenter.CollapsedTasks,
-            ColumnWidths = _outline.ColumnWidths.ToDictionary(c => c.Key.ToString(), c => AtHundred(c.Value)),
+            ColumnWidths = _foreignWidths
+                .Concat(_outline.ColumnWidths.Select(c => KeyValuePair.Create(c.Key.ToString(), AtHundred(c.Value))))
+                .ToDictionary(c => c.Key, c => c.Value),
+            ShownColumns = OutlineColumns.Saved(_outline.ShownColumns),
             SidebarWidth = AtHundred(_split.SplitterDistance),
             ShowDescription = !_detail.Panel2Collapsed,
             GroupBySection = _presenter.GroupBySection,
+            GroupedViews = _presenter.GroupedViews,
             DescriptionHeight = _descriptionHeight,
             WindowX = bounds.X,
             WindowY = bounds.Y,
@@ -1651,7 +1720,7 @@ internal sealed class MainForm : Form
         // offline, waiting and reconnect are worth noticing, and everything else is not.
         _status.ForeColor = _presenter.SyncStatus.State switch
         {
-            SyncState.Offline or SyncState.Paused or SyncState.WaitingForToken => _theme.Accent,
+            SyncState.Offline or SyncState.Refused or SyncState.Paused or SyncState.WaitingForToken => _theme.Accent,
             SyncState.ReconnectNeeded => Theme.ForPriority(Priority.P1),
             _ => _theme.Muted,
         };
@@ -2030,6 +2099,13 @@ internal sealed class MainForm : Form
 
     /// <summary>Whether a search is waiting on the typing to pause, for a test.</summary>
     internal bool SearchPending => _searchIdle.Enabled;
+
+    /// <summary>
+    /// Shortens the pause in the typing a description waits for before it saves, so a test
+    /// needn't sit through the full five seconds.
+    /// </summary>
+    /// <param name="milliseconds">How long the typing has to stop for</param>
+    internal void WaitBeforeSavingDescription(int milliseconds) => _saveIdle.Interval = milliseconds;
 
     private void OnCrumbClicked(object? sender, LinkLabelLinkClickedEventArgs e)
     {
@@ -2661,6 +2737,12 @@ internal sealed class MainForm : Form
         // Selected rather than shown: the tabs own which one is in front now, and this is the same
         // move the user makes by clicking one. Held quiet so the handler doesn't answer back into
         // the middle of this.
+        //
+        // Selecting a tab from code moves the keyboard as well, into the page coming forward or
+        // onto the strip of tabs when nothing on the page takes it. So a keyboard that was outside
+        // the panel is put back where it was, and a caller that wants it in the panel takes it there.
+        var keyboard = ContainsFocus && !_tabs.ContainsFocus ? KeyboardAt() : null;
+
         _switchingTabs = true;
         try
         {
@@ -2671,14 +2753,14 @@ internal sealed class MainForm : Form
             _switchingTabs = false;
         }
 
+        if (keyboard is { Focused: false })
+            keyboard.Focus();
+
         // Puts whichever of the two was behind the comments back on top.
         SetDescriptionMode(_writingDescription, focus: false);
 
         if (showing)
-        {
             RefreshComments();
-            _comments.Focus();
-        }
     }
 
     /// <summary>
@@ -2718,18 +2800,54 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
+    /// View → Description or View → Comments, on F6 and F7: puts that tab in front and leaves the
+    /// keyboard where it is.
+    /// </summary>
+    /// <remarks>
+    /// The keyboard's nearly always in the list, and it stays there, so you can carry on moving
+    /// between tasks with the panel following. Tab is the way into the panel.
+    ///
+    /// The one exception is the keyboard being in the tab that's going behind. Left there, it'd be
+    /// on something no longer showing, so it goes to the tab coming forward instead.
+    /// </remarks>
+    /// <param name="comments">True for the comments, false for the description</param>
+    private void ViewPanelTab(bool comments)
+    {
+        var leaving = _tabs.ContainsFocus && _showingComments != comments;
+
+        ShowPanelTab(comments);
+
+        if (!leaving)
+            return;
+
+        if (comments)
+            _comments.Focus();
+        else
+            FocusDescription();
+    }
+
+    /// <summary>
     /// Follows the user clicking a tab, so the panel's own state agrees with what is in front.
     /// </summary>
     /// <remarks>
     /// The same move as the Comments menu entry, and it goes through the same method — a tab that
     /// changed only what was visible would leave the comments unfetched and the entry unticked.
+    ///
+    /// Clicking the Comments tab takes the keyboard there, ready to type one, which F7 doesn't. A
+    /// click has already taken the keyboard off the list, onto the tab itself.
     /// </remarks>
     private void OnPanelTabChanged(object? sender, EventArgs e)
     {
         if (_switchingTabs)
             return;
 
-        Guarded(() => ShowComments(_tabs.SelectedTab == _commentsTab));
+        Guarded(() =>
+        {
+            ShowComments(_tabs.SelectedTab == _commentsTab);
+
+            if (_showingComments)
+                _comments.Focus();
+        });
     }
 
     /// <summary>
@@ -3496,7 +3614,11 @@ internal sealed class MainForm : Form
             rows.Count > 1 ? rows : null,
             _presenter.GroupBySection,
             _presenter.CanGroupBySection,
-            !_description.ReadOnly);
+            !_description.ReadOnly,
+            _presenter.CanRedo,
+            _presenter.GroupedBy,
+            _presenter.GroupableColumns,
+            _outline.ShownColumns);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
@@ -3556,7 +3678,7 @@ internal sealed class MainForm : Form
             }
 
             var state = Presentation.Commands.StateOf(entry.Command, context);
-            var item = new ToolStripMenuItem(state.Label)
+            var item = new ToolStripMenuItem(entry.Label ?? state.Label)
             {
                 Enabled = state.Enabled,
                 Checked = state.Checked,
@@ -3620,6 +3742,24 @@ internal sealed class MainForm : Form
         var opening = new CancelEventArgs(_taskMenu.Items.Count == 0);
         OnTaskMenuOpening(_taskMenu, opening);
         return !opening.Cancel;
+    }
+
+    /// <summary>
+    /// Rebuilds the sidebar's menu for the row it's about to open over, as the task menu is.
+    /// </summary>
+    private void OnSidebarMenuOpening(object? sender, CancelEventArgs e)
+    {
+        // The keyboard asking with nothing selected, or with a heading selected, which the arrow
+        // keys can land on. A right-click that missed every row never gets this far, since the
+        // tree turns it away.
+        if (_sidebar.SelectedNode?.Tag is not SidebarNode { Kind: not SidebarKind.Header })
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        Refill(_sidebarMenu.Items, Menus.SidebarContext);
+        e.Cancel = _sidebarMenu.Items.Count == 0;
     }
 
     /// <summary>The menu bar, one top-level heading per group, each refilled as it opens.</summary>
@@ -3736,6 +3876,22 @@ internal sealed class MainForm : Form
             Refill(heading.DropDownItems, children);
     }
 
+    /// <summary>
+    /// Puts the outline back in the account's own order when the column it's sorted by has been
+    /// hidden.
+    /// </summary>
+    /// <remarks>
+    /// The arrow on the header is the only thing that says a sort is on, so a sort by a column
+    /// nobody can see would leave the rows in an order there's no way to read off the screen.
+    /// </remarks>
+    private void KeepSortShowing()
+    {
+        if (!_presenter.Sort.IsDefault && !_outline.ShownColumns.Contains(_presenter.Sort.Column))
+        {
+            _presenter.ClearSort();
+        }
+    }
+
     /// <summary>Runs a command from wherever it was asked for.</summary>
     /// <remarks>
     /// Internal so a test can run one the way a keystroke does. A menu isn't the same road: opening
@@ -3840,6 +3996,33 @@ internal sealed class MainForm : Form
 
                 return false;
 
+            case AppCommand.GroupByNone or AppCommand.GroupByPriority or AppCommand.GroupByProject
+                or AppCommand.GroupByDue or AppCommand.GroupByDeadline or AppCommand.GroupByLabels:
+                Guarded(() => _presenter.ToggleGroupBy(Commands.GroupColumnOf(command) ?? TaskColumn.None));
+                return false;
+
+            case AppCommand.ColumnTask or AppCommand.ColumnPriority or AppCommand.ColumnProject
+                or AppCommand.ColumnSection or AppCommand.ColumnDue or AppCommand.ColumnDeadline
+                or AppCommand.ColumnLabels or AppCommand.ColumnCreated or AppCommand.ColumnCompleted:
+                if (Commands.ShownColumnOf(command) is { } column)
+                {
+                    Guarded(() =>
+                    {
+                        _outline.ShowColumn(column, !_outline.ShownColumns.Contains(column));
+                        KeepSortShowing();
+                    });
+                }
+
+                return false;
+
+            case AppCommand.ResetColumns:
+                Guarded(() =>
+                {
+                    _outline.ResetColumns();
+                    KeepSortShowing();
+                });
+                return false;
+
             case AppCommand.History:
                 Guarded(() => HistoryForm.Show(this, _theme, _presenter.History.Recent, _presenter.History.Clear));
                 return false;
@@ -3860,22 +4043,12 @@ internal sealed class MainForm : Form
                 Guarded(() => ShowDescriptionPanel(_detail.Panel2Collapsed));
                 return false;
 
-            // Each takes the keyboard to the tab it puts in front, so the next key acts there: Enter
-            // or Ctrl+E in the description, typing a comment in the comments.
             case AppCommand.ViewDescription:
-                Guarded(() =>
-                {
-                    ShowPanelTab(comments: false);
-                    FocusDescription();
-                });
+                Guarded(() => ViewPanelTab(comments: false));
                 return false;
 
             case AppCommand.ViewComments:
-                Guarded(() =>
-                {
-                    ShowPanelTab(comments: true);
-                    _comments.Focus();
-                });
+                Guarded(() => ViewPanelTab(comments: true));
                 return false;
 
             case AppCommand.EditDescription:
@@ -3903,6 +4076,16 @@ internal sealed class MainForm : Form
                         _status.Text = Strings.NothingToUndo;
                 });
                 return undone;
+
+            case AppCommand.Redo:
+                var redone = false;
+                Guarded(() =>
+                {
+                    redone = _presenter.Redo();
+                    if (!redone)
+                        _status.Text = Strings.NothingToRedo;
+                });
+                return redone;
 
             case AppCommand.Search:
                 _search.Focus();
@@ -3964,8 +4147,37 @@ internal sealed class MainForm : Form
             AppCommand.ToggleFavourite => ToggleFavourite(node),
             AppCommand.MoveSelectionUp => MoveStructure(node, -1),
             AppCommand.MoveSelectionDown => MoveStructure(node, 1),
+            AppCommand.ShowSelectionInTodoist => ShowInTodoist(node),
             _ => false,
         };
+    }
+
+    /// <summary>
+    /// Opens a sidebar row's page in the Todoist web app.
+    /// </summary>
+    /// <remarks>
+    /// Still says why when it can't, though the menus grey it: Ctrl+O and the palette reach this
+    /// without a menu having opened to grey anything.
+    /// </remarks>
+    /// <param name="node">The row to open</param>
+    /// <returns>False, since opening a page writes nothing</returns>
+    private bool ShowInTodoist(SidebarNode node)
+    {
+        Guarded(() =>
+        {
+            if (_presenter.TodoistLinkForSelection(node) is not { } link)
+            {
+                _status.Text = node.Kind is SidebarKind.Project
+                    ? Strings.ShowProjectInTodoistNotYet
+                    : Strings.ShowRowInTodoistNowhere;
+            }
+            else if (!AppVersion.OpenLink(link))
+            {
+                _status.Text = Strings.ShowRowInTodoistFailed;
+            }
+        });
+
+        return false;
     }
 
     /// <summary>
@@ -4262,13 +4474,19 @@ internal sealed class MainForm : Form
     /// Whether the focus is in a box that takes typing, where keys like Insert and AltGr+Shift+N
     /// belong to the text. A read-only one is only being read, so the window's keys still apply.
     /// </summary>
-    private bool Typing()
+    private bool Typing() => KeyboardAt() is TextBoxBase { ReadOnly: false } or ComboBox { DropDownStyle: not ComboBoxStyle.DropDownList };
+
+    /// <summary>
+    /// The control the keyboard's in, looking inside the splits and panels that hold it.
+    /// </summary>
+    /// <returns>The innermost active control, or null when there's none</returns>
+    private Control? KeyboardAt()
     {
         Control? focused = ActiveControl;
         while (focused is ContainerControl { ActiveControl: { } inner })
             focused = inner;
 
-        return focused is TextBoxBase { ReadOnly: false } or ComboBox { DropDownStyle: not ComboBoxStyle.DropDownList };
+        return focused;
     }
 
     /// <summary>Shows or hides completed tasks, fetching them the first time they're asked for.</summary>
@@ -4283,7 +4501,11 @@ internal sealed class MainForm : Form
 
         await GuardedAsync(async () =>
         {
-            if (!await _presenter.ToggleCompletedAsync(_cts.Token))
+            // Not for a rate limit, which isn't a lost connection: the status the publish put up
+            // already says Todoist asked to wait. Asked of this fetch rather than of the status,
+            // which can still be showing a pause from an earlier one when this one finds the
+            // network gone.
+            if (await _presenter.ShowOrHideCompletedAsync(_cts.Token) == CompletedToggle.Offline)
                 _status.Text = Strings.CompletedOffline;
         });
 
@@ -4765,16 +4987,28 @@ internal sealed class MainForm : Form
             ApplyPanelSizes();
 
             // After the sidebar, whose width decides what the outline is left with.
-            _outline.LayColumns(_savedColumns.ToDictionary(c => c.Key, c => AtScale(c.Value)));
+            _outline.LayColumns(_savedColumns.ToDictionary(c => c.Key, c => AtScale(c.Value)), _savedShown);
         });
+
+        PerfTrace.Mark("layout");
+        Guarded(_presenter.ShowCached);
+        PerfTrace.Mark("rows");
+
+        // Not until the window's painted. Up to its first wait, a sync runs on this thread, and
+        // setting up the request — the proxy, the connection handler, the body — was about 25 ms on
+        // the way to the first paint, for a reply that can't be on screen any sooner.
+        await _painted.Task;
 
         // The loop's told what the first sync asked for. Otherwise it starts on its ordinary
         // interval, and a token that couldn't be read yet waited 45 seconds, or for ever in manual
         // mode, rather than being tried again in ten.
         SyncOutcome? first = null;
-        await GuardedAsync(async () => first = await _presenter.LoadAsync(_cts.Token));
+        await GuardedAsync(async () => first = await _presenter.SyncAsync(_cts.Token));
         Guarded(() => _scheduler.Start(first));
     }
+
+    /// <summary>Done once the window's first paint has been dealt with, for the first sync to wait on.</summary>
+    private readonly TaskCompletionSource _painted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private void Guarded(Action action)
     {

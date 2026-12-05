@@ -65,8 +65,8 @@ public sealed record TaskRow(
     DateOnly? DeadlineOn = null,
 
     /// <summary>
-    /// Whether this row is a heading rather than a task: a day's in Upcoming, or a section's in a
-    /// project grouped by section.
+    /// Whether this row is a heading rather than a task: a day's in Upcoming, a section's in a
+    /// project grouped by section, or one value's in a view grouped by a column.
     /// </summary>
     /// <remarks>
     /// A virtualised list can't use the control's own grouping, so a heading is a row like any
@@ -79,7 +79,33 @@ public sealed record TaskRow(
     /// <summary>
     /// The section the task is in, or the one a section's heading heads, or null for neither.
     /// </summary>
-    string? SectionId = null);
+    string? SectionId = null,
+
+    /// <summary>
+    /// The id of the project named in <c>Project</c>, or null when the task's project isn't held.
+    /// </summary>
+    /// <remarks>
+    /// For grouping by project. Two projects can have the same name, and they're two groups.
+    /// </remarks>
+    string? ProjectId = null,
+
+    /// <summary>The name of the section the task's in, or empty when it's in none.</summary>
+    string Section = "",
+
+    /// <summary>The day the task was added, as its column shows it, or empty when the server hasn't said.</summary>
+    string CreatedDate = "",
+
+    /// <summary>When the task was added, for ordering by it.</summary>
+    DateTimeOffset? CreatedAt = null,
+
+    /// <summary>
+    /// The day the task was ticked off, as its column shows it, or empty for one still open or one
+    /// ticked off here that the server hasn't acknowledged yet.
+    /// </summary>
+    string CompletedDate = "",
+
+    /// <summary>When the task was ticked off, for ordering by it.</summary>
+    DateTimeOffset? CompletedAt = null);
 
 /// <summary>
 /// One comment, as the pane draws it.
@@ -303,6 +329,12 @@ public sealed class MainPresenter
 
     public bool IsOffline { get; private set; }
 
+    /// <summary>
+    /// Whether the last failure was Todoist answering with a 403 that wasn't about the token, rather
+    /// than not answering. Only read while <see cref="IsOffline"/>.
+    /// </summary>
+    private bool _refused;
+
     /// <summary>Whether the outline is also showing completed tasks.</summary>
     public bool ShowingCompleted { get; private set; }
 
@@ -313,6 +345,9 @@ public sealed class MainPresenter
     public bool CompletedTruncated { get; private set; }
 
     public bool CanUndo => _engine.CanUndo;
+
+    /// <summary>Whether there's an undo to do again, until the next change is made.</summary>
+    public bool CanRedo => _engine.CanRedo;
 
     /// <summary>
     /// True while Todoist has turned the token away and the account is held, read-only, for the
@@ -403,13 +438,27 @@ public sealed class MainPresenter
     /// <returns>What the sync loop should do next, for <see cref="SyncScheduler.Start"/> to begin from</returns>
     public async Task<SyncOutcome> LoadAsync(CancellationToken ct = default)
     {
+        ShowCached();
+        return await SyncAsync(ct);
+    }
+
+    /// <summary>
+    /// Publishes the cached model, for a window to show before its first sync.
+    /// </summary>
+    /// <remarks>
+    /// Raised again rather than worked out again. The constructor projected the model, and
+    /// everything that changes it since publishes as it does, so what's there is current, and
+    /// building five thousand rows a second time was a cost on every start for nothing. The window
+    /// only needs telling, since it wasn't listening the first time.
+    /// </remarks>
+    public void ShowCached()
+    {
         // Set rather than noted (see NoteReachable): nothing has been tried yet, so this is where
         // the session starts from and not something learnt about the network.
         lock (_publishing)
             IsOffline = false;
 
-        Publish();
-        return await SyncAsync(ct);
+        Republish();
     }
 
     /// <summary>Reconciles with the server and republishes, keeping the current view if offline.</summary>
@@ -556,11 +605,18 @@ public sealed class MainPresenter
     /// <param name="error">What stopped it, when something did</param>
     private void NoteReachable(bool reachable, Exception? error = null)
     {
-        if (IsOffline != reachable)
+        // Kept up to date whether or not the state changes: a refusal after an outage is still one.
+        var refused = !reachable && error is TodoistNetworkException { Status: 403 };
+        var wasRefused = _refused;
+        _refused = refused;
+
+        if (IsOffline != reachable && refused == wasRefused)
             return; // already saying this
 
         if (reachable)
             _log?.Info("Todoist can be reached again.");
+        else if (refused)
+            _log?.Warn("Todoist refused the request with a 403 that isn't about the token. Working from the cache and queuing writes.", error);
         else
             _log?.Warn("Todoist couldn't be reached. Working from the cache and queuing writes.", error);
 
@@ -986,8 +1042,20 @@ public sealed class MainPresenter
     /// and its answer dropped. Otherwise a second press — Ctrl+H twice, quickly — started a second
     /// fetch rather than changing its mind, and both landed showing them.
     /// </remarks>
-    /// <returns>False when the fetch couldn't be made, so the caller can say why.</returns>
+    /// <returns>False when the fetch couldn't be made. <see cref="ShowOrHideCompletedAsync"/> says why.</returns>
     public async Task<bool> ToggleCompletedAsync(CancellationToken ct = default)
+        => await ShowOrHideCompletedAsync(ct) == CompletedToggle.Done;
+
+    /// <summary>
+    /// <see cref="ToggleCompletedAsync"/>, saying why when the fetch couldn't be made.
+    /// </summary>
+    /// <remarks>
+    /// The reason is this fetch's own rather than read off the status afterwards. A pause from an
+    /// earlier rate limit can still be standing when a later fetch finds the network gone, and the
+    /// status alone would have called that one a rate limit too.
+    /// </remarks>
+    /// <returns>What came of it</returns>
+    public async Task<CompletedToggle> ShowOrHideCompletedAsync(CancellationToken ct = default)
     {
         CancellationTokenSource? fetching = null;
 
@@ -997,7 +1065,7 @@ public sealed class MainPresenter
             {
                 underway.Cancel();
                 _fetchingCompleted = null;
-                return true;
+                return CompletedToggle.Done;
             }
 
             if (ShowingCompleted)
@@ -1016,7 +1084,7 @@ public sealed class MainPresenter
         {
             _engine.ClearCompleted();
             Publish();
-            return true;
+            return CompletedToggle.Done;
         }
 
         try
@@ -1044,16 +1112,16 @@ public sealed class MainPresenter
             // Being refused is not being unreachable: the cached view is current and the network is
             // fine. Reported as offline it would have read as "showing cached", which is wrong.
             Pause(ex);
-            return false;
+            return CompletedToggle.RateLimited;
         }
-        catch (TodoistNetworkException)
+        catch (TodoistNetworkException ex)
         {
             // Nothing to show and no way to get it. Left off rather than switched on and empty,
             // which would read as "you have completed nothing".
             lock (_publishing)
-                NoteReachable(false);
+                NoteReachable(false, ex);
 
-            return false;
+            return ex.Status == 403 ? CompletedToggle.Refused : CompletedToggle.Offline;
         }
         finally
         {
@@ -1077,7 +1145,7 @@ public sealed class MainPresenter
             Publish();
         }
 
-        return true;
+        return CompletedToggle.Done;
     }
 
     /// <summary>The fetch of completed tasks still on its way, or null when there's none.</summary>
@@ -1441,6 +1509,101 @@ public sealed class MainPresenter
             : key;
 
     /// <summary>
+    /// Moves the label view, the row it's lit on and the recent views onto the names a sync has
+    /// given labels.
+    /// </summary>
+    /// <remarks>
+    /// A label view is held by name, so a rename made on another device read as a deletion and the
+    /// window fell back to Today. A label keeps its id across a rename, which is what matches the
+    /// name it had at the last publish to the one it has now. A name another label still answers to
+    /// isn't followed: that view hasn't gone anywhere. Nor is one whose labels went to different
+    /// names, since neither of them is the view that was open; it falls back as a deletion does.
+    /// </remarks>
+    /// <param name="before">The account as the last publish saw it, or null before the first</param>
+    /// <param name="after">The account as it stands now</param>
+    private void FollowLabelRename(ModelSnapshot? before, ModelSnapshot after)
+    {
+        if (before is null) return;
+
+        var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var split = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var old in before.Labels.Where(l => l.Id.Length > 0))
+        {
+            var id = _engine.Resolve(old.Id);
+            if (after.Labels.FirstOrDefault(l => l.Id == id) is not { } now || now.Name == old.Name) continue;
+            if (after.Labels.Any(l => l.Id != id && string.Equals(l.Name, old.Name, StringComparison.OrdinalIgnoreCase))) continue;
+
+            if (!renames.TryAdd(old.Name, now.Name) && !string.Equals(renames[old.Name], now.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                split.Add(old.Name);
+            }
+        }
+
+        foreach (var ambiguous in split)
+        {
+            renames.Remove(ambiguous);
+        }
+
+        if (renames.Count == 0) return;
+
+        // The row is renamed whether or not the selection is: a rename made here has already moved
+        // the selection, but not off the label's copy under Favourites.
+        if (Selection.LabelName is { } name && renames.TryGetValue(name, out var renamed)) Selection = ViewSelection.OfLabel(renamed);
+        SelectedKey = RenamedLabelKey(SelectedKey, renames);
+
+        lock (_recentGate)
+        {
+            for (var i = 0; i < _recent.Count; i++)
+            {
+                _recent[i] = RenamedLabelKey(_recent[i], renames);
+            }
+        }
+
+        Rekey(_groupBy, key => RenamedLabelKey(key, renames));
+    }
+
+    /// <summary>
+    /// Moves each view's grouping onto the key its view goes by now.
+    /// </summary>
+    /// <remarks>
+    /// A project made here gets the server's id at the next sync, and a label renamed anywhere
+    /// gets its new name. Left under the old key, the view lost its grouping and the old key was
+    /// saved for nothing. A key already in use keeps what it had.
+    /// </remarks>
+    /// <param name="groupings">Each view's column, by its key</param>
+    /// <param name="renamed">The key a view goes by now, given the one it went by</param>
+    private static void Rekey(Dictionary<string, TaskColumn> groupings, Func<string, string> renamed)
+    {
+        foreach (var (key, column) in groupings.ToList())
+        {
+            var now = renamed(key);
+            if (now == key) continue;
+
+            groupings.Remove(key);
+            groupings.TryAdd(now, column);
+        }
+    }
+
+    /// <summary>The start of each sidebar key that carries a label's name.</summary>
+    private static readonly string[] LabelKeys =
+    [
+        SidebarKeys.For(SidebarKind.Label, string.Empty),
+        SidebarKeys.Favourite(SidebarKind.Label, string.Empty),
+    ];
+
+    /// <summary>
+    /// The key a label's sidebar row goes by once the label's been renamed.
+    /// </summary>
+    /// <param name="key">A sidebar key that's been held since the row was opened</param>
+    /// <param name="renames">Each label name a sync has taken away, to the name it's now</param>
+    /// <returns>The key under the label's new name, or the same key when it isn't a renamed label's</returns>
+    private static string RenamedLabelKey(string key, Dictionary<string, string> renames)
+        => LabelKeys.FirstOrDefault(p => key.StartsWith(p, StringComparison.Ordinal)) is { } prefix
+            && renames.TryGetValue(key[prefix.Length..], out var renamed)
+            ? prefix + renamed
+            : key;
+
+    /// <summary>
     /// Moves to the next or previous view, skipping the group labels and stopping at either end.
     /// </summary>
     /// <remarks>
@@ -1789,9 +1952,17 @@ public sealed class MainPresenter
     /// than queued. The file is then orphaned on the account rather than lost from the comment,
     /// which is the better way round.
     /// </remarks>
-    /// <returns>Null when it worked, or what to tell the user when the upload outlived the comment</returns>
+    /// <returns>
+    /// Null when it worked, or what to tell the user: the upload outlived the comment, or the
+    /// comment can't be changed now and still has its file
+    /// </returns>
     public async Task<string?> DetachFileAsync(string commentId, CancellationToken ct = default)
     {
+        // On the same terms as an edit or a delete. The pane asks before it gets here, but the token
+        // can be turned away while its question is up, and the comment would change regardless.
+        if (!CanChangeComment(commentId))
+            return Strings.FileNotRemoved;
+
         var url = _engine.DetachFile(commentId);
         Publish();
 
@@ -2449,6 +2620,37 @@ public sealed class MainPresenter
         return undone;
     }
 
+    /// <summary>Does again what the last <see cref="Undo"/> took back.</summary>
+    /// <returns>False when there was nothing to redo</returns>
+    /// <remarks>
+    /// What it ticks off again is kept on the list for a moment, the way a tick-off is, so the
+    /// redo can be seen to have done something before the rows go.
+    /// </remarks>
+    public bool Redo()
+    {
+        bool redone;
+
+        // Under the lock for the reason a tick-off is: a publish from the sync mustn't catch a task
+        // finished and not yet kept, and drop it from the list.
+        lock (_publishing)
+        {
+            redone = _engine.Redo(out var ticked);
+
+            var now = _clock.UtcNow;
+            foreach (var (id, under) in ticked)
+                _ticked[id] = new Ticked(now, under);
+        }
+
+        if (redone)
+        {
+            // A line of its own, as an undo has: the change happened twice, and the list says so.
+            History.Note(Strings.HistoryRedo, $"redo:{Guid.NewGuid():N}");
+            Publish();
+        }
+
+        return redone;
+    }
+
     /// <summary>
     /// What can be done to a task from where it sits, so a menu can grey out the rest.
     /// </summary>
@@ -2624,8 +2826,8 @@ public sealed class MainPresenter
     /// </summary>
     /// <remarks>
     /// Only where a row's place on screen is its place in the account: one project, or one section
-    /// of one, in the account's own order. Sorted by a column or searched, the row above a task
-    /// isn't the one before it. A view across projects — Today, a label, a filter — sets tasks from
+    /// of one, in the account's own order. Sorted or grouped by a column, or searched, the row above
+    /// a task isn't the one before it. A view across projects — Today, a label, a filter — sets tasks from
     /// different projects side by side, so a drop between two of them would quietly move a task to
     /// another project when all anyone meant was to shuffle their day. Nowhere while the token's been
     /// turned away, since the drop would only be refused.
@@ -2634,6 +2836,7 @@ public sealed class MainPresenter
         => !ReconnectNeeded
            && Sort.IsDefault
            && !Searching
+           && GroupedBy == TaskColumn.None
            && (Selection.ProjectId is not null || Selection.SectionId is not null || Selection.View == SmartView.Inbox);
 
     /// <summary>Whether a task can be put down where a drag is pointing, so the pointer can say so.</summary>
@@ -3087,25 +3290,52 @@ public sealed class MainPresenter
     }
 
     /// <summary>
-    /// Whether a sidebar row has anywhere to go, so a menu can grey out what it can't do.
+    /// Whether a sidebar row has anywhere to go, and a page in Todoist, so a menu can grey out what
+    /// it can't do.
     /// </summary>
     /// <remarks>
-    /// Only the up and down of <see cref="TaskAbilities"/> are filled in. Indenting a project is a
-    /// different operation with a different command behind it, and nothing offers it yet.
+    /// Only the up and down and the Todoist page of <see cref="TaskAbilities"/> are filled in.
+    /// Indenting a project is a different operation with a different command behind it, and nothing
+    /// offers it yet.
     /// </remarks>
     /// <param name="node">The sidebar row in question, or null when there is none</param>
-    /// <returns>Where it could move to</returns>
+    /// <returns>What it can do</returns>
     public TaskAbilities SelectionAbilitiesFor(SidebarNode? node) => node?.Kind switch
     {
         SidebarKind.Project => new TaskAbilities(
             CanMoveUp: _engine.CanMoveProject(node.Id, -1),
-            CanMoveDown: _engine.CanMoveProject(node.Id, 1)),
+            CanMoveDown: _engine.CanMoveProject(node.Id, 1),
+            CanShowInTodoist: TodoistLinkForSelection(node) is not null),
 
         SidebarKind.Section => new TaskAbilities(
             CanMoveUp: _engine.CanMoveSection(node.Id, -1),
             CanMoveDown: _engine.CanMoveSection(node.Id, 1)),
 
+        SidebarKind.Filter => new TaskAbilities(CanShowInTodoist: true),
+
         _ => TaskAbilities.None,
+    };
+
+    /// <summary>
+    /// Where a sidebar row's page is in the Todoist web app.
+    /// </summary>
+    /// <remarks>
+    /// A project or a saved filter. A section, a label and a smart view are left out: Todoist's
+    /// pages for those haven't been tried from here, and a link that lands somewhere else is worse
+    /// than an entry that's greyed. Worked out again when it's followed, as a task's link is, since
+    /// a sync can give a project made here the server's id in between.
+    /// </remarks>
+    /// <param name="node">The sidebar row, or null when there is none</param>
+    /// <returns>The link, or null when the row has no page or Todoist hasn't got it yet</returns>
+    public string? TodoistLinkForSelection(SidebarNode? node) => node?.Kind switch
+    {
+        SidebarKind.Project => _engine.ServerProjectIdOf(node.Id) is { } serverId
+            ? Links.TodoistProject(serverId)
+            : null,
+
+        SidebarKind.Filter => Links.TodoistFilter(node.Id, node.Label),
+
+        _ => null,
     };
 
     /// <summary>
@@ -3313,10 +3543,13 @@ public sealed class MainPresenter
             Sidebar = BuildSidebar(snapshot);
 
             // Ahead of everything that asks whether the view is still in the sidebar. One made here
-            // is in it under the server's id by now, and under the old one it would read as gone.
+            // is in it under the server's id by now, and a label renamed elsewhere under its new
+            // name. Under the old ones either would read as gone.
             FollowRename();
             FollowRenameInRecent();
             FollowRenameInTasks();
+            Rekey(_groupBy, RenamedKey);
+            FollowLabelRename(_projectedFrom, snapshot);
 
             // After the sidebar, which is what it's checked against, and before the path and the
             // rows, which follow from wherever it leaves the selection.
@@ -3438,7 +3671,8 @@ public sealed class MainPresenter
             // Keyed apart from their copies further down, so clicking one doesn't select the other.
             foreach (var favorite in favouriteProjects)
                 nodes.Add(new SidebarNode(SidebarKind.Project, favorite.Id, favorite.Name, 1,
-                    Key: SidebarKeys.Favourite(SidebarKind.Project, favorite.Id), IsFavorite: true, Count: byProject.GetValueOrDefault(favorite.Id), Colour: TodoistPalette.Of(favorite.Color)));
+                    Key: SidebarKeys.Favourite(SidebarKind.Project, favorite.Id), IsFavorite: true, Count: byProject.GetValueOrDefault(favorite.Id), Colour: TodoistPalette.Of(favorite.Color),
+                    IsInbox: favorite.IsInboxProject));
 
             foreach (var favorite in favouriteLabels)
                 nodes.Add(new SidebarNode(SidebarKind.Label, favorite.Name, favorite.Name, 1,
@@ -3498,7 +3732,8 @@ public sealed class MainPresenter
                     continue;
 
                 nodes.Add(new SidebarNode(SidebarKind.Project, project.Id, project.Name, depth,
-                    Key: SidebarKeys.For(SidebarKind.Project, project.Id), IsFavorite: project.IsFavorite, Count: byProject.GetValueOrDefault(project.Id), Colour: TodoistPalette.Of(project.Color)));
+                    Key: SidebarKeys.For(SidebarKind.Project, project.Id), IsFavorite: project.IsFavorite, Count: byProject.GetValueOrDefault(project.Id), Colour: TodoistPalette.Of(project.Color),
+                    IsInbox: project.IsInboxProject));
 
                 var owned = sections
                     .Where(s => s.ProjectId == project.Id)
@@ -3544,6 +3779,10 @@ public sealed class MainPresenter
         var projects = snapshot.Projects
             .DistinctBy(p => p.Id)
             .ToDictionary(p => p.Id, p => (p.Name, Colour: TodoistPalette.Of(p.Color)));
+
+        var sections = snapshot.Sections
+            .DistinctBy(s => s.Id)
+            .ToDictionary(s => s.Id, s => s.Name, StringComparer.Ordinal);
 
         // Counted once for the whole outline rather than looked up per row.
         var reminderCounts = snapshot.Reminders
@@ -3598,6 +3837,13 @@ public sealed class MainPresenter
                 ? found
                 : default;
 
+            var created = Instant(item.AddedAt);
+
+            // The engine dates a task ticked off here as it does it. One ticked off by an older
+            // version and not yet acked has no time, and is taken as just now rather than left
+            // blank at the bottom of a sort by the column.
+            DateTimeOffset? completed = item.Completed ? Instant(item.CompletedAt) ?? Now() : null;
+
             return new TaskRow(
                 item.Id,
                 item.Content,
@@ -3615,8 +3861,21 @@ public sealed class MainPresenter
                 Deadline: DateShown(item.Deadline, snapshot.TimeZone, snapshot.Today),
                 DeadlineOn: SmartViews.DeadlineOn(item, snapshot.TimeZone),
                 Advancing: item.IsRecurring && snapshot.Closing.Contains(item.Id),
-                SectionId: item.SectionId);
+                SectionId: item.SectionId,
+                ProjectId: project.Name is null ? null : item.ProjectId,
+                Section: item.SectionId is not null && sections.TryGetValue(item.SectionId, out var section) ? section : string.Empty,
+                CreatedDate: DayShown(created, snapshot.Today),
+                CreatedAt: created,
+                CompletedDate: DayShown(completed, snapshot.Today),
+                CompletedAt: completed);
         }
+
+        DateTimeOffset? Instant(string? stored)
+            => DateTimeOffset.TryParse(stored, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)
+                ? TimeZoneInfo.ConvertTime(instant, snapshot.TimeZone)
+                : null;
+
+        DateTimeOffset Now() => TimeZoneInfo.ConvertTime(_clock.UtcNow, snapshot.TimeZone);
     }
 
     /// <summary>
@@ -3670,6 +3929,26 @@ public sealed class MainPresenter
                 (false, false) => DisplayDates.DayMonthYear(day, culture),
             };
         }
+    }
+
+    /// <summary>
+    /// The day a moment in the task's history fell on, as the Created and Completed columns show it.
+    /// </summary>
+    /// <remarks>
+    /// The day without the time, unlike a due date: when a task was added or ticked off is worth
+    /// knowing to the day, and the time would make both columns twice as wide for every row. The
+    /// year only when it isn't this one, as the other date columns have it.
+    /// </remarks>
+    /// <param name="at">The moment, already in the account's timezone, or null</param>
+    /// <param name="today">Today in the account's timezone, for deciding whether to show the year</param>
+    /// <returns>A short date, or empty when there's no moment to show</returns>
+    private static string DayShown(DateTimeOffset? at, DateOnly today)
+    {
+        if (at is not { } moment) return string.Empty;
+
+        var culture = CultureInfo.CurrentCulture;
+        var day = DateOnly.FromDateTime(moment.DateTime);
+        return DisplayDates.SameYear(day, today, culture) ? DisplayDates.DayMonth(day, culture) : DisplayDates.DayMonthYear(day, culture);
     }
 
     /// <summary>
@@ -3824,7 +4103,12 @@ public sealed class MainPresenter
         // hides what sits under a task — which, under a day, is nothing at all. Sections are another
         // matter: a sub-task is always in its parent's section, so the tree survives being grouped
         // and folds work under the headings as they do without them.
-        Rows = Grouping ? ByDay(ordered) : BySection(Folded(ordered));
+        //
+        // A column's grouping goes under either, and lays its tasks out flat the way the days do,
+        // so nothing is folded while it's on.
+        var column = ColumnGroup;
+        var outer = Grouping ? ByDay(ordered) : BySection(column == TaskColumn.None ? Folded(ordered) : ordered);
+        Rows = column == TaskColumn.None ? outer : ByColumn(outer, column);
         Status = ComposeStatus(pending, failed);
     }
 
@@ -4030,6 +4314,395 @@ public sealed class MainPresenter
             IsHeading: true,
             SectionId: section.Id);
 
+    /// <summary>
+    /// The column each view is grouped by, keyed by the view's sidebar key. A view that isn't in
+    /// here isn't grouped by any column.
+    /// </summary>
+    /// <remarks>
+    /// One per view rather than one for them all: grouping a project by priority says nothing about
+    /// how anyone wants Upcoming laid out. Changed only under <see cref="_publishing"/>, since the
+    /// outline is built from it there.
+    /// </remarks>
+    private readonly Dictionary<string, TaskColumn> _groupBy = new(StringComparer.Ordinal);
+
+    /// <summary>The column the open view is grouped by, or <see cref="TaskColumn.None"/> when it isn't.</summary>
+    public TaskColumn GroupedBy
+    {
+        get
+        {
+            lock (_publishing)
+                return ColumnGroup;
+        }
+    }
+
+    /// <summary>
+    /// The column the open view is grouped by, read under <see cref="_publishing"/>. One saved for
+    /// the view that can't group it, Due in Upcoming say, counts as none.
+    /// </summary>
+    private TaskColumn ColumnGroup
+        => _groupBy.TryGetValue(Selection.Key, out var column) && Groupable(column) ? column : TaskColumn.None;
+
+    /// <summary>Whether the open view can be grouped by a column.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>False for the task's own column, and for Due in Upcoming</returns>
+    public bool CanGroupBy(TaskColumn column)
+    {
+        lock (_publishing)
+            return Groupable(column);
+    }
+
+    /// <summary>Every column the open view can be grouped by, for the menus.</summary>
+    public IReadOnlyCollection<TaskColumn> GroupableColumns
+    {
+        get
+        {
+            lock (_publishing)
+                return Enum.GetValues<TaskColumn>().Where(Groupable).ToList();
+        }
+    }
+
+    /// <summary>
+    /// Whether a column has anything to group by in the open view.
+    /// </summary>
+    /// <remarks>
+    /// Not the task's own column, where every task would be a group of one. Not Due in Upcoming
+    /// either, which is already under a heading for each day, so each day would hold one group.
+    /// That goes by the view alone, searching or not: a search there lays the results out flat,
+    /// but a grouping chosen then is saved for Upcoming, and would do nothing once it ended.
+    /// </remarks>
+    /// <param name="column">The column</param>
+    /// <returns>True when it can be grouped by</returns>
+    private bool Groupable(TaskColumn column) => column switch
+    {
+        TaskColumn.Priority or TaskColumn.Project or TaskColumn.Deadline or TaskColumn.Labels => true,
+        TaskColumn.Due => Selection.View != SmartView.Upcoming,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Groups the open view by a column, or stops grouping it when it's already grouped by that
+    /// one.
+    /// </summary>
+    /// <remarks>
+    /// What clicking a column's entry does. It's ticked while the view is grouped by it, and
+    /// clicking a ticked entry takes the tick off.
+    /// </remarks>
+    /// <param name="column">The column</param>
+    /// <returns>False when nothing changed, as for <see cref="GroupBy"/></returns>
+    public bool ToggleGroupBy(TaskColumn column)
+    {
+        lock (_publishing)
+        {
+            if (column != TaskColumn.None && ColumnGroup == column) column = TaskColumn.None;
+        }
+
+        return GroupBy(column);
+    }
+
+    /// <summary>
+    /// Groups the open view by a column, or stops grouping it.
+    /// </summary>
+    /// <remarks>
+    /// Republished only when there's already something on screen, as the section setting is.
+    /// </remarks>
+    /// <param name="column">The column, or <see cref="TaskColumn.None"/> to stop grouping</param>
+    /// <returns>False when it was already that way, or the view can't be grouped by that column</returns>
+    public bool GroupBy(TaskColumn column)
+    {
+        lock (_publishing)
+        {
+            if (column != TaskColumn.None && !Groupable(column)) return false;
+
+            // None takes away whatever's saved for the view, even a column the view can't be
+            // grouped by, so there's always a way back to nothing saved.
+            if (column == TaskColumn.None)
+            {
+                if (!_groupBy.Remove(Selection.Key)) return false;
+            }
+            else
+            {
+                if (_groupBy.TryGetValue(Selection.Key, out var saved) && saved == column) return false;
+
+                _groupBy[Selection.Key] = column;
+            }
+        }
+
+        if (_projectedFrom is not null) Republish();
+
+        return true;
+    }
+
+    /// <summary>
+    /// Every view grouped by a column, for saving with the rest of the view state.
+    /// </summary>
+    /// <remarks>
+    /// In order of key, so the same groupings come out the same way in a file the user is invited
+    /// to open and edit.
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> GroupedViews
+    {
+        get
+        {
+            lock (_publishing)
+            {
+                return _groupBy
+                    .OrderBy(g => g.Key, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.Value.ToString(), StringComparer.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Puts back the groupings a previous session left.
+    /// </summary>
+    /// <remarks>
+    /// A column the file names that isn't one, or can never be grouped by, is left out rather than
+    /// refused: the file can be edited by hand, and one bad entry shouldn't cost the rest.
+    /// </remarks>
+    /// <param name="saved">The column each view was grouped by, by its sidebar key</param>
+    public void RestoreGroupedViews(IReadOnlyDictionary<string, string> saved)
+    {
+        lock (_publishing)
+        {
+            _groupBy.Clear();
+
+            foreach (var (key, name) in saved)
+            {
+                if (Enum.TryParse<TaskColumn>(name, ignoreCase: true, out var column)
+                    && column is TaskColumn.Priority or TaskColumn.Project or TaskColumn.Due or TaskColumn.Deadline or TaskColumn.Labels)
+                {
+                    _groupBy[key] = column;
+                }
+            }
+        }
+
+        if (_projectedFrom is not null) Republish();
+    }
+
+    /// <summary>
+    /// The outline with a heading for each value of a column, under whatever headings it already
+    /// had.
+    /// </summary>
+    /// <remarks>
+    /// Laid over the day or section headings rather than in place of them: each stretch of tasks
+    /// under one of those is grouped on its own, so Upcoming grouped by priority still reads a day
+    /// at a time.
+    ///
+    /// Flat, the way the days are. A sub-task can have a different priority or label from its
+    /// parent, and it goes under its own rather than its parent's. A task with several labels goes
+    /// under each of them, so it can be on screen more than once.
+    ///
+    /// Finished work keeps to the bottom under no heading, as it does everywhere else.
+    /// </remarks>
+    /// <param name="rows">The outline as ordering and the other groupings left it</param>
+    /// <param name="column">The column to group by</param>
+    /// <returns>The rows to show, headings and all</returns>
+    private IReadOnlyList<TaskRow> ByColumn(IReadOnlyList<TaskRow> rows, TaskColumn column)
+    {
+        if (rows.Count == 0 || _projectedFrom is not { } snapshot) return rows;
+
+        var kept = Kept();
+        var grouped = new List<TaskRow>(rows.Count * 2);
+        var settled = new List<TaskRow>();
+        var stretch = new List<TaskRow>();
+
+        // The heading the stretch is under, or none: a project's tasks in no section come before
+        // its first section's heading.
+        var scope = string.Empty;
+
+        foreach (var row in rows)
+        {
+            if (row.IsHeading)
+            {
+                Flush();
+                grouped.Add(row);
+                scope = row.Id;
+                continue;
+            }
+
+            var flat = row with { Depth = 0, HasChildren = false, Collapsed = false };
+            (Settled(row, kept) ? settled : stretch).Add(flat);
+        }
+
+        Flush();
+        grouped.AddRange(settled);
+        return grouped;
+
+        // Under another heading, the column's go one level in, so the two read as a heading and
+        // the groups within it. With nothing over them they're not indented.
+        void Flush()
+        {
+            grouped.AddRange(Grouped(stretch, column, scope, scope.Length == 0 ? 0 : 1, snapshot.Today));
+            stretch.Clear();
+        }
+    }
+
+    /// <summary>One value of a column, as a heading to group under.</summary>
+    /// <param name="Key">What tells it apart from the column's other values</param>
+    /// <param name="Title">What its heading says</param>
+    /// <param name="Priority">The priority it stands for, for ordering by</param>
+    /// <param name="Day">The day it stands for, for ordering by</param>
+    private sealed record GroupValue(string Key, string Title, Priority Priority = Priority.P4, DateOnly? Day = null)
+    {
+        public List<TaskRow> Rows { get; } = [];
+    }
+
+    /// <summary>
+    /// One stretch of tasks under a heading for each value of a column, with the tasks that have
+    /// none last.
+    /// </summary>
+    /// <remarks>
+    /// The groups come in the column's own order: highest priority first, the earliest day first,
+    /// names alphabetically. Sorted by the same column the other way, they turn round with it. The
+    /// tasks keep whatever order they arrived in within each group.
+    /// </remarks>
+    /// <param name="tasks">The tasks in the stretch, flat</param>
+    /// <param name="column">The column to group by</param>
+    /// <param name="scope">The id of the heading the stretch is under, or empty for none</param>
+    /// <param name="depth">How far in the headings sit</param>
+    /// <param name="today">Today in the account's timezone, for naming the days</param>
+    /// <returns>The headings and the tasks under them</returns>
+    private IEnumerable<TaskRow> Grouped(List<TaskRow> tasks, TaskColumn column, string scope, int depth, DateOnly today)
+    {
+        if (tasks.Count == 0) return [];
+
+        var values = new Dictionary<string, GroupValue>(StringComparer.Ordinal);
+        var none = new List<TaskRow>();
+
+        foreach (var task in tasks)
+        {
+            var any = false;
+
+            foreach (var value in ValuesOf(task, column, today))
+            {
+                if (!values.TryGetValue(value.Key, out var group)) values[value.Key] = group = value;
+
+                group.Rows.Add(task);
+                any = true;
+            }
+
+            if (!any) none.Add(task);
+        }
+
+        var ordered = values.Values.ToList();
+        ordered.Sort((a, b) => CompareValues(a, b, column));
+
+        if (Sort.Column == column && Sort.Descending) ordered.Reverse();
+
+        var shown = new List<TaskRow>(tasks.Count + ordered.Count + 1);
+
+        foreach (var group in ordered)
+        {
+            shown.Add(GroupRow($"group:{scope}:{column}:v:{group.Key}", group.Title, depth));
+            shown.AddRange(group.Rows);
+        }
+
+        if (none.Count > 0)
+        {
+            shown.Add(GroupRow($"group:{scope}:{column}:none", NoValue(column), depth));
+            shown.AddRange(none);
+        }
+
+        return shown;
+    }
+
+    /// <summary>The values a task is grouped under: one, none, or for labels as many as it has.</summary>
+    /// <param name="task">The task</param>
+    /// <param name="column">The column to group by</param>
+    /// <param name="today">Today in the account's timezone, for naming the days</param>
+    /// <returns>Each value, fresh, ready to be a group of its own</returns>
+    private static IEnumerable<GroupValue> ValuesOf(TaskRow task, TaskColumn column, DateOnly today)
+    {
+        switch (column)
+        {
+            case TaskColumn.Priority:
+                yield return new GroupValue(
+                    ((int)task.Priority).ToString(CultureInfo.InvariantCulture),
+                    string.Format(CultureInfo.CurrentCulture, Strings.GroupHeadingPriority, (int)task.Priority),
+                    task.Priority);
+                break;
+
+            // By id, so two projects of the same name are two groups. Both are headed by name,
+            // and come out in the order their ids give, which is the same each time.
+            case TaskColumn.Project when task.Project.Length > 0:
+                yield return new GroupValue(task.ProjectId ?? task.Project, task.Project);
+                break;
+
+            // The day it falls on rather than the words in the column, which for a repeat are
+            // "every Monday" and name no day to put it under.
+            case TaskColumn.Due when task.DueOn is { } due:
+                yield return new GroupValue(due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), DateHeading(due, today), Day: due);
+                break;
+
+            case TaskColumn.Deadline when task.DeadlineOn is { } deadline:
+                yield return new GroupValue(deadline.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), DateHeading(deadline, today), Day: deadline);
+                break;
+
+            case TaskColumn.Labels:
+                foreach (var label in task.Labels.Distinct(StringComparer.Ordinal))
+                {
+                    yield return new GroupValue(label, label);
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>Which of two values of a column comes first.</summary>
+    /// <param name="a">One value</param>
+    /// <param name="b">The other</param>
+    /// <param name="column">The column they're values of</param>
+    /// <returns>Less than nought when <paramref name="a"/> comes first</returns>
+    private static int CompareValues(GroupValue a, GroupValue b, TaskColumn column)
+    {
+        var order = column switch
+        {
+            TaskColumn.Priority => a.Priority.CompareTo(b.Priority),
+            TaskColumn.Due or TaskColumn.Deadline => Nullable.Compare(a.Day, b.Day),
+            _ => string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase),
+        };
+
+        // Two labels can differ only in case, and they'd still be two groups.
+        return order != 0 ? order : string.CompareOrdinal(a.Key, b.Key);
+    }
+
+    /// <summary>What the heading over the tasks with no value in a column says.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>"No due date", "No labels" and so on</returns>
+    private static string NoValue(TaskColumn column) => column switch
+    {
+        TaskColumn.Due => Strings.GroupHeadingNoDue,
+        TaskColumn.Deadline => Strings.GroupHeadingNoDeadline,
+        TaskColumn.Labels => Strings.GroupHeadingNoLabels,
+        _ => Strings.GroupHeadingNoProject,
+    };
+
+    /// <summary>
+    /// A day as a group's heading says it: the date with the weekday after it, the way Upcoming's
+    /// days read, and the year only when it isn't this one.
+    /// </summary>
+    /// <param name="day">The day</param>
+    /// <param name="today">Today in the account's timezone</param>
+    /// <returns>The heading's words</returns>
+    private static string DateHeading(DateOnly day, DateOnly today)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var named = day == today ? Strings.DayHeadingToday
+            : day == today.AddDays(1) ? Strings.DayHeadingTomorrow
+            : day.ToString("dddd", culture);
+        var date = DisplayDates.SameYear(day, today, culture) ? DisplayDates.DayMonth(day, culture) : DisplayDates.DayMonthYear(day, culture);
+
+        return $"{date} · {named}";
+    }
+
+    /// <summary>The row that heads one value of a column's tasks.</summary>
+    /// <param name="id">An id no other row has</param>
+    /// <param name="title">What it says</param>
+    /// <param name="depth">How far in it sits</param>
+    /// <returns>A heading row, which is no task</returns>
+    private static TaskRow GroupRow(string id, string title, int depth)
+        => new(id, title, Priority.P4, string.Empty, string.Empty, [], Depth: depth, IsHeading: true);
+
     /// <summary>Whether the outline is being laid out under a heading for each day.</summary>
     /// <remarks>
     /// Upcoming alone, and not while searching: a search crosses the whole account and answers
@@ -4158,9 +4831,9 @@ public sealed class MainPresenter
     /// Whether anything on screen could still be folded, or unfolded.
     /// </summary>
     /// <remarks>
-    /// Neither is offered where the view is grouped by day: it's laid out flat, so nothing on
-    /// screen has anything under it, and an entry that did nothing visible would be worse than
-    /// one that's plainly unavailable. Nor during a search, for the same reason: the results are
+    /// Neither is offered where the view is grouped by day or by a column: it's laid out flat, so
+    /// nothing on screen has anything under it, and an entry that did nothing visible would be
+    /// worse than one that's plainly unavailable. Nor during a search, for the same reason: the results are
     /// flat, and the rows a fold would act on are the view's, hidden behind them.
     /// </remarks>
     public bool CanCollapseAll
@@ -4183,7 +4856,7 @@ public sealed class MainPresenter
     }
 
     /// <summary>Whether the rows on screen are the view's outline, which folding acts on.</summary>
-    private bool Foldable => !Grouping && !Searching;
+    private bool Foldable => !Grouping && !Searching && ColumnGroup == TaskColumn.None;
 
     /// <summary>
     /// Folds, or unfolds, every task in the view that has anything under it.
@@ -4437,12 +5110,19 @@ public sealed class MainPresenter
             TaskColumn.Due => Nullable.Compare(a.DueOn, b.DueOn),
             TaskColumn.Deadline => Nullable.Compare(a.DeadlineOn, b.DeadlineOn),
             TaskColumn.Labels => string.Compare(LabelKey(a), LabelKey(b), StringComparison.CurrentCultureIgnoreCase),
+            TaskColumn.Section => string.Compare(a.Section, b.Section, StringComparison.CurrentCultureIgnoreCase),
+
+            // By the moment rather than the day the column shows, so a day's tasks keep the order
+            // they were added or ticked off in.
+            TaskColumn.Created => Nullable.Compare(a.CreatedAt, b.CreatedAt),
+            TaskColumn.Completed => Nullable.Compare(a.CompletedAt, b.CompletedAt),
             _ => 0,
         };
 
         bool Blank(TaskRow row) => Sort.Column switch
         {
             TaskColumn.Project => row.Project.Length == 0,
+            TaskColumn.Section => row.Section.Length == 0,
 
             // Undated is not "furthest away" — it isn't on the calendar at all. The same goes for a
             // task nobody has given a deadline: it isn't the most distant one, it hasn't got one.
@@ -4450,6 +5130,8 @@ public sealed class MainPresenter
             TaskColumn.Deadline => row.DeadlineOn is null,
 
             TaskColumn.Labels => row.Labels.Count == 0,
+            TaskColumn.Created => row.CreatedAt is null,
+            TaskColumn.Completed => row.CompletedAt is null,
             _ => false,
         };
 
@@ -4513,7 +5195,13 @@ public sealed class MainPresenter
         => _searchableRows ??= _projectedFrom is { } snapshot ? BuildOutline(snapshot, scoped: false) : [];
 
     /// <summary>How many of the rows on show are tasks, which is what the status bar counts.</summary>
-    private int Counted => Rows.Count(r => !r.IsHeading);
+    /// <remarks>
+    /// A task is counted once however many times it's shown. Only grouping by label shows one more
+    /// than once, so the others are counted without building a set on every publish.
+    /// </remarks>
+    private int Counted => ColumnGroup == TaskColumn.Labels
+        ? Rows.Where(r => !r.IsHeading).Select(r => r.Id).Distinct(StringComparer.Ordinal).Count()
+        : Rows.Count(r => !r.IsHeading);
 
     /// <summary>The whole status line: what is on screen, then where the sync loop stands.</summary>
     private string ComposeStatus(int pending, int failed)
@@ -4556,7 +5244,7 @@ public sealed class MainPresenter
             return new SyncStatus(SyncState.Paused, null, until - now, pending, failed);
 
         if (IsOffline)
-            return new SyncStatus(SyncState.Offline, null, null, pending, failed);
+            return new SyncStatus(_refused ? SyncState.Refused : SyncState.Offline, null, null, pending, failed);
 
         return _lastSyncedAt is { } synced
             ? new SyncStatus(SyncState.Synced, now - synced, null, pending, failed)
@@ -4597,6 +5285,7 @@ public sealed class MainPresenter
         AppCommand.ToggleCompleted,
         AppCommand.GroupBySection,
         AppCommand.Undo,
+        AppCommand.Redo,
         AppCommand.Settings,
         AppCommand.CheckForUpdates,
         AppCommand.About,
@@ -4612,9 +5301,12 @@ public sealed class MainPresenter
         var context = new CommandContext(
             ShowingCompleted: ShowingCompleted,
             CanUndo: CanUndo,
+            CanRedo: CanRedo,
             ReconnectNeeded: ReconnectNeeded,
             GroupingBySection: GroupBySection,
-            CanGroupBySection: CanGroupBySection);
+            CanGroupBySection: CanGroupBySection,
+            GroupedBy: GroupedBy,
+            Groupable: GroupableColumns);
 
         foreach (var command in PaletteActions)
         {

@@ -160,7 +160,12 @@ internal sealed class TokenController(AuthPresenter auth, ILog log, bool reconne
     }
 
     private void Refused(TokenValidationResult result)
-        => Problem(result == TokenValidationResult.Rejected ? Strings.TokenRejected : Strings.TokenUnreachable);
+        => Problem(result switch
+        {
+            TokenValidationResult.Rejected => Strings.TokenRejected,
+            TokenValidationResult.Refused => Strings.TokenRefused,
+            _ => Strings.TokenUnreachable,
+        });
 
     private void Busy(bool busy)
     {

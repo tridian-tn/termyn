@@ -349,12 +349,21 @@ public class TodoistApiClientTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized)]
-    [InlineData(HttpStatusCode.Forbidden)]
-    public async Task ValidateToken_returns_false_when_rejected(HttpStatusCode status)
+    [MemberData(nameof(TokenRejections))]
+    public async Task ValidateToken_returns_false_when_rejected(HttpStatusCode status, string body)
     {
-        var client = ClientReturning(status, "{}");
+        var client = ClientReturning(status, body);
         Assert.False((await client.ValidateTokenAsync("bad", TestContext.Current.CancellationToken)).Accepted);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherForbiddens))]
+    public async Task ValidateToken_reports_a_403_with_no_auth_tag_as_a_failure(string body)
+    {
+        var client = ClientReturning(HttpStatusCode.Forbidden, body);
+
+        var ex = await Assert.ThrowsAsync<TodoistNetworkException>(() => client.ValidateTokenAsync("tok", TestContext.Current.CancellationToken));
+        Assert.Equal(403, ex.Status);
     }
 
     [Fact]
@@ -404,12 +413,22 @@ public class TodoistApiClientTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized)]
-    [InlineData(HttpStatusCode.Forbidden)]
-    public async Task Sync_throws_auth_when_token_rejected(HttpStatusCode status)
+    [MemberData(nameof(TokenRejections))]
+    public async Task Sync_throws_auth_when_token_rejected(HttpStatusCode status, string body)
     {
-        var client = ClientReturning(status, "{}");
+        var client = ClientReturning(status, body);
         await Assert.ThrowsAsync<TodoistAuthException>(() => client.SyncAsync("tok", "*", ["items"], [], TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherForbiddens))]
+    public async Task Sync_leaves_the_token_alone_on_a_403_with_no_auth_tag(string body)
+    {
+        // An auth exception is what clears the stored token, so this is a failure to try again.
+        var client = ClientReturning(HttpStatusCode.Forbidden, body);
+
+        var ex = await Assert.ThrowsAsync<TodoistNetworkException>(() => client.SyncAsync("tok", "*", ["items"], [], TestContext.Current.CancellationToken));
+        Assert.Equal(403, ex.Status);
     }
 
     [Fact]
@@ -616,14 +635,52 @@ public class TodoistApiClientTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized)]
-    [InlineData(HttpStatusCode.Forbidden)]
-    public async Task Completed_throws_auth_when_token_rejected(HttpStatusCode status)
+    [MemberData(nameof(TokenRejections))]
+    public async Task Completed_throws_auth_when_token_rejected(HttpStatusCode status, string body)
     {
-        var client = ClientReturning(status, "{}");
+        var client = ClientReturning(status, body);
         await Assert.ThrowsAsync<TodoistAuthException>(() =>
             client.GetCompletedAsync("tok", new CompletedQuery(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken));
     }
+
+    [Theory]
+    [MemberData(nameof(OtherForbiddens))]
+    public async Task Completed_reports_a_403_with_no_auth_tag_as_a_failure(string body)
+    {
+        var client = ClientReturning(HttpStatusCode.Forbidden, body);
+
+        var ex = await Assert.ThrowsAsync<TodoistNetworkException>(() =>
+            client.GetCompletedAsync("tok", new CompletedQuery(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken));
+        Assert.Equal(403, ex.Status);
+    }
+
+    /// <summary>
+    /// What Todoist answers a token it won't take with. The bodies are as it sent them for a made-up
+    /// token (401) and for one with a space in it (403), less the event id.
+    /// </summary>
+    public static TheoryData<HttpStatusCode, string> TokenRejections => new()
+    {
+        { HttpStatusCode.Unauthorized, "{}" },
+        { HttpStatusCode.Unauthorized, """{"error":"Invalid token","error_code":401,"error_tag":"AUTH_INVALID_TOKEN","http_code":401}""" },
+        { HttpStatusCode.Forbidden, """{"error":"Invalid format for Authentication header","error_code":412,"error_tag":"AUTH_INVALID_AUTHENTICATION_HEADER","http_code":403}""" },
+    };
+
+    /// <summary>
+    /// 403s that say nothing about the token: no tag, another tag, an auth tag about permission
+    /// rather than the token, a body that isn't JSON, one with a repeated key, and one too long to be
+    /// Todoist's.
+    /// </summary>
+    public static TheoryData<string> OtherForbiddens => new()
+    {
+        "",
+        "{}",
+        "<html>Forbidden</html>",
+        """{"error":"Forbidden","error_tag":"FORBIDDEN","http_code":403}""",
+        """{"error_tag":42}""",
+        """{"error_tag":"AUTH_INSUFFICIENT_TOKEN_SCOPE","http_code":403}""",
+        """{"error_tag":"FORBIDDEN","error_tag":"FORBIDDEN"}""",
+        "{\"error_tag\":\"AUTH_INVALID_TOKEN\",\"padding\":\"" + new string('x', 20_000) + "\"}",
+    };
 
     [Theory]
     [InlineData("{ this is not json")]

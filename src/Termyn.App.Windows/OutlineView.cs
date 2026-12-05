@@ -111,59 +111,205 @@ internal sealed class OutlineView : ListView
 
         // Each header carries the column it stands for, so a click has something to name without a
         // second table of indices to keep in step with this one.
-        Column(Strings.ColumnTask, TaskColumn.Content);
-        Column("!", TaskColumn.Priority, HorizontalAlignment.Center);
-        Column(Strings.ColumnProject, TaskColumn.Project);
-        Column(Strings.ColumnDue, TaskColumn.Due);
-        Column(Strings.ColumnDeadline, TaskColumn.Deadline);
-        Column(Strings.ColumnLabels, TaskColumn.Labels);
-
-        void Column(string heading, TaskColumn column, HorizontalAlignment align = HorizontalAlignment.Left)
-            => Columns.Add(heading, StartupLayout.Scaled(StartupLayout.ColumnWidth(column), DeviceDpi), align).Tag = column;
+        foreach (var column in OutlineColumns.Defaults)
+        {
+            Columns.Add(Header(column, StartupLayout.Scaled(StartupLayout.ColumnWidth(column), DeviceDpi)));
+        }
     }
 
-    /// <summary>How wide each column is, by the column it stands for.</summary>
+    /// <summary>
+    /// How wide each hidden column was when it was last showing, or was saved at, so it comes back
+    /// at that width rather than its default.
+    /// </summary>
+    /// <remarks>
+    /// At 100%, as the settings hold them, so a column hidden on one screen and shown again after
+    /// the window's moved to a screen of another scale comes back the same size to the eye.
+    /// </remarks>
+    private readonly Dictionary<TaskColumn, int> _hiddenWidths = [];
+
+    /// <summary>A width in the list's pixels as it would be at 100%.</summary>
+    private int AtHundred(int pixels) => (int)Math.Round(pixels * 96.0 / DeviceDpi);
+
+    /// <summary>A header for a column, carrying the column it stands for.</summary>
+    /// <param name="column">The column</param>
+    /// <param name="width">How wide it starts, in pixels</param>
+    /// <returns>The header, not yet in the list</returns>
+    private static ColumnHeader Header(TaskColumn column, int width) => new()
+    {
+        Text = column switch
+        {
+            TaskColumn.Content => Strings.ColumnTask,
+            TaskColumn.Priority => "!",
+            TaskColumn.Project => Strings.ColumnProject,
+            TaskColumn.Section => Strings.ColumnSection,
+            TaskColumn.Due => Strings.ColumnDue,
+            TaskColumn.Deadline => Strings.ColumnDeadline,
+            TaskColumn.Labels => Strings.ColumnLabels,
+            TaskColumn.Created => Strings.ColumnCreated,
+            TaskColumn.Completed => Strings.ColumnCompleted,
+            _ => string.Empty,
+        },
+        TextAlign = column == TaskColumn.Priority ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+        Width = width,
+        Tag = column,
+    };
+
+    /// <summary>The columns showing, in the order they stand.</summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IReadOnlyList<TaskColumn> ShownColumns
+        => Columns.Cast<ColumnHeader>().Where(c => c.Tag is TaskColumn).Select(c => (TaskColumn)c.Tag!).ToList();
+
+    /// <summary>
+    /// How wide each column is, by the column it stands for: the ones showing as they are, and the
+    /// hidden ones as they were.
+    /// </summary>
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public IReadOnlyDictionary<TaskColumn, int> ColumnWidths
-        => Columns.Cast<ColumnHeader>()
-            .Where(c => c.Tag is TaskColumn)
-            .ToDictionary(c => (TaskColumn)c.Tag!, c => c.Width);
+    {
+        get
+        {
+            var widths = _hiddenWidths.ToDictionary(h => h.Key, h => StartupLayout.Scaled(h.Value, DeviceDpi));
+            foreach (var header in Columns.Cast<ColumnHeader>().Where(c => c.Tag is TaskColumn))
+            {
+                widths[(TaskColumn)header.Tag!] = header.Width;
+            }
+
+            return widths;
+        }
+    }
 
     /// <summary>
-    /// Sizes the columns for a window that has just opened: as they were saved, or to fit.
+    /// Sets which columns show and sizes them, for a window that has just opened: as they were
+    /// saved, or to fit.
     /// </summary>
     /// <remarks>
     /// Once the list is on its screen and laid out. Before that it only knows the scale of the screen
     /// the app started on, and on a second screen scaled differently that's the wrong one.
     ///
     /// A column with no saved width takes its default, widened for a date column when the region
-    /// writes its dates longer than that has room for. When none of them had one, the task column
-    /// then takes whatever the others leave of the outline, so every column shows without scrolling
-    /// sideways. A scroll bar is allowed for, showing or not: this runs before the rows are in, and a
-    /// real account soon has more than fit.
+    /// writes its dates longer than that has room for. When none of those showing had one, the task
+    /// column then takes whatever the others leave of the outline, so every column shows without
+    /// scrolling sideways. A scroll bar is allowed for, showing or not: this runs before the rows are
+    /// in, and a real account soon has more than fit. A width saved for a hidden column is kept for
+    /// when it's shown again.
     /// </remarks>
     /// <param name="saved">The widths saved last time, by column</param>
-    public void LayColumns(IReadOnlyDictionary<TaskColumn, int> saved)
+    /// <param name="shown">The columns to show, in their order</param>
+    public void LayColumns(IReadOnlyDictionary<TaskColumn, int> saved, IReadOnlyList<TaskColumn> shown)
     {
-        var headers = Columns.Cast<ColumnHeader>().Where(c => c.Tag is TaskColumn).ToList();
-
-        foreach (var header in headers)
+        _hiddenWidths.Clear();
+        foreach (var (column, width) in saved.Where(s => !shown.Contains(s.Key) && OutlineColumns.CanHide(s.Key)))
         {
-            var column = (TaskColumn)header.Tag!;
-            header.Width = saved.TryGetValue(column, out var width) ? width : DefaultWidth(column);
+            _hiddenWidths[column] = AtHundred(width);
         }
 
-        // Asked of the outline's own columns, so a width saved for one it no longer has doesn't
-        // count as the user having sized it.
-        if (headers.Any(h => saved.ContainsKey((TaskColumn)h.Tag!)))
-            return;
+        BeginUpdate();
+        try
+        {
+            var stale = Columns.Cast<ColumnHeader>().ToList();
+            Columns.Clear();
+            foreach (var header in stale) header.Dispose();
 
-        var others = headers.Where(h => h.Tag is not TaskColumn.Content).Sum(h => h.Width);
-        var room = ClientSize.Width - SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+            foreach (var column in shown)
+            {
+                Columns.Add(Header(column, saved.TryGetValue(column, out var width) ? width : DefaultWidth(column)));
+            }
 
-        foreach (var header in headers.Where(h => h.Tag is TaskColumn.Content))
-            header.Width = StartupLayout.TaskColumnWidth(room, others, DeviceDpi);
+            ColumnsChanged();
+
+            // Asked of the columns showing, so a width saved for one that's hidden, or one the
+            // outline no longer has, doesn't count as the user having sized it.
+            if (shown.Any(saved.ContainsKey)) return;
+
+            var others = Columns.Cast<ColumnHeader>().Where(h => h.Tag is not TaskColumn.Content).Sum(h => h.Width);
+            var room = ClientSize.Width - SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+
+            if (TaskHeader is { } task) task.Width = StartupLayout.TaskColumnWidth(room, others, DeviceDpi);
+        }
+        finally
+        {
+            EndUpdate();
+        }
+    }
+
+    /// <summary>
+    /// Shows a column in its own place among the others, or hides it. The task's column stays.
+    /// </summary>
+    /// <remarks>
+    /// The task column gives up the room a column being shown needs, as far as its least, and takes
+    /// back the room of one being hidden, as far as filling the outline, so the columns go on
+    /// filling it as they did. A column comes back at the width it had when it was hidden.
+    /// </remarks>
+    /// <param name="column">The column</param>
+    /// <param name="show">True to show it, false to hide it</param>
+    /// <returns>False when there was nothing to do</returns>
+    public bool ShowColumn(TaskColumn column, bool show)
+    {
+        if (!OutlineColumns.CanHide(column)) return false;
+
+        var shown = ShownColumns;
+        if (shown.Contains(column) == show) return false;
+
+        BeginUpdate();
+        try
+        {
+            if (show)
+            {
+                var width = _hiddenWidths.Remove(column, out var was) ? StartupLayout.Scaled(was, DeviceDpi) : DefaultWidth(column);
+                if (TaskHeader is { } task)
+                {
+                    task.Width = StartupLayout.TaskColumnAfterShowing(task.Width, width, DeviceDpi);
+                }
+
+                Columns.Insert(OutlineColumns.PlaceAmong(column, shown), Header(column, width));
+            }
+            else
+            {
+                var header = Columns.Cast<ColumnHeader>().First(h => h.Tag is TaskColumn c && c == column);
+                var width = header.Width;
+                _hiddenWidths[column] = AtHundred(width);
+                Columns.Remove(header);
+                header.Dispose();
+
+                // The client width is less the scroll bar only while it shows, which is what's
+                // wanted: room for it is made when there are rows enough to need it.
+                if (TaskHeader is { } task)
+                {
+                    var others = Columns.Cast<ColumnHeader>().Where(h => h.Tag is not TaskColumn.Content).Sum(h => h.Width);
+                    task.Width = StartupLayout.TaskColumnAfterHiding(task.Width, width, ClientSize.Width, others);
+                }
+            }
+
+            ColumnsChanged();
+        }
+        finally
+        {
+            EndUpdate();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Puts the columns back as they started: the usual ones, at their usual widths, with the task
+    /// column fitted to the outline as it is on a first run.
+    /// </summary>
+    public void ResetColumns() => LayColumns(new Dictionary<TaskColumn, int>(), OutlineColumns.Defaults);
+
+    /// <summary>The task column's header, which is always there once the columns are laid.</summary>
+    private ColumnHeader? TaskHeader
+        => Columns.Cast<ColumnHeader>().FirstOrDefault(h => h.Tag is TaskColumn.Content);
+
+    /// <summary>
+    /// Drops the rows the control has been handed, since each carries a cell for every column
+    /// that was showing, and has the header drawn again.
+    /// </summary>
+    private void ColumnsChanged()
+    {
+        Array.Clear(_cache);
+        Invalidate(invalidateChildren: true);
     }
 
     /// <summary>
@@ -184,6 +330,12 @@ internal sealed class OutlineView : ListView
 
     /// <summary>Raised when a header is clicked, with the column it stands for.</summary>
     public event Action<TaskColumn>? SortRequested;
+
+    /// <summary>
+    /// Raised when a header is right-clicked, with the column it stands for and where on the screen
+    /// the menu should open.
+    /// </summary>
+    public event Action<TaskColumn, Point>? HeaderMenuRequested;
 
     private TaskSort _sort = TaskSort.Default;
 
@@ -230,12 +382,33 @@ internal sealed class OutlineView : ListView
         {
             _theme = value;
 
-            // The pen is the one colour kept rather than taken per draw, so it goes with the
-            // theme that chose it.
+            // The pen and the two backgrounds are the colours kept rather than taken per draw, so
+            // they go with the theme that chose them.
             _rule?.Dispose();
             _rule = null;
+            _panel?.Dispose();
+            _panel = null;
+            _accent?.Dispose();
+            _accent = null;
         }
     }
+
+    /// <summary>
+    /// What a cell's background is filled with, by whether its row is selected, made on first use
+    /// like the rule.
+    /// </summary>
+    /// <remarks>
+    /// Kept because every cell is filled, six to a row and a page of rows to a frame when the list
+    /// scrolls by a page.
+    /// </remarks>
+    /// <param name="selected">Whether the row is drawn selected</param>
+    /// <returns>The brush, which the list owns</returns>
+    private SolidBrush Background(bool selected)
+        => selected ? (_accent ??= new SolidBrush(Theme.Accent)) : (_panel ??= new SolidBrush(Theme.Panel));
+
+    private SolidBrush? _panel;
+
+    private SolidBrush? _accent;
 
     private Theme _theme = Theme.Resolve(ThemePreference.System);
 
@@ -245,8 +418,22 @@ internal sealed class OutlineView : ListView
         _struck = null;
         _heading?.Dispose();
         _heading = null;
+        _labelWidths.Clear();
         base.OnFontChanged(e);
     }
+
+    /// <summary>How wide each label's words are with the space after them, in the list's font.</summary>
+    /// <remarks>
+    /// Kept rather than measured on every row: an account has a few dozen labels and five thousand
+    /// tasks, and measuring was about a tenth of the time a page of rows took to draw. Forgotten
+    /// when the font changes, which a move to a screen of another scale does too, and when there are
+    /// more than <see cref="LabelWidthsKept"/>, so labels renamed or deleted over a long session
+    /// don't pile up.
+    /// </remarks>
+    private readonly Dictionary<string, int> _labelWidths = new(StringComparer.Ordinal);
+
+    /// <summary>The most label widths kept, far more than an account has labels.</summary>
+    internal const int LabelWidthsKept = 1024;
 
     protected override void Dispose(bool disposing)
     {
@@ -255,6 +442,8 @@ internal sealed class OutlineView : ListView
             _struck?.Dispose();
             _heading?.Dispose();
             _rule?.Dispose();
+            _panel?.Dispose();
+            _accent?.Dispose();
             _tips.Dispose();
         }
 
@@ -386,11 +575,17 @@ internal sealed class OutlineView : ListView
     /// Asked of the native list rather than of the cache painting reads, so it's right even in the
     /// middle of the list's own handling of a click, before the change has been published.
     /// </remarks>
+    /// <remarks>
+    /// One row for each task. Grouped by label, a task with two labels is on screen twice, and a
+    /// selection taking in both copies would otherwise hand it to everything twice: indented two
+    /// levels, or moved up two places.
+    /// </remarks>
     public IReadOnlyList<TaskRow> SelectedRows
         => SelectedIndices.Cast<int>()
             .Where(i => i < _rows.Count && !_rows[i].IsHeading)
             .Order()
             .Select(i => _rows[i])
+            .DistinctBy(r => r.Id, StringComparer.Ordinal)
             .ToList();
 
     /// <summary>The tasks selected, by id, top to bottom.</summary>
@@ -1579,6 +1774,8 @@ internal sealed class OutlineView : ListView
         const int WmRightDown = 0x0204;
         const int WmKeyDown = 0x0100;
         const int WmWindowPosChanged = 0x0047;
+        const int WmVerticalScroll = 0x0115;
+        const int WmMouseWheel = 0x020A;
 
         // WinForms leaves any row outside the size it has stored for the list to the control's plain
         // drawing — no box, no dots, the system's highlight — and only stores the new size after
@@ -1592,6 +1789,7 @@ internal sealed class OutlineView : ListView
 
         if (m.Msg == WmPaint)
         {
+            var started = PerfTrace.Now();
             _painting = true;
             try
             {
@@ -1600,6 +1798,7 @@ internal sealed class OutlineView : ListView
             finally
             {
                 _painting = false;
+                PerfTrace.Took("outline paint", started);
             }
 
             return;
@@ -1622,6 +1821,15 @@ internal sealed class OutlineView : ListView
         // last task there is no row for it to be about, so the click gets nothing rather than a menu
         // aimed at whichever row was selected somewhere else. The two are told apart by lParam,
         // which the keyboard sends as -1.
+        //
+        // Over a column's header, it's a menu about that column instead. The header sends its
+        // right-click here, since it's a window of the list's own.
+        if (m.Msg == WmContextMenu && m.LParam != -1 && HeaderColumnAt(m.LParam) is { } header)
+        {
+            HeaderMenuRequested?.Invoke(header, ScreenPointOf(m.LParam));
+            return;
+        }
+
         if (m.Msg == WmContextMenu && m.LParam != -1 && !PointsAtRow(m.LParam))
             return;
 
@@ -1644,12 +1852,38 @@ internal sealed class OutlineView : ListView
         if (m.Msg == WmLeftDown)
             _pressedTask = HitTest(PointOf(m.LParam)).Item?.Index is { } pressed && pressed >= 0 && pressed < _rows.Count ? _rows[pressed].Id : null;
 
+        // Timed for the scrolling budget when the trace is on. The list paints what a scroll
+        // uncovers in its own handling of it, so this is the whole of a step, paint and all.
+        var scrolling = m.Msg is WmVerticalScroll or WmMouseWheel ? PerfTrace.Now() : 0;
         base.WndProc(ref m);
+        if (scrolling != 0) PerfTrace.Took(ScrollStep(m), scrolling);
 
         // A key can scroll the rows under a pointer that hasn't moved — Page Down, End, an arrow
         // off the edge — and the list scrolls in its own handling of the key, so this is after it.
         if (m.Msg == WmKeyDown)
             _tips.Recheck();
+    }
+
+    /// <summary>What kind of scroll step a message is, for the trace to time them apart.</summary>
+    /// <remarks>
+    /// A page or a drag of the thumb redraws every row showing, and a line or a turn of the wheel
+    /// only the rows it uncovers, so their times are nothing alike.
+    /// </remarks>
+    /// <param name="m">A scroll or wheel message</param>
+    /// <returns>A name for the kind of step</returns>
+    private static string ScrollStep(Message m)
+    {
+        const int WmMouseWheel = 0x020A;
+
+        if (m.Msg == WmMouseWheel) return "outline wheel";
+
+        return ((int)m.WParam & 0xFFFF) switch
+        {
+            0 or 1 => "outline line",
+            2 or 3 => "outline page",
+            4 or 5 => "outline thumb",
+            _ => "outline scroll",
+        };
     }
 
     /// <summary>
@@ -1701,11 +1935,66 @@ internal sealed class OutlineView : ListView
 
     /// <summary>Whether a screen position packed into an lParam is over a row.</summary>
     private bool PointsAtRow(nint lParam)
-    {
+        => HitTest(PointToClient(ScreenPointOf(lParam))).Item?.Index is { } index && index >= 0 && index < _rows.Count;
+
+    /// <summary>A screen position packed into an lParam, as a context menu message carries it.</summary>
+    /// <param name="lParam">The position, as the message carries it</param>
+    /// <returns>The point, in screen coordinates</returns>
+    private static Point ScreenPointOf(nint lParam)
         // Signed: a second monitor to the left of the main one puts the pointer at a negative x.
-        var screen = new Point((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
-        return HitTest(PointToClient(screen)).Item?.Index is { } index && index >= 0 && index < _rows.Count;
+        => new((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+
+    /// <summary>
+    /// The column whose header is under a screen position, or null when it isn't over the header.
+    /// </summary>
+    /// <remarks>
+    /// Asked of the header itself, which knows where its columns are however they've been dragged
+    /// about and however far the list is scrolled sideways.
+    /// </remarks>
+    /// <param name="lParam">The position, as a context menu message carries it</param>
+    /// <returns>The column, <see cref="TaskColumn.None"/> past the last one, or null off the header</returns>
+    private TaskColumn? HeaderColumnAt(nint lParam)
+    {
+        const int LvmGetHeader = 0x101F;
+        const int HdmHitTest = 0x1206;
+        const int HhtOnHeader = 0x0002;
+        const int HhtOnDivider = 0x0004;
+
+        var header = SendMessage(Handle, LvmGetHeader, 0, 0);
+        if (header == 0 || !GetWindowRect(header, out var bounds)) return null;
+
+        var screen = ScreenPointOf(lParam);
+        if (screen.X < bounds.Left || screen.X >= bounds.Right || screen.Y < bounds.Top || screen.Y >= bounds.Bottom)
+        {
+            return null;
+        }
+
+        var hit = new HeaderHitTest { X = screen.X - bounds.Left, Y = screen.Y - bounds.Top };
+        SendMessage(header, HdmHitTest, 0, ref hit);
+
+        // The header past the last column is still the header, and its menu is the one with the
+        // columns in, so it answers with no column rather than nothing.
+        return (hit.Flags & (HhtOnHeader | HhtOnDivider)) != 0 && hit.Item >= 0 && hit.Item < Columns.Count && Columns[hit.Item].Tag is TaskColumn column
+            ? column
+            : TaskColumn.None;
     }
+
+    /// <summary>What the header is asked about a point, and answers with the column there.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HeaderHitTest
+    {
+        public int X;
+        public int Y;
+        public int Flags;
+        public int Item;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern nint SendMessage(nint window, int message, nint wParam, ref HeaderHitTest lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint window, out NativeRect bounds);
 
     protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
     {
@@ -1729,8 +2018,7 @@ internal sealed class OutlineView : ListView
         var muted = selected ? Theme.OnAccent : Theme.Muted;
         var font = done ? Struck : Font;
 
-        using (var background = new SolidBrush(selected ? Theme.Accent : Theme.Panel))
-            e.Graphics.FillRectangle(background, e.Bounds);
+        e.Graphics.FillRectangle(Background(selected), e.Bounds);
 
         // Which column this is comes from the header's own tag rather than its position, so adding
         // one can't leave a cell drawn under the wrong heading.
@@ -1779,8 +2067,15 @@ internal sealed class OutlineView : ListView
 
             // The same face the task's own column uses, so a finished task's dates are struck
             // through with its name rather than left reading as though they still stood.
+            //
+            // Not at all when there's nothing to write, an undated task's due date for one. A write
+            // is a call into GDI that costs as much with no words as with some.
             default:
-                TextRenderer.DrawText(e.Graphics, OutlineCells.CellOf(row, column), font, Inset(e.Bounds), muted, Flags);
+                if (OutlineCells.CellOf(row, column) is { Length: > 0 } words)
+                {
+                    TextRenderer.DrawText(e.Graphics, words, font, Inset(e.Bounds), muted, Flags);
+                }
+
                 break;
         }
 
@@ -1812,7 +2107,13 @@ internal sealed class OutlineView : ListView
         if (column != TaskColumn.Content)
             return;
 
-        TextRenderer.DrawText(g, row.Content, Heading, Inset(bounds), colour, Flags);
+        // A column's heading under a section's or a day's sits one level in, so the two read as
+        // a heading and the groups within it.
+        var words = Inset(bounds);
+        words.X += row.Depth * IndentWidth;
+        words.Width = Math.Max(0, words.Width - (row.Depth * IndentWidth));
+
+        TextRenderer.DrawText(g, row.Content, Heading, words, colour, Flags);
     }
 
     /// <summary>
@@ -1948,7 +2249,7 @@ internal sealed class OutlineView : ListView
         if (OutlineCells.ProjectDot(row, selected) is { } dot)
             DrawDot(g, ref text, Theme.ToColor(dot.Colour), dot.Ringed ? Theme.OnAccent : null);
 
-        TextRenderer.DrawText(g, row.Project, Font, text, muted, Flags);
+        if (row.Project.Length > 0) TextRenderer.DrawText(g, row.Project, Font, text, muted, Flags);
     }
 
     /// <summary>
@@ -1977,12 +2278,33 @@ internal sealed class OutlineView : ListView
 
             TextRenderer.DrawText(g, written, Font, text, colour, Flags);
 
-            // Measured with the space that follows it, which is what puts the next one along.
-            var width = TextRenderer.MeasureText(g, written + " ", Font, text.Size, Flags).Width;
+            var width = LabelWidth(g, written);
             text.X += width;
             text.Width -= width;
         }
     }
+
+    /// <summary>How far a label moves the next one along: its words and the space after them.</summary>
+    /// <remarks>
+    /// Measured once in the list's font, and kept until the font changes. Not against the room left
+    /// in the cell, which only matters for words that are cut short, and the last label drawn is
+    /// the only one that can be.
+    /// </remarks>
+    /// <param name="dc">What the label is drawn on</param>
+    /// <param name="written">The label as the list writes it</param>
+    /// <returns>The width in pixels</returns>
+    internal int LabelWidth(IDeviceContext dc, string written)
+    {
+        if (_labelWidths.TryGetValue(written, out var width)) return width;
+
+        width = TextRenderer.MeasureText(dc, written + " ", Font, new Size(int.MaxValue, int.MaxValue), Flags).Width;
+        if (_labelWidths.Count >= LabelWidthsKept) _labelWidths.Clear();
+        _labelWidths[written] = width;
+        return width;
+    }
+
+    /// <summary>How many label widths are kept just now.</summary>
+    internal int LabelWidthCount => _labelWidths.Count;
 
     /// <summary>
     /// Draws a colour's dot at the left of <paramref name="bounds"/>, and takes its room.
@@ -2037,8 +2359,16 @@ internal sealed class OutlineView : ListView
             colour);
     }
 
+    /// <summary>
+    /// How a cell's words are written: on one line, centred top to bottom, cut short with an ellipsis.
+    /// </summary>
+    /// <remarks>
+    /// Single line said outright, though a cell never holds more than one. Without it, centring top
+    /// to bottom is worked out by measuring the words first, and with the ellipsis that took each
+    /// write from about 28 µs to 55. A page of rows is a hundred and more of them.
+    /// </remarks>
     private static TextFormatFlags Flags
-        => TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+        => TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
 
     private static Rectangle Inset(Rectangle bounds)
         => new(bounds.X + TextInset, bounds.Y, Math.Max(0, bounds.Width - (TextInset * 2)), bounds.Height);

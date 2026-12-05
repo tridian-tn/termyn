@@ -54,6 +54,22 @@ public class MainPresenterTests
     }
 
     [Fact]
+    public void Showing_the_cache_tells_the_window_without_working_the_view_out_again()
+    {
+        // The constructor has projected it already, and on a start the window only needs telling.
+        // The sidebar is only built afresh by a full projection, so the same one means there wasn't.
+        var presenter = NewPresenter(new FakeApi(), SeededStore());
+        var sidebar = presenter.Sidebar;
+        var rows = new List<string>();
+        presenter.RowsChanged += () => rows.AddRange(presenter.Rows.Select(r => r.Content));
+
+        presenter.ShowCached();
+
+        Assert.Same(sidebar, presenter.Sidebar);
+        Assert.Equal(["Cached task"], rows);
+    }
+
+    [Fact]
     public async Task Losing_the_network_keeps_the_cached_rows_and_reports_offline()
     {
         var presenter = NewPresenter(new FakeApi { Throw = new TodoistNetworkException("offline") }, SeededStore());
@@ -346,6 +362,35 @@ public class MainPresenterTests
 
         Assert.True(presenter.Undo());
         Assert.Equal("Cached task", presenter.Rows.Single().Content);
+    }
+
+    [Fact]
+    public void A_delete_taken_back_can_be_done_again()
+    {
+        var presenter = NewPresenter(new FakeApi(), SeededStore());
+        Assert.False(presenter.CanRedo);
+
+        presenter.Delete("i1");
+        Assert.True(presenter.Undo());
+        Assert.True(presenter.CanRedo);
+
+        Assert.True(presenter.Redo());
+        Assert.Empty(presenter.Rows);
+        Assert.False(presenter.CanRedo);
+        Assert.False(presenter.Redo());
+    }
+
+    [Fact]
+    public void Redo_is_offered_only_while_there_is_an_undo_to_do_again()
+    {
+        var presenter = NewPresenter(new FakeApi(), SeededStore());
+        presenter.Delete("i1");
+
+        Assert.False(Commands.StateOf(AppCommand.Redo, new CommandContext(CanRedo: presenter.CanRedo)).Enabled);
+
+        presenter.Undo();
+
+        Assert.True(Commands.StateOf(AppCommand.Redo, new CommandContext(CanRedo: presenter.CanRedo)).Enabled);
     }
 
     [Fact]

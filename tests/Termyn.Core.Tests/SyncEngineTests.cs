@@ -1143,6 +1143,37 @@ public class SyncEngineTests
 
     // ---- A rejected token ----------------------------------------------------------------------
 
+    [Theory]
+    [InlineData("""{"error_tag":"FORBIDDEN","http_code":403}""", true)]
+    [InlineData("""{"error_tag":"AUTH_INSUFFICIENT_TOKEN_SCOPE","http_code":403}""", true)]
+    [InlineData("", true)]
+    [InlineData("""{"error_tag":"AUTH_INVALID_AUTHENTICATION_HEADER","http_code":403}""", false)]
+    public async Task A_403_on_sync_forgets_the_token_only_when_Todoist_tags_it_as_the_token(string body, bool kept)
+    {
+        // Through the real client, so this checks what the engine does with the answer as it
+        // arrives, not with an exception a fake chose.
+        var api = new TodoistApiClient(new HttpClient(new ForbiddenHandler(body)));
+        var (engine, _, secrets) = HeldAccount(api);
+        engine.UpdateItem("i1", new JsonObject { ["content"] = "Edited offline" });
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(kept, ex is TodoistNetworkException { Status: 403 });
+        Assert.Equal(kept ? "tok" : null, secrets.Stored);
+        Assert.Equal(!kept, engine.AwaitingToken);
+        Assert.Equal(1, engine.PendingCount);
+    }
+
+    /// <summary>Answers every request with a 403 carrying the given body.</summary>
+    private sealed class ForbiddenHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            });
+    }
+
     [Fact]
     public async Task A_rejected_token_is_cleared_and_the_account_held_with_what_it_was_sending()
     {
@@ -1440,7 +1471,7 @@ public class SyncEngineTests
     }
 
     /// <summary>An engine signed in over account u1's cache, holding one task.</summary>
-    private static (SyncEngine Engine, InMemorySnapshotStore Store, FakeSecrets Secrets) HeldAccount(FakeApi api)
+    private static (SyncEngine Engine, InMemorySnapshotStore Store, FakeSecrets Secrets) HeldAccount(ITodoistApi api)
     {
         var store = new InMemorySnapshotStore();
         store.PutResource(ResourceType.User, ResourceType.User, """{"id":"u1"}""");

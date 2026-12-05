@@ -145,6 +145,14 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
                         say(Strings.NothingToUndo);
                 });
                 return;
+
+            case AppCommand.Redo:
+                Guarded(() =>
+                {
+                    if (!presenter.Redo())
+                        say(Strings.NothingToRedo);
+                });
+                return;
         }
 
         if (taskId is not { } id)
@@ -473,6 +481,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         Abilities: presenter.AbilitiesFor(taskId),
         ShowingCompleted: presenter.ShowingCompleted,
         CanUndo: presenter.CanUndo,
+        CanRedo: presenter.CanRedo,
         CanExpandAll: presenter.CanExpandAll,
         CanCollapseAll: presenter.CanCollapseAll,
         Sort: presenter.Sort,
@@ -480,5 +489,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         ReconnectNeeded: presenter.ReconnectNeeded,
         Schedule: presenter.ScheduleDays,
         GroupingBySection: presenter.GroupBySection,
-        CanGroupBySection: presenter.CanGroupBySection);
+        CanGroupBySection: presenter.CanGroupBySection,
+        GroupedBy: presenter.GroupedBy,
+        Groupable: presenter.GroupableColumns);
 }

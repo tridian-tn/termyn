@@ -1,5 +1,6 @@
 using Termyn.Core.Api;
 using Termyn.Core.Capture;
+using Termyn.Core.Model;
 using Termyn.Core.Sync;
 using Termyn.TestSupport;
 
@@ -171,5 +172,203 @@ public class RenamedViewTests
 
         Assert.Equal(ViewSelection.OfProject("p2"), presenter.Selection);
         Assert.Equal(SidebarKeys.Favourite(SidebarKind.Project, "p2"), presenter.SelectedKey);
+    }
+
+    // ---- A label renamed elsewhere -----------------------------------------------------------------
+
+    /// <summary>An account with a favourite label on a task, and a second label when given its name.</summary>
+    private static (MainPresenter Presenter, FakeApi Api) SeededWithLabel(string? secondNamed = null)
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("labels", "l1", """{"id":"l1","name":"home","item_order":1,"is_favorite":true}""");
+        if (secondNamed is not null) store.PutResource("labels", "l2", $$"""{"id":"l2","name":"{{secondNamed}}","item_order":2}""");
+        store.PutResource("items", "i1", """{"id":"i1","content":"Chores","child_order":1,"labels":["home"]}""");
+
+        var api = new FakeApi();
+        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+        engine.Load();
+
+        var presenter = new MainPresenter(engine, new QuickAddParser(new FixedClock(Today)), new FixedClock(Today));
+        return (presenter, api);
+    }
+
+    /// <summary>The sync that brings back a label renamed on another device, with the task the server carried it to.</summary>
+    private static Func<IReadOnlyList<Command>, SyncResponse> RenamedTo(string name)
+        => _ => new SyncResponse
+        {
+            SyncToken = "s1",
+            Changes =
+            [
+                Json.Change("labels", "l1", $$"""{"id":"l1","name":"{{name}}","item_order":1,"is_favorite":true}"""),
+                Json.Change("items", "i1", $$"""{"id":"i1","content":"Chores","child_order":1,"labels":["{{name}}"]}"""),
+            ],
+        };
+
+    [Fact]
+    public async Task A_label_renamed_by_a_sync_while_it_was_open_stays_open_under_its_new_name()
+    {
+        // Held by name, it read as deleted and the window went back to Today.
+        var (presenter, api) = SeededWithLabel();
+        presenter.Select(ViewSelection.OfLabel("home"));
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.OfLabel("house"), presenter.Selection);
+        Assert.Equal(SidebarKeys.For(SidebarKind.Label, "house"), presenter.SelectedKey);
+        Assert.Equal(["Chores"], presenter.Rows.Select(r => r.Content));
+    }
+
+    [Fact]
+    public async Task A_label_renamed_elsewhere_keeps_its_views_grouping()
+    {
+        var (presenter, api) = SeededWithLabel();
+        presenter.Select(ViewSelection.OfLabel("home"));
+        presenter.GroupBy(TaskColumn.Priority);
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(TaskColumn.Priority, presenter.GroupedBy);
+        Assert.Equal(new Dictionary<string, string> { [SidebarKeys.For(SidebarKind.Label, "house")] = "Priority" }, presenter.GroupedViews);
+    }
+
+    [Fact]
+    public async Task A_project_made_here_keeps_its_views_grouping_once_the_server_names_it()
+    {
+        var (presenter, api) = Seeded();
+        presenter.AddProject("Errands");
+        presenter.Select(ViewSelection.OfProject(IdOf(presenter, SidebarKind.Project, "Errands")));
+        presenter.GroupBy(TaskColumn.Priority);
+        await presenter.CaptureAsync("Buy milk", TestContext.Current.CancellationToken);
+
+        api.Next = FakeApi.Naming(
+            new Dictionary<string, string> { ["project_add"] = "p2", ["item_add"] = "i1" },
+            Json.Change("projects", "p2", """{"id":"p2","name":"Errands","child_order":2}"""),
+            Json.Change("items", "i1", """{"id":"i1","content":"Buy milk","project_id":"p2","child_order":1}"""));
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(TaskColumn.Priority, presenter.GroupedBy);
+        Assert.Equal(new Dictionary<string, string> { [SidebarKeys.For(SidebarKind.Project, "p2")] = "Priority" }, presenter.GroupedViews);
+    }
+
+    [Fact]
+    public async Task A_label_opened_from_Favourites_stays_on_the_Favourites_row_when_renamed_elsewhere()
+    {
+        var (presenter, api) = SeededWithLabel();
+        presenter.SelectByKey(SidebarKeys.Favourite(SidebarKind.Label, "home"));
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(SidebarKeys.Favourite(SidebarKind.Label, "house"), presenter.SelectedKey);
+    }
+
+    [Fact]
+    public async Task A_label_renamed_elsewhere_is_still_offered_among_the_recent_views()
+    {
+        var (presenter, api) = SeededWithLabel();
+        presenter.Select(ViewSelection.OfLabel("home"));
+        presenter.Select(ViewSelection.Of(SmartView.Inbox));
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Contains("@house", presenter.RecentViews.Select(v => v.Label));
+    }
+
+    [Fact]
+    public async Task A_label_view_stays_put_when_another_label_still_has_its_name()
+    {
+        // Two labels named "home" are one view. With one of them renamed the other still answers to
+        // it, so there's nothing to follow.
+        var (presenter, api) = SeededWithLabel(secondNamed: "home");
+        presenter.Select(ViewSelection.OfLabel("home"));
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.OfLabel("home"), presenter.Selection);
+    }
+
+    /// <summary>The sync that brings back both labels named "home", renamed to the two names given.</summary>
+    private static Func<IReadOnlyList<Command>, SyncResponse> BothRenamed(string first, string second)
+        => _ => new SyncResponse
+        {
+            SyncToken = "s1",
+            Changes =
+            [
+                Json.Change("labels", "l1", $$"""{"id":"l1","name":"{{first}}","item_order":1,"is_favorite":true}"""),
+                Json.Change("labels", "l2", $$"""{"id":"l2","name":"{{second}}","item_order":2}"""),
+            ],
+        };
+
+    [Fact]
+    public async Task A_label_view_whose_labels_went_to_different_names_falls_back_to_today()
+    {
+        // The view was both labels' tasks. Following either name would quietly drop the other's.
+        var (presenter, api) = SeededWithLabel(secondNamed: "home");
+        presenter.Select(ViewSelection.OfLabel("home"));
+
+        api.Next = BothRenamed("house", "flat");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.Default, presenter.Selection);
+    }
+
+    [Fact]
+    public async Task A_label_view_whose_labels_both_went_to_one_name_follows_them()
+    {
+        // Spelt with different cases, they're still one view.
+        var (presenter, api) = SeededWithLabel(secondNamed: "home");
+        presenter.Select(ViewSelection.OfLabel("home"));
+
+        api.Next = BothRenamed("house", "House");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.OfLabel("house"), presenter.Selection);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_label_renamed_elsewhere_only_in_case_keeps_its_row_lit(bool fromFavourites)
+    {
+        // The view itself survives without following, since a label is matched without regard to
+        // case. Its row's key carries the name as written, though, and nothing would light again.
+        var (presenter, api) = SeededWithLabel();
+        var key = fromFavourites ? SidebarKeys.Favourite(SidebarKind.Label, "home") : SidebarKeys.For(SidebarKind.Label, "home");
+        presenter.SelectByKey(key);
+
+        api.Next = RenamedTo("Home");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.OfLabel("Home"), presenter.Selection);
+        Assert.Equal(key.Replace("home", "Home", StringComparison.Ordinal), presenter.SelectedKey);
+    }
+
+    [Fact]
+    public async Task A_label_view_stays_put_when_another_label_has_its_name_in_another_case()
+    {
+        var (presenter, api) = SeededWithLabel(secondNamed: "Home");
+        presenter.Select(ViewSelection.OfLabel("home"));
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.OfLabel("home"), presenter.Selection);
+    }
+
+    [Fact]
+    public async Task A_label_view_opened_in_another_case_follows_a_rename_made_elsewhere()
+    {
+        // A task's labels join without regard to case, so a view can be held as a task spells it.
+        var (presenter, api) = SeededWithLabel();
+        presenter.Select(ViewSelection.OfLabel("HOME"));
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ViewSelection.OfLabel("house"), presenter.Selection);
     }
 }

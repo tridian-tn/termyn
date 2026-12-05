@@ -14,6 +14,12 @@ public enum SyncState
     /// <summary>Todoist was unreachable. The cached view stays, and writes queue.</summary>
     Offline,
 
+    /// <summary>
+    /// Todoist answered with a 403 that isn't about the token. As offline otherwise: the cached view
+    /// stays and writes queue, but it's no use telling the user the network's down.
+    /// </summary>
+    Refused,
+
     /// <summary>Rate-limited: waiting out the window the server asked for.</summary>
     Paused,
 
@@ -57,6 +63,7 @@ public sealed record SyncStatus(
     {
         SyncState.Syncing => Strings.SyncStatusSyncing,
         SyncState.Offline => Strings.SyncStatusOffline,
+        SyncState.Refused => Strings.SyncStatusRefused,
         SyncState.Paused => RetryIn is { } wait
             ? string.Format(CultureInfo.CurrentCulture, Strings.SyncStatusPausedRetry, Seconds(wait))
             : Strings.SyncStatusPaused,
@@ -89,4 +96,23 @@ public sealed record SyncStatus(
             _ => string.Format(CultureInfo.CurrentCulture, Strings.SyncAgoDays, (int)elapsed.TotalDays),
         };
     }
+}
+
+/// <summary>What came of showing or hiding completed tasks.</summary>
+public enum CompletedToggle
+{
+    /// <summary>Shown or hidden, or a fetch on its way called off.</summary>
+    Done,
+
+    /// <summary>Todoist couldn't be reached, so there's nothing to show.</summary>
+    Offline,
+
+    /// <summary>Todoist asked to wait, which isn't being offline: the network is fine.</summary>
+    RateLimited,
+
+    /// <summary>
+    /// Todoist answered with a 403 that isn't about the token. Not a lost connection either: the
+    /// status line says Todoist refused.
+    /// </summary>
+    Refused,
 }

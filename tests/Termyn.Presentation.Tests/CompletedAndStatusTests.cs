@@ -257,6 +257,43 @@ public class CompletedViewTests
     }
 
     [Fact]
+    public async Task A_fetch_says_whether_it_was_refused_or_couldnt_reach_Todoist()
+    {
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            CompletedThrow = new TodoistRateLimitException("slow down", TimeSpan.FromSeconds(30)),
+        };
+        var presenter = await Loaded(api);
+
+        Assert.Equal(CompletedToggle.RateLimited, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+
+        // Asked again while that pause still stands, and the network's gone now: it says so,
+        // whatever the status left by the first one says.
+        api.CompletedThrow = new TodoistNetworkException("offline");
+        Assert.Equal(CompletedToggle.Offline, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+
+        api.CompletedThrow = null;
+        Assert.Equal(CompletedToggle.Done, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_fetch_Todoist_refuses_with_a_403_reads_as_refused_rather_than_offline()
+    {
+        // "Completed tasks need a connection" would send the user to check a network that's fine.
+        var api = new FakeApi
+        {
+            Response = new SyncResponse { SyncToken = "s1" },
+            CompletedThrow = new TodoistNetworkException("no", 403),
+        };
+        var presenter = await Loaded(api);
+
+        Assert.Equal(CompletedToggle.Refused, await presenter.ShowOrHideCompletedAsync(TestContext.Current.CancellationToken));
+        Assert.False(presenter.ShowingCompleted);
+        Assert.Equal(SyncState.Refused, presenter.SyncStatus.State);
+    }
+
+    [Fact]
     public async Task A_truncated_history_says_so_in_the_status_line()
     {
         var api = new FakeApi
@@ -543,6 +580,26 @@ public class SyncStatusTests
 
         await presenter.SyncAsync(TestContext.Current.CancellationToken);
 
+        Assert.Equal(SyncState.Offline, presenter.SyncStatus.State);
+    }
+
+    [Fact]
+    public async Task A_403_that_isn_t_about_the_token_reads_as_refused_rather_than_offline()
+    {
+        var clock = new SteppableClock(Today);
+        var api = new FakeApi { Throw = new TodoistNetworkException("offline") };
+        var presenter = Presenter(api, clock);
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(SyncState.Offline, presenter.SyncStatus.State);
+
+        // Already offline when the refusal comes, which mustn't leave it saying offline.
+        api.Throw = new TodoistNetworkException("no", 403);
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(SyncState.Refused, presenter.SyncStatus.State);
+
+        // And back again once it's only the network.
+        api.Throw = new TodoistNetworkException("offline");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
         Assert.Equal(SyncState.Offline, presenter.SyncStatus.State);
     }
 

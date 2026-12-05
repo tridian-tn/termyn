@@ -143,13 +143,20 @@ public sealed class FakeApi : ITodoistApi
     /// <summary>Every completed-items query made, in order, for asserting on scope and paging.</summary>
     public List<CompletedQuery> CompletedQueries = [];
 
-    public Task<CompletedPage> GetCompletedAsync(string token, CompletedQuery query, CancellationToken ct = default)
+    public async Task<CompletedPage> GetCompletedAsync(string token, CompletedQuery query, CancellationToken ct = default)
     {
         CompletedQueries.Add(query);
+
+        if (CompletedHold is { } hold)
+            await hold.WaitAsync(ct);
+
         if (CompletedThrow is not null)
             throw CompletedThrow;
-        return Task.FromResult(Completed is not null ? Completed(query) : new CompletedPage([], null));
+        return Completed is not null ? Completed(query) : new CompletedPage([], null);
     }
+
+    /// <summary>Held until this finishes, for a test that looks at a fetch while it's on its way.</summary>
+    public Task? CompletedHold;
 
     /// <summary>Kept apart from <see cref="Throw"/> so a test can fail one call without failing sync.</summary>
     public Exception? CompletedThrow;
@@ -161,6 +168,9 @@ public sealed class FakeApi : ITodoistApi
 
     /// <summary>Kept apart from <see cref="Throw"/> so a test can fail a transfer without failing sync.</summary>
     public Exception? TransferThrow;
+
+    /// <summary>Held until this finishes, for a test that looks at an upload or an upload's delete while it's on its way.</summary>
+    public Task? TransferHold;
 
     /// <summary>Every url downloaded, in order.</summary>
     public List<string> Downloaded = [];
@@ -196,6 +206,9 @@ public sealed class FakeApi : ITodoistApi
         await content.CopyToAsync(buffer, ct);
         Uploaded.Add(buffer.ToArray());
 
+        if (TransferHold is { } hold)
+            await hold.WaitAsync(ct);
+
         if (TransferThrow is not null)
             throw TransferThrow;
 
@@ -211,10 +224,15 @@ public sealed class FakeApi : ITodoistApi
             };
     }
 
-    public Task DeleteUploadAsync(string token, string fileUrl, CancellationToken ct = default)
+    public async Task DeleteUploadAsync(string token, string fileUrl, CancellationToken ct = default)
     {
         DeletedUploads.Add(fileUrl);
-        return TransferThrow is not null ? throw TransferThrow : Task.CompletedTask;
+
+        if (TransferHold is { } hold)
+            await hold.WaitAsync(ct);
+
+        if (TransferThrow is not null)
+            throw TransferThrow;
     }
 }
 

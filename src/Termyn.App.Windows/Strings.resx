@@ -301,6 +301,10 @@
     <value>Couldn't reach Todoist (it may be offline or busy). Check your connection and retry.</value>
     <comment>Token dialog: the token couldn't be checked because Todoist didn't answer.</comment>
   </data>
+  <data name="TokenRefused" xml:space="preserve">
+    <value>Todoist refused the check, for a reason other than the token. Try again later.</value>
+    <comment>Token dialog: Todoist answered, but said no to checking the token for some reason that isn't the token being wrong.</comment>
+  </data>
   <data name="TokenSaveFailed" xml:space="preserve">
     <value>Something went wrong saving the token. Please try again.</value>
     <comment>Token dialog: the token was accepted but couldn't be stored on this computer.</comment>
@@ -328,6 +332,18 @@
   <data name="ColumnLabels" xml:space="preserve">
     <value>Labels</value>
     <comment>Column heading in the task list.</comment>
+  </data>
+  <data name="ColumnSection" xml:space="preserve">
+    <value>Section</value>
+    <comment>Column heading in the task list: the section the task is in.</comment>
+  </data>
+  <data name="ColumnCreated" xml:space="preserve">
+    <value>Created</value>
+    <comment>Column heading in the task list: the day the task was added.</comment>
+  </data>
+  <data name="ColumnCompleted" xml:space="preserve">
+    <value>Completed</value>
+    <comment>Column heading in the task list: the day the task was ticked off.</comment>
   </data>
   <data name="DueTitle" xml:space="preserve">
     <value>Due date</value>
@@ -955,6 +971,10 @@ The file is deleted from Todoist as well, and that can't be undone.</value>
     <value>Nothing to undo.</value>
     <comment>Status bar when Undo is asked for with nothing to undo.</comment>
   </data>
+  <data name="NothingToRedo" xml:space="preserve">
+    <value>Nothing to redo.</value>
+    <comment>Status bar when Redo is asked for with nothing to redo.</comment>
+  </data>
   <data name="IndentTopLevel" xml:space="preserve">
     <value>Already at the top level.</value>
     <comment>Status bar when outdenting a task that has no parent.</comment>
@@ -978,6 +998,18 @@ The file is deleted from Todoist as well, and that can't be undone.</value>
   <data name="ShowInTodoistFailed" xml:space="preserve">
     <value>Couldn't open the task in Todoist.</value>
     <comment>Status bar when the browser couldn't be started for a task.</comment>
+  </data>
+  <data name="ShowProjectInTodoistNotYet" xml:space="preserve">
+    <value>Todoist hasn't got this project yet. It will once it has synced.</value>
+    <comment>Status bar when opening a project in Todoist that hasn't been sent there yet.</comment>
+  </data>
+  <data name="ShowRowInTodoistNowhere" xml:space="preserve">
+    <value>Only a project or a saved filter can be opened in Todoist.</value>
+    <comment>Status bar when Ctrl+O is pressed on a sidebar row with no page to open, such as Today or a label.</comment>
+  </data>
+  <data name="ShowRowInTodoistFailed" xml:space="preserve">
+    <value>Couldn't open it in Todoist.</value>
+    <comment>Status bar when the browser couldn't be started for a project or a saved filter.</comment>
   </data>
   <data name="CompletedFetching" xml:space="preserve">
     <value>Fetching completed tasks…</value>

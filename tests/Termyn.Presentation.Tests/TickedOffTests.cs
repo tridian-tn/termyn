@@ -37,6 +37,23 @@ public class TickedOffTests
     }
 
     [Fact]
+    public void A_task_ticked_off_again_by_redo_stays_for_a_moment_too()
+    {
+        var (presenter, clock) = Seeded();
+        presenter.Complete("a");
+        presenter.Undo();
+
+        Assert.True(presenter.Redo());
+
+        Assert.True(presenter.Rows.Single(r => r.Id == "a").Completed);
+
+        clock.Advance(LongEnough);
+
+        Assert.True(presenter.DropTicked());
+        Assert.DoesNotContain(presenter.Rows, r => r.Id == "a");
+    }
+
+    [Fact]
     public void And_goes_once_it_has_been_there_long_enough()
     {
         var (presenter, clock) = Seeded();

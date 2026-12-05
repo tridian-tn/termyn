@@ -52,16 +52,11 @@ internal sealed class TaskListController : NSViewController
     /// <summary>How narrow the Task column goes before the table scrolls sideways instead.</summary>
     private const int TaskColumnLeast = 160;
 
-    /// <summary>The table's columns, in the order they start in. Task is always first.</summary>
-    public static readonly IReadOnlyList<TaskColumn> Columns =
-    [
-        TaskColumn.Content,
-        TaskColumn.Priority,
-        TaskColumn.Project,
-        TaskColumn.Due,
-        TaskColumn.Deadline,
-        TaskColumn.Labels,
-    ];
+    /// <summary>
+    /// The table's columns, in the order they start in. Task is always first. The ones added since
+    /// the first six start hidden.
+    /// </summary>
+    public static readonly IReadOnlyList<TaskColumn> Columns = OutlineColumns.All;
 
     private readonly TaskCommands _commands;
     private readonly TaskTable _list;
@@ -208,17 +203,13 @@ internal sealed class TaskListController : NSViewController
         // Before the columns, so the room their widths allow between them is the style's own. A
         // cell has its column's width less that room.
         _grid.Style = NSTableViewStyle.Inset;
-        double spacing = _grid.IntercellSpacing.Width;
 
         foreach (var each in Columns)
         {
             var column = new NSTableColumn(each.ToString())
             {
-                Width = (nfloat)StartupLayout.StartWidth(
-                    each,
-                    StartupLayout.ColumnWidth(each),
-                    CultureInfo.CurrentCulture,
-                    words => GridCell.WidthFor(words) + spacing),
+                Width = StartWidth(each),
+                Hidden = !OutlineColumns.ShownAtFirst(each),
                 MinWidth = each switch
                 {
                     TaskColumn.Content => TaskColumnLeast,
@@ -258,13 +249,31 @@ internal sealed class TaskListController : NSViewController
         _grid.DataSource = new Source(this);
         _grid.Delegate = new GridDelegate(this);
         _grid.Menu = TaskMenu.Build(Strings.MenuTask);
-        _grid.HeaderView!.Menu = ViewMenus.ColumnsMenu(Strings.MenuColumns);
+        _grid.HeaderView!.Menu = ViewMenus.HeaderMenu();
         _grid.Target = this;
         _grid.DoubleAction = new Selector("renameClicked:");
 
         // Last, once the columns are there for it to put back as they were.
         _grid.AutosaveName = "TaskColumns";
         _grid.AutosaveTableColumns = true;
+    }
+
+    /// <summary>
+    /// How wide a column starts: the Windows outline's width, or for a date column, wide enough for
+    /// the region's widest dates if they need more.
+    /// </summary>
+    /// <param name="column">The column</param>
+    /// <returns>Its width in points</returns>
+    private nfloat StartWidth(TaskColumn column)
+    {
+        // The room the table's style allows between columns, which a cell's width doesn't include.
+        double spacing = _grid.IntercellSpacing.Width;
+
+        return (nfloat)StartupLayout.StartWidth(
+            column,
+            StartupLayout.ColumnWidth(column),
+            CultureInfo.CurrentCulture,
+            words => GridCell.WidthFor(words) + spacing);
     }
 
     private static NSScrollView Scroll(NSTableView table) => new()
@@ -284,6 +293,9 @@ internal sealed class TaskListController : NSViewController
         TaskColumn.Due => Strings.ColumnDue,
         TaskColumn.Deadline => Strings.ColumnDeadline,
         TaskColumn.Labels => Strings.ColumnLabels,
+        TaskColumn.Section => Strings.ColumnSection,
+        TaskColumn.Created => Strings.ColumnCreated,
+        TaskColumn.Completed => Strings.ColumnCompleted,
         _ => string.Empty,
     };
 
@@ -392,6 +404,32 @@ internal sealed class TaskListController : NSViewController
         FitTaskColumn();
     }
 
+    /// <summary>
+    /// Puts the table's columns back as they started: the first six showing, in their first order
+    /// and at their first widths, with the Task column fitted to the window.
+    /// </summary>
+    /// <remarks>
+    /// Set column by column rather than by clearing what AppKit has saved under the autosave name,
+    /// which it only reads back when the table's made. It saves what's set here in its place.
+    /// </remarks>
+    public void ResetColumns()
+    {
+        for (var place = 0; place < Columns.Count; place++)
+        {
+            if (Column(Columns[place]) is not { } found) continue;
+
+            var at = Array.IndexOf(_grid.TableColumns(), found);
+            if (at != place) _grid.MoveColumn(at, place);
+
+            found.Hidden = !OutlineColumns.ShownAtFirst(Columns[place]);
+            found.Width = StartWidth(Columns[place]);
+        }
+
+        // Forgotten too, so a table made later is fitted to its own window as on a first run.
+        NSUserDefaults.StandardUserDefaults.RemoveObject(FittedKey);
+        FitTaskColumn();
+    }
+
     private NSTableColumn? Column(TaskColumn column) => _grid.FindTableColumn(new NSString(column.ToString()));
 
     /// <summary>
@@ -429,6 +467,9 @@ internal sealed class TaskListController : NSViewController
 
         _commands.FoldAll(collapsed);
     }
+
+    /// <summary>Told when the user moves the selection, for what follows it, such as the description.</summary>
+    public Action? SelectionChanged { get; set; }
 
     /// <summary>The selected task, or null when nothing is or a day's heading somehow is.</summary>
     public string? SelectedId
@@ -538,7 +579,10 @@ internal sealed class TaskListController : NSViewController
         _bannerAction = action;
     }
 
-    /// <summary>⌘Z over the list takes back the last tick or delete, as the Windows outline's Ctrl+Z does.</summary>
+    /// <summary>
+    /// ⌘Z over the list takes back the last tick or delete, as the Windows outline's Ctrl+Z does,
+    /// and ⇧⌘Z does it again.
+    /// </summary>
     /// <remarks>
     /// Answered here rather than by the window, which would hand it to its own undo manager first.
     /// A text field being typed in is ahead of this in the chain, so ⌘Z there still undoes typing.
@@ -547,16 +591,13 @@ internal sealed class TaskListController : NSViewController
     private void Undo(NSObject sender) => _commands.Run(AppCommand.Undo, null);
 
     [Export("redo:")]
-    private void Redo(NSObject sender)
-    {
-        // Nothing: there's no redo below the window, and validation keeps this greyed.
-    }
+    private void Redo(NSObject sender) => _commands.Run(AppCommand.Redo, null);
 
     [Export("validateMenuItem:")]
     private bool ValidateMenuItem(NSMenuItem item) => item.Action?.Name switch
     {
         "undo:" => _commands.State(AppCommand.Undo, null).Enabled,
-        "redo:" => false,
+        "redo:" => _commands.State(AppCommand.Redo, null).Enabled,
         _ => true,
     };
 
@@ -849,6 +890,8 @@ internal sealed class TaskListController : NSViewController
 
         public override bool IsGroupRow(NSTableView tableView, nint row) => owner._rows[(int)row].IsHeading;
 
+        public override void SelectionDidChange(NSNotification notification) => owner.SelectionChanged?.Invoke();
+
         public override bool ShouldSelectRow(NSTableView tableView, nint row) => !owner._rows[(int)row].IsHeading;
 
         public override NSView GetViewForItem(NSTableView tableView, NSTableColumn? tableColumn, nint row)
@@ -858,7 +901,7 @@ internal sealed class TaskListController : NSViewController
             if (task.IsHeading)
             {
                 var day = tableView.MakeView(DayId, owner) as NSTableCellView ?? TaskCell.Day(DayId);
-                day.TextField!.StringValue = task.Content;
+                TaskCell.ShowHeading(day, task, compact: false);
                 return day;
             }
 
@@ -890,6 +933,8 @@ internal sealed class TaskListController : NSViewController
 
         public override bool IsGroupRow(NSTableView tableView, nint row) => owner._rows[(int)row].IsHeading;
 
+        public override void SelectionDidChange(NSNotification notification) => owner.SelectionChanged?.Invoke();
+
         public override bool ShouldSelectRow(NSTableView tableView, nint row) => !owner._rows[(int)row].IsHeading;
 
         public override nfloat GetRowHeight(NSTableView tableView, nint row)
@@ -906,7 +951,7 @@ internal sealed class TaskListController : NSViewController
                     return null!;
 
                 var day = tableView.MakeView(DayId, owner) as NSTableCellView ?? TaskCell.Day(DayId);
-                day.TextField!.StringValue = task.Content;
+                TaskCell.ShowHeading(day, task, compact: true);
                 return day;
             }
 

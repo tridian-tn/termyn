@@ -146,6 +146,16 @@ public sealed record ViewState
     public bool GroupBySection { get; init; }
 
     /// <summary>
+    /// The column each view is grouped by, by the view's sidebar key. A view not in here isn't
+    /// grouped by any column.
+    /// </summary>
+    /// <remarks>
+    /// One per view, unlike grouping by section: grouping a project by priority says nothing about
+    /// how anyone wants Upcoming laid out. The columns are held by name.
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> GroupedViews { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
     /// How tall the description panel is, in pixels at 100% scale off the bottom of the outline, or
     /// null until the window has saved it.
     /// </summary>
@@ -172,18 +182,29 @@ public sealed record ViewState
     /// </remarks>
     public IReadOnlyDictionary<string, int> ColumnWidths { get; init; } = new Dictionary<string, int>();
 
+    /// <summary>
+    /// Whether each of the outline's columns is showing, by the column's name.
+    /// </summary>
+    /// <remarks>
+    /// Empty until the window has saved it, which leaves every column at its default. Named for the
+    /// same reason the widths are, and a yes or no for each rather than a list of the ones showing:
+    /// a column added in a later version isn't in here, so it takes its own default rather than
+    /// reading as one the user hid.
+    /// </remarks>
+    public IReadOnlyDictionary<string, bool> ShownColumns { get; init; } = new Dictionary<string, bool>();
+
     public bool Maximized { get; init; }
 
     /// <summary>
     /// The same window with nothing left in it that belongs to the account.
     /// </summary>
     /// <remarks>
-    /// For signing out. The selection and the folds point at the account's projects, labels and
-    /// tasks, labels by name, and none of it means anything to whoever signs in next. Where the
+    /// For signing out. The selection, the folds and the groupings point at the account's projects,
+    /// labels and tasks, labels by name, and none of it means anything to whoever signs in next. Where the
     /// window sat and how its panels were sized belong to the machine, so they stay.
     /// </remarks>
-    /// <returns>This state with the selection and every fold cleared</returns>
-    public ViewState WithoutAccount() => this with { SelectedKey = null, CollapsedKeys = [], CollapsedTasks = [] };
+    /// <returns>This state with the selection, every fold and every view's grouping cleared</returns>
+    public ViewState WithoutAccount() => this with { SelectedKey = null, CollapsedKeys = [], CollapsedTasks = [], GroupedViews = new Dictionary<string, string>() };
 
     /// <summary>
     /// Compares by what the state holds, not by which list instance holds it. A record compares a
@@ -203,7 +224,9 @@ public sealed record ViewState
            && WindowWidth == other.WindowWidth
            && WindowHeight == other.WindowHeight
            && Maximized == other.Maximized
-           && SameWidths(ColumnWidths, other.ColumnWidths)
+           && SameByName(ColumnWidths, other.ColumnWidths)
+           && SameByName(ShownColumns, other.ShownColumns)
+           && SameGroupings(GroupedViews, other.GroupedViews)
            && CollapsedKeys.Count == other.CollapsedKeys.Count
            && !CollapsedKeys.Except(other.CollapsedKeys, StringComparer.Ordinal).Any()
            && CollapsedTasks.Count == other.CollapsedTasks.Count
@@ -228,51 +251,84 @@ public sealed record ViewState
         // ids come out of a set as well, which has an order of its own and no promise about it.
         hash.Add(Unordered(CollapsedKeys));
         hash.Add(Unordered(CollapsedTasks));
-        hash.Add(UnorderedWidths(ColumnWidths));
+        hash.Add(UnorderedByName(ColumnWidths));
+        hash.Add(UnorderedByName(ShownColumns));
+        hash.Add(UnorderedGroupings(GroupedViews));
 
         return hash.ToHashCode();
     }
 
     /// <summary>
-    /// Column widths keyed by name however it's cased, which is how the file is read.
+    /// Something said of each column, keyed by name however it's cased, which is how the file is read.
     /// </summary>
     /// <remarks>
     /// Compared and hashed through this rather than as they come: a set built in code is
     /// case-sensitive and one read from the file isn't, and comparing through whichever the other
     /// side happened to be made a comparison that could answer differently each way round.
     /// </remarks>
-    /// <param name="widths">The widths as held</param>
-    /// <returns>The same widths, one per name</returns>
-    private static Dictionary<string, int> ByName(IReadOnlyDictionary<string, int> widths)
+    /// <typeparam name="T">What's said of each, a width or whether it's showing</typeparam>
+    /// <param name="columns">The columns as held</param>
+    /// <returns>The same, one per name</returns>
+    private static Dictionary<string, T> ByName<T>(IReadOnlyDictionary<string, T> columns)
     {
-        var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, width) in widths)
-            byName[name] = width;
+        var byName = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in columns) byName[name] = value;
 
         return byName;
     }
 
-    /// <summary>Whether two sets of column widths say the same, whatever case their names are in.</summary>
-    /// <param name="first">One set of widths</param>
+    /// <summary>Whether two sets of columns say the same, whatever case their names are in.</summary>
+    /// <typeparam name="T">What's said of each, a width or whether it's showing</typeparam>
+    /// <param name="first">One set</param>
     /// <param name="second">The other</param>
-    /// <returns>True when each names the same columns at the same widths</returns>
-    private static bool SameWidths(IReadOnlyDictionary<string, int> first, IReadOnlyDictionary<string, int> second)
+    /// <returns>True when each says the same of the same columns</returns>
+    private static bool SameByName<T>(IReadOnlyDictionary<string, T> first, IReadOnlyDictionary<string, T> second)
+        where T : IEquatable<T>
     {
         var a = ByName(first);
         var b = ByName(second);
 
-        return a.Count == b.Count && a.All(c => b.TryGetValue(c.Key, out var width) && width == c.Value);
+        return a.Count == b.Count && a.All(c => b.TryGetValue(c.Key, out var value) && value.Equals(c.Value));
     }
 
-    /// <summary>A hash of column widths that agrees with <see cref="SameWidths"/>.</summary>
-    /// <param name="widths">The widths to fold together</param>
-    /// <returns>The same answer for widths that compare the same</returns>
-    private static int UnorderedWidths(IReadOnlyDictionary<string, int> widths)
+    /// <summary>A hash of a set of columns that agrees with <see cref="SameByName{T}"/>.</summary>
+    /// <typeparam name="T">What's said of each, a width or whether it's showing</typeparam>
+    /// <param name="columns">The columns to fold together</param>
+    /// <returns>The same answer for sets that compare the same</returns>
+    private static int UnorderedByName<T>(IReadOnlyDictionary<string, T> columns)
     {
-        var byName = ByName(widths);
+        var byName = ByName(columns);
         var folded = byName.Count;
-        foreach (var (name, width) in byName)
-            folded ^= HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(name), width);
+        foreach (var (name, value) in byName)
+        {
+            folded ^= HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(name), value);
+        }
+
+        return folded;
+    }
+
+    /// <summary>Whether two sets of groupings name the same column for the same views.</summary>
+    /// <remarks>
+    /// The views are keys with ids and label names in them, so their case counts. The column names
+    /// don't, since the file is read however they're cased.
+    /// </remarks>
+    /// <param name="first">One set of groupings</param>
+    /// <param name="second">The other</param>
+    /// <returns>True when each groups the same views by the same columns</returns>
+    private static bool SameGroupings(IReadOnlyDictionary<string, string> first, IReadOnlyDictionary<string, string> second)
+        => first.Count == second.Count
+           && first.All(g => second.TryGetValue(g.Key, out var column) && string.Equals(column, g.Value, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A hash of groupings that agrees with <see cref="SameGroupings"/>.</summary>
+    /// <param name="groupings">The groupings to fold together</param>
+    /// <returns>The same answer for groupings that compare the same</returns>
+    private static int UnorderedGroupings(IReadOnlyDictionary<string, string> groupings)
+    {
+        var folded = groupings.Count;
+        foreach (var (view, column) in groupings)
+        {
+            folded ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(view), StringComparer.OrdinalIgnoreCase.GetHashCode(column));
+        }
 
         return folded;
     }

@@ -122,6 +122,22 @@ public sealed class SyncEngine
     /// <summary>The batch the writes being made now belong to, or null outside one.</summary>
     private string? _batch;
 
+    /// <summary>
+    /// What each <see cref="Undo"/> took back, most recent last, so <see cref="Redo"/> can do it
+    /// again. One entry per press, its steps in the order they were first done.
+    /// </summary>
+    /// <remarks>
+    /// Held in memory only, like the batches, and emptied by any new write: redoing a delete over
+    /// an edit made since would be doing something the user never did in that order.
+    /// </remarks>
+    private readonly List<List<RedoStep>> _redoStack = [];
+
+    /// <summary>
+    /// Set while the writes being made are an undo or a redo, or the sync's own, so they don't
+    /// empty <see cref="_redoStack"/> the way a write the user makes does.
+    /// </summary>
+    private bool _keepingRedo;
+
     /// <summary>Bumped whenever the cache is wiped, so an in-flight response can't repopulate it.</summary>
     private int _generation;
 
@@ -129,6 +145,11 @@ public sealed class SyncEngine
     private bool _awaitingToken;
 
     private sealed record UndoableWrite(string Type, string Id, string? PriorJson);
+
+    /// <summary>One write an undo took back, to be made again: the command it was and what it named.</summary>
+    /// <param name="Type">The command, such as <c>item_close</c> or <c>project_delete</c></param>
+    /// <param name="Id">What it acted on, under the id it has after the undo</param>
+    private sealed record RedoStep(string Type, string Id);
 
     /// <param name="log">
     /// Where to write down what went wrong, or null to write nothing down. Ids and counts only —
@@ -393,6 +414,15 @@ public sealed class SyncEngine
     }
 
     /// <summary>
+    /// Whether there's an undo to do again. Never while <see cref="AwaitingToken"/>, since redoing
+    /// is writing, and every write is refused then.
+    /// </summary>
+    public bool CanRedo
+    {
+        get { lock (_gate) return !_awaitingToken && _redoStack.Count > 0; }
+    }
+
+    /// <summary>
     /// True while the account is held without a token that works: the server turned the last one
     /// away, or Termyn has started over a cache with no token to sync it with.
     /// </summary>
@@ -422,6 +452,7 @@ public sealed class SyncEngine
             _undoStack.Clear();
             _undoable.Clear();
             _undoBatch.Clear();
+            _redoStack.Clear();
             _completed.Clear();
 
             var unreadable = 0;
@@ -847,8 +878,13 @@ public sealed class SyncEngine
 
                 if (!recurring)
                 {
+                    // Dated now, as the server would, so it sorts and shows as just finished
+                    // until the server's own time arrives, offline for days if need be.
+                    var at = _clock.UtcNow.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
                     completed = existing.DeepClone().AsObject();
                     completed["checked"] = true;
+                    completed["completed_at"] = at;
                     upserts.Add(new StoredResource(ResourceType.Items, id, completed.ToJsonString()));
 
                     // In the priors the way a move keeps the sub-tasks it carries, so the close owns
@@ -862,6 +898,7 @@ public sealed class SyncEngine
 
                         var ticked = json.DeepClone().AsObject();
                         ticked["checked"] = true;
+                        ticked["completed_at"] = at;
 
                         priors.Add(json.DeepClone());
                         upserts.Add(new StoredResource(ResourceType.Items, child, ticked.ToJsonString()));
@@ -1037,6 +1074,10 @@ public sealed class SyncEngine
 
             id = Promoted(id);
 
+            // A new thing done, even when it writes nothing: a close that hasn't gone is dropped
+            // here without passing through Persist, which is where redo is otherwise let go.
+            ForgetRedo();
+
             if (LastClose(id) is { } last)
             {
                 ForgetUndoable(last.Uuid);
@@ -1104,6 +1145,7 @@ public sealed class SyncEngine
         {
             reopened = existing.DeepClone().AsObject();
             reopened["checked"] = false;
+            reopened.Remove("completed_at");
             upserts = [new StoredResource(ResourceType.Items, id, reopened.ToJsonString())];
         }
 
@@ -1194,6 +1236,10 @@ public sealed class SyncEngine
     /// <remarks>
     /// Built once for a batch of deletes rather than for each of them: built for each, deleting
     /// the whole account read it once per task.
+    ///
+    /// The two ids are read straight from each task's JSON, the way the projection reads them,
+    /// rather than projecting every task to get at them. After an undo or a sync none of them are
+    /// projected yet, and projecting the whole account cost a third of deleting it.
     /// </remarks>
     private Dictionary<string, List<string>> ChildrenByParent()
     {
@@ -1207,9 +1253,9 @@ public sealed class SyncEngine
             list.Add(child);
         }
 
-        foreach (var item in Model.Items())
+        foreach (var json in Model.All(ResourceType.Items))
         {
-            Add(item.ParentId, item.Id);
+            Add(JsonRead.String(json, "parent_id"), JsonRead.String(json, "id") ?? string.Empty);
         }
 
         foreach (var (id, json) in _completed)
@@ -1983,6 +2029,28 @@ public sealed class SyncEngine
         }
     }
 
+    /// <summary>
+    /// The id Todoist itself knows a project by, for somewhere outside the app to find it.
+    /// </summary>
+    /// <remarks>
+    /// The same question as <see cref="ServerIdOf"/> asks of a task. A project made here goes by
+    /// the name we gave it until a sync brings back the server's, and Todoist has no page for that.
+    /// </remarks>
+    /// <param name="id">The project, by whatever name the caller is holding it under</param>
+    /// <returns>The server's id, or null when it hasn't one or nothing here holds the project</returns>
+    public string? ServerProjectIdOf(string id)
+    {
+        lock (_gate)
+        {
+            id = Promoted(id);
+
+            if (Model.Get(ResourceType.Projects, id) is null)
+                return null;
+
+            return _outbox.Exists(c => c.Type == "project_add" && c.TempId == id) ? null : id;
+        }
+    }
+
     /// <summary>A task with the siblings it is ordered among, or null when the model doesn't hold it.</summary>
     private (TaskItem Item, List<TaskItem> Siblings, int Index)? Placement(string id)
     {
@@ -2423,6 +2491,9 @@ public sealed class SyncEngine
     /// <returns>The ids under it, nearest first</returns>
     private static List<string> DescendantsOf(string id, Dictionary<string, List<string>> byParent)
     {
+        // Most tasks have nothing under them, and a batch delete asks once for each.
+        if (!byParent.ContainsKey(id)) return [];
+
         var seen = new HashSet<string>(StringComparer.Ordinal) { id };
         var found = new List<string>();
         var level = new List<string> { id };
@@ -2752,6 +2823,11 @@ public sealed class SyncEngine
                 ForgetRejectedToken(token);
             throw;
         }
+
+        // Called off while the answer was on its way back: the window going, or the account being
+        // let go of. The file is on Todoist, but nothing's posted, which is what calling it off asks
+        // for, and nothing lands on whatever account the engine is holding by the time this runs.
+        ct.ThrowIfCancellationRequested();
 
         lock (_gate)
         {
@@ -3093,7 +3169,8 @@ public sealed class SyncEngine
     /// </summary>
     /// <remarks>
     /// Writes made together, such as several tasks ticked off at once, are taken back together.
-    /// Within a batch, whatever can be reversed is, and the rest is consumed with it.
+    /// Within a batch, whatever can be reversed is, and the rest is consumed with it. What was taken
+    /// back can be done again with <see cref="Redo"/>, until the next write.
     /// </remarks>
     /// <returns><c>false</c> when there is nothing left to undo, or the task it applied to is gone</returns>
     public bool Undo()
@@ -3103,10 +3180,148 @@ public sealed class SyncEngine
             if (_awaitingToken)
                 return false;
 
-            // All of it or none, in one transaction, the way the batch it takes back was made.
+            // All of it or none, in one transaction, the way the batch it takes back was made. The
+            // reopens and remakes it queues are the undo's, not new writes, so redo survives them.
             var undone = false;
-            AllOrNothing(() => undone = UndoNewest());
+            AllOrNothing(() => KeepingRedo(() => undone = UndoNewest()));
             return undone;
+        }
+    }
+
+    /// <summary>
+    /// Does again what the most recent <see cref="Undo"/> took back: ticks off what it reopened and
+    /// deletes what it brought back, all of a batch at once.
+    /// </summary>
+    /// <remarks>
+    /// Made as the writes they were in the first place, so they go on the undo stack again, as one
+    /// press, and Ctrl+Z after a redo takes them back once more. A task deleted the first time and
+    /// made again by the undo is deleted under the id it has now, sub-tasks and all.
+    ///
+    /// What's no longer there to do it to — deleted on another device, say, or reopened and ticked
+    /// off by hand since — is passed over, and a press that finds nothing at all left to do goes on
+    /// to the one before it, the way an undo does.
+    /// </remarks>
+    /// <returns><c>false</c> when there is nothing left to redo</returns>
+    public bool Redo() => Redo(out _);
+
+    /// <summary>
+    /// Does again what the most recent <see cref="Undo"/> took back, saying what it ticked off.
+    /// </summary>
+    /// <param name="ticked">
+    /// The sub-tasks ticked off along with each task the redo ticked off here, by its id, as
+    /// <see cref="CompleteItems"/> gives them. Empty for a redo that only deleted
+    /// </param>
+    /// <returns><c>false</c> when there is nothing left to redo</returns>
+    /// <seealso cref="Redo()"/>
+    public bool Redo(out IReadOnlyDictionary<string, IReadOnlyList<string>> ticked)
+    {
+        var closed = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        ticked = closed;
+
+        lock (_gate)
+        {
+            if (_awaitingToken)
+                return false;
+
+            var redone = false;
+            AllOrNothing(() => KeepingRedo(() => AsOneUndo(() => redone = RedoNewest(closed))));
+            return redone;
+        }
+    }
+
+    /// <summary>Does again the newest press on the redo stack that still has something to do.</summary>
+    /// <remarks>Call it holding the gate.</remarks>
+    /// <param name="ticked">Where to note each task ticked off, with what went with it</param>
+    /// <returns>False when there was nothing left to redo</returns>
+    private bool RedoNewest(Dictionary<string, IReadOnlyList<string>> ticked)
+    {
+        while (_redoStack.Count > 0)
+        {
+            var steps = _redoStack[^1];
+            _redoStack.RemoveAt(_redoStack.Count - 1);
+
+            // Built once for the batch, as a batch of deletes builds it, and a task that went with
+            // a parent deleted before it isn't deleted again.
+            Dictionary<string, List<string>>? children = null;
+            var gone = new HashSet<string>(StringComparer.Ordinal);
+            var redone = false;
+
+            foreach (var step in steps)
+            {
+                var id = Promoted(step.Id);
+
+                switch (step.Type)
+                {
+                    // Checked here, since both would queue a command for a task that isn't held.
+                    case "item_close"
+                        when Model.Get(ResourceType.Items, id) is { } open && !Projections.ToTaskItem(open).Completed:
+                        if (CompleteItem(id) is { } under) ticked[id] = under;
+                        redone = true;
+                        break;
+
+                    case "item_delete" when !gone.Contains(id) && Model.Get(ResourceType.Items, id) is not null:
+                        gone.UnionWith(Delete(id, children ??= ChildrenByParent()));
+                        redone = true;
+                        break;
+
+                    case "project_delete" when Model.Get(ResourceType.Projects, id) is not null:
+                        DeleteProject(id);
+                        redone = true;
+                        break;
+
+                    case "section_delete" when Model.Get(ResourceType.Sections, id) is not null:
+                        DeleteSection(id);
+                        redone = true;
+                        break;
+
+                    case "label_delete" when Model.Get(ResourceType.Labels, id) is not null:
+                        DeleteLabel(id);
+                        redone = true;
+                        break;
+                }
+            }
+
+            if (redone) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Lets go of what there was to redo, for something new the user has done. Not for an undo's
+    /// own writes, a redo's, or the sync's, which <see cref="KeepingRedo"/> marks.
+    /// </summary>
+    /// <remarks>
+    /// A new thing done is a new course, and what was undone before it isn't on it any more.
+    /// <see cref="Persist"/> calls it for every write it takes; anything else the user does that
+    /// changes the account without passing through there has to call it too.
+    /// </remarks>
+    private void ForgetRedo()
+    {
+        if (!_keepingRedo) _redoStack.Clear();
+    }
+
+    /// <summary>
+    /// Makes writes that leave the redo stack as it is: an undo's, a redo's, or the sync's own.
+    /// </summary>
+    /// <remarks>Call it holding the gate. Nested, the outer one decides.</remarks>
+    /// <param name="writes">The writes to make</param>
+    private void KeepingRedo(Action writes)
+    {
+        if (_keepingRedo)
+        {
+            writes();
+            return;
+        }
+
+        _keepingRedo = true;
+        try
+        {
+            writes();
+        }
+        finally
+        {
+            _keepingRedo = false;
         }
     }
 
@@ -3124,6 +3339,7 @@ public sealed class SyncEngine
             var batch = BatchOf(_undoStack[^1]);
             var undone = false;
             var barred = false;
+            var steps = new List<RedoStep>();
 
             // Newest first, the order the same writes made one at a time would be undone in.
             while (_undoStack.Count > 0 && BatchOf(_undoStack[^1]) == batch)
@@ -3136,7 +3352,7 @@ public sealed class SyncEngine
                 _undoable.Remove(uuid, out var record);
                 _undoBatch.Remove(uuid);
 
-                switch (UndoOne(uuid, record))
+                switch (UndoOne(uuid, record, steps))
                 {
                     case Reversal.Undone:
                         undone = true;
@@ -3148,7 +3364,13 @@ public sealed class SyncEngine
                 }
             }
 
-            if (undone) return true;
+            if (undone)
+            {
+                // Taken back newest first, so done again the other way round: the order they went.
+                steps.Reverse();
+                _redoStack.Add(steps);
+                return true;
+            }
 
             // A destructive write we can't reverse. Consume it and stop, rather than reaching
             // past it and silently undoing something the user wasn't thinking about.
@@ -3176,15 +3398,27 @@ public sealed class SyncEngine
     /// </summary>
     /// <param name="uuid">The write's command</param>
     /// <param name="record">What the write recorded, or null when nothing was remembered of it</param>
+    /// <param name="steps">Where to note what a redo would do again, when it's taken back</param>
     /// <returns>What came of it</returns>
-    private Reversal UndoOne(string uuid, UndoableWrite? record)
+    private Reversal UndoOne(string uuid, UndoableWrite? record, List<RedoStep> steps)
     {
         // Its undo entry has already been taken off the stack, so the close itself is all that's
         // left to deal with.
-        if (record?.Type == "item_close") return TakeBack(uuid, record) ? Reversal.Undone : Reversal.Gone;
+        if (record?.Type == "item_close")
+        {
+            if (!TakeBack(uuid, record)) return Reversal.Gone;
+
+            steps.Add(new RedoStep("item_close", Promoted(record.Id)));
+            return Reversal.Undone;
+        }
 
         if (QueuedCommand(uuid) is { InFlight: false } queued)
         {
+            // Read off the command rather than the record, whose id is the command's own for a
+            // barrier: what a redo deletes or ticks off is what the command named.
+            if (ParseArgs(queued)["id"] is JsonValue target)
+                steps.Add(new RedoStep(queued.Type, Promoted(target.ToString())));
+
             RevertLocked(queued);
             return Reversal.Undone;
         }
@@ -3200,12 +3434,16 @@ public sealed class SyncEngine
             var fields = ItemFields.ForRecreate(prior);
             if (fields["content"] is null) return Reversal.Gone;
 
+            var copy = AddItem(fields);
             var made = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                [JsonRead.String(prior, "id") ?? record.Id] = AddItem(fields),
+                [JsonRead.String(prior, "id") ?? record.Id] = copy,
             };
 
             Remake(entries.Skip(1).Select(e => e["resource"] as JsonObject).OfType<JsonObject>(), made);
+
+            // The copy is what a redo deletes, and its sub-tasks go with it as they went before.
+            steps.Add(new RedoStep("item_delete", copy));
             return Reversal.Undone;
         }
 
@@ -3851,6 +4089,16 @@ public sealed class SyncEngine
                 if (_undoable[uuid].Id == temp)
                     _undoable[uuid] = _undoable[uuid] with { Id = real };
             }
+
+            // Redo's too, and for the same reason: a task an undo made again is named by the
+            // server later, and the name it was made under is only remembered for so long. Each
+            // press is swapped for a copy rather than changed where it stands, so a batch that's
+            // taken back puts the one it copied back as it was.
+            for (var i = 0; i < _redoStack.Count; i++)
+            {
+                if (_redoStack[i].Any(step => step.Id == temp))
+                    _redoStack[i] = _redoStack[i].Select(step => step.Id == temp ? step with { Id = real } : step).ToList();
+            }
         }
     }
 
@@ -4024,8 +4272,9 @@ public sealed class SyncEngine
         foreach (var reorder in reordered)
         {
             var args = ParseArgs(reorder);
+            // The sync sending a write again, not the user making one: redo stays as it was.
             if (NestedIds(args).Any(unmoved.Contains))
-                Persist(reorder.Type, args, null, reorder.PriorJson, [], []);
+                KeepingRedo(() => Persist(reorder.Type, args, null, reorder.PriorJson, [], []));
         }
     }
 
@@ -4663,6 +4912,7 @@ public sealed class SyncEngine
         _undoStack.Clear();
         _undoable.Clear();
         _undoBatch.Clear();
+        _redoStack.Clear();
         _completed.Clear();
         _store.Purge();
 
@@ -4886,6 +5136,7 @@ public sealed class SyncEngine
         var undoStack = _undoStack.ToList();
         var undoable = _undoable.ToList();
         var undoBatch = _undoBatch.ToList();
+        var redoStack = _redoStack.ToList();
         var completed = _completed.ToList();
 
         bool queued;
@@ -4916,6 +5167,7 @@ public sealed class SyncEngine
             Restore(_undoStack, undoStack);
             Restore(_undoable, undoable);
             Restore(_undoBatch, undoBatch);
+            Restore(_redoStack, redoStack);
             Restore(_completed, completed);
             throw;
         }
@@ -5008,6 +5260,9 @@ public sealed class SyncEngine
 
         _store.ApplyLocalWrite(cmd, upserts, deletes);
         _outbox.Add(cmd);
+
+        // Only once it's stored, so a write the store refuses leaves redo as it found it.
+        ForgetRedo();
 
         // Every write the engine takes passes through here, which is what makes this the one place
         // that has to say so. Not the outbox being loaded from the store on the way up — that is

@@ -307,6 +307,95 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_view_ungrouped_stays_ungrouped_after_a_restart()
+    {
+        // Saved over a file that already groups both views, by a store that read it, as the app
+        // does from one start to the next.
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"project:p":"Priority","label:Phone":"Due"},"unknownKey":1}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { GroupedViews = new Dictionary<string, string> { ["project:p"] = "Priority" } } });
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["project:p"] = "Priority" },
+            new SettingsStore(Config).Load().View.GroupedViews);
+
+        // Merging is still what everything else in the view gets.
+        Assert.Contains("\"unknownKey\"", File.ReadAllText(Config), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Signing_out_takes_every_grouping_out_of_the_file()
+    {
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"project:p":"Priority"}}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View.WithoutAccount() });
+
+        Assert.Empty(new SettingsStore(Config).Load().View.GroupedViews);
+    }
+
+    [Fact]
+    public void Each_views_grouping_comes_back_after_a_restart()
+    {
+        var store = new SettingsStore(Config);
+        store.Save(new AppSettings
+        {
+            View = new ViewState { GroupedViews = new Dictionary<string, string> { ["project:p"] = "Priority", ["label:Phone"] = "Due" } },
+        });
+
+        Assert.Contains("\"groupedViews\"", File.ReadAllText(Config), StringComparison.Ordinal);
+        Assert.Equal(
+            new Dictionary<string, string> { ["project:p"] = "Priority", ["label:Phone"] = "Due" },
+            new SettingsStore(Config).Load().View.GroupedViews);
+    }
+
+    [Fact]
+    public void A_grouping_that_is_not_a_name_is_left_out_and_the_rest_kept()
+    {
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"project:p":"Labels","project:q":3,"project:r":"","project:s":null}}}""");
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["project:p"] = "Labels" },
+            new SettingsStore(Config).Load().View.GroupedViews);
+    }
+
+    [Fact]
+    public void Views_are_matched_exactly_so_labels_differing_by_case_keep_their_own()
+    {
+        File.WriteAllText(Config, """{"view":{"groupedViews":{"label:home":"Priority","label:Home":"Due"}}}""");
+
+        var grouped = new SettingsStore(Config).Load().View.GroupedViews;
+
+        Assert.Equal("Priority", grouped["label:home"]);
+        Assert.Equal("Due", grouped["label:Home"]);
+    }
+
+    [Fact]
+    public void Groupings_count_towards_a_changed_view_whatever_order_they_are_in()
+    {
+        var one = new ViewState { GroupedViews = new Dictionary<string, string> { ["a"] = "Priority", ["b"] = "Due" } };
+        var same = new ViewState { GroupedViews = new Dictionary<string, string> { ["b"] = "due", ["a"] = "Priority" } };
+        var other = new ViewState { GroupedViews = new Dictionary<string, string> { ["a"] = "Labels", ["b"] = "Due" } };
+
+        Assert.Equal(one, same);
+        Assert.Equal(one.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(one, other);
+        Assert.NotEqual(new ViewState(), one);
+    }
+
+    [Fact]
+    public void Signing_out_forgets_each_views_grouping()
+    {
+        // The views are the account's projects and labels, which mean nothing to the next one.
+        var view = new ViewState { GroupedViews = new Dictionary<string, string> { ["project:p"] = "Priority" } };
+
+        Assert.Empty(view.WithoutAccount().GroupedViews);
+    }
+
+    [Fact]
     public void The_description_panel_starts_closed()
     {
         // One more thing on screen for someone who doesn't use descriptions, so it is asked for
@@ -810,6 +899,75 @@ public class SettingsStoreTests : IDisposable
 
         Assert.True(File.Exists(nested));
     }
+
+    // ---- Which columns show ------------------------------------------------------------------------
+
+    [Fact]
+    public void A_file_from_before_columns_could_be_chosen_says_nothing_about_them()
+    {
+        File.WriteAllText(Config, """{ "schemaVersion": 1, "view": { "columnWidths": { "Content": 300 } } }""");
+
+        Assert.Empty(new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
+    public void Which_columns_show_comes_back_from_the_file()
+    {
+        var store = new SettingsStore(Config);
+        store.Save(new AppSettings { View = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = true, ["Labels"] = false } } });
+
+        Assert.Equal(
+            new Dictionary<string, bool> { ["Section"] = true, ["Labels"] = false },
+            new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
+    public void A_shown_column_that_isn_t_a_yes_or_a_no_is_left_out()
+    {
+        File.WriteAllText(Config, """{ "schemaVersion": 1, "view": { "shownColumns": { "Section": "yes", "Due": 1, "Created": true } } }""");
+
+        Assert.Equal(new KeyValuePair<string, bool>("Created", true), Assert.Single(new SettingsStore(Config).Load().View.ShownColumns));
+    }
+
+    [Fact]
+    public void A_width_taken_out_of_the_widths_stays_out_after_a_restart()
+    {
+        // Resetting the columns forgets a hidden column's width. Merged into the file, the old one
+        // would come back on the next start.
+        File.WriteAllText(Config, """{"view":{"columnWidths":{"Content":300,"Section":140},"unknownKey":1}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { ColumnWidths = new Dictionary<string, int> { ["Content"] = 320 } } });
+
+        Assert.Equal(new Dictionary<string, int> { ["Content"] = 320 }, new SettingsStore(Config).Load().View.ColumnWidths);
+        Assert.Contains("\"unknownKey\"", File.ReadAllText(Config), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_shown_column_from_a_later_version_stays_in_the_file()
+    {
+        // This version saves only the columns it knows of, so one a later version added is kept
+        // because the shown columns are merged into the file rather than written whole.
+        File.WriteAllText(Config, """{"view":{"shownColumns":{"Assignee":true,"Section":false}}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+
+        store.Save(loaded with { View = loaded.View with { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } } });
+
+        Assert.Equal(
+            new Dictionary<string, bool> { ["Assignee"] = true, ["Section"] = true },
+            new SettingsStore(Config).Load().View.ShownColumns);
+    }
+
+    [Fact]
+    public void Signing_out_keeps_the_columns()
+    {
+        // How somebody likes the list laid out belongs to the machine, not the account.
+        var view = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } };
+
+        Assert.Equal(view.ShownColumns, view.WithoutAccount().ShownColumns);
+    }
 }
 
 public class AppSettingsTests
@@ -864,6 +1022,22 @@ public class AppSettingsTests
         Assert.True(made.Equals(read));
         Assert.True(read.Equals(made));
         Assert.Equal(made.GetHashCode(), read.GetHashCode());
+    }
+
+    [Fact]
+    public void View_states_differing_only_in_a_column_shown_are_different()
+    {
+        var shown = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = true } };
+        var hidden = new ViewState { ShownColumns = new Dictionary<string, bool> { ["Section"] = false } };
+        var read = new ViewState
+        {
+            ShownColumns = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { ["section"] = true },
+        };
+
+        Assert.NotEqual(shown, hidden);
+        Assert.True(shown.Equals(read));
+        Assert.True(read.Equals(shown));
+        Assert.Equal(shown.GetHashCode(), read.GetHashCode());
     }
 
     [Fact]

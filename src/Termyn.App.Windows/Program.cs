@@ -24,6 +24,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        PerfTrace.Mark("main");
+
         // First of all, so nothing from here on can end the process without a line in the log. Before
         // any window, too: the framework only takes the mode while none exists.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -135,7 +137,7 @@ internal static class Program
         // in which case handing over to that one is right.
         var waited = Restart.Replacing(args) is not { } replacing || Restart.WaitFor(replacing, Restart.Patience);
 
-        using var instance = new WindowsSingleInstance();
+        using var instance = new WindowsSingleInstance(Profile.InstanceScope());
         if (!instance.TryAcquire())
         {
             // Two processes would share one cache and outbox, and the second would fail to take the
@@ -144,9 +146,7 @@ internal static class Program
             return false;
         }
 
-        IAppPaths paths = new WindowsAppPaths();
-        var settingsStore = new SettingsStore(paths);
-        var settings = settingsStore.Load();
+        IAppPaths paths = Profile.Folder is { } profile ? new WindowsAppPaths(profile) : new WindowsAppPaths();
 
         // Early, so anything that goes wrong from here on has somewhere to go. Nothing of the
         // account's is ever written to it — see ILog.
@@ -155,10 +155,6 @@ internal static class Program
         log.Info($"Termyn {AppVersion.Tag} starting on {Environment.OSVersion.VersionString}, .NET {Environment.Version}.");
         if (!waited)
             log.Warn("Restarted, but the copy before was still running after the wait. Started anyway.");
-
-        // Before any window exists, which is the only time the framework will take it.
-        Theme.ApplyToFramework(settings.Theme);
-        ApplicationConfiguration.Initialize();
 
         // Deliberately no MaxResponseContentBufferSize: it only applies to responses HttpClient
         // buffers for you, and every call here reads the stream itself, so setting it would have
@@ -171,19 +167,38 @@ internal static class Program
         ITodoistApi api = new TodoistApiClient(http);
         ISecretStore secrets = new DpapiSecretStore(paths, log);
 
+        // Started as soon as there's all it needs, and left to run while the settings are read, the
+        // framework's set up and the window's pieces are made. The cache is the slowest part of a
+        // start, and nothing needs it until the presenter does.
+        var loading = StartLoading(paths, api, secrets, log);
+
+        var settingsStore = new SettingsStore(paths);
+        var settings = settingsStore.Load();
+
         // The same HttpClient as the API: one connection pool, one place to configure.
         // The Todoist token rides on each request rather than on the client, so nothing of the
         // account's goes to GitHub with this.
         var updates = new GitHubReleaseCheck(http);
 
-        var launch = new Launch(paths, settingsStore, api, secrets, instance, updates, log);
+        IAutoStartService autoStart = Profile.Folder is null ? new WindowsAutoStart() : new DetachedAutoStart();
+        if (Profile.Folder is { } profiled) log.Info($"Running over the profile in {profiled}.");
+
+        var launch = new Launch(paths, settingsStore, api, secrets, instance, updates, autoStart, log);
+
+        // Before any window exists, which is the only time the framework will take it.
+        Theme.ApplyToFramework(settings.Theme);
+        ApplicationConfiguration.Initialize();
+        PerfTrace.Mark("framework");
 
         // Signing out comes back round to the token dialog in this same process. Starting a fresh
         // one instead would race this one for the single-instance lock, and lose: it would hand
         // itself to a window that was already on its way out.
         SessionEnd end;
-        while ((end = RunSession(launch, settings, tray, quickAdd)) == SessionEnd.SignedOut)
+        while ((end = RunSession(launch, settings, tray, quickAdd, loading)) == SessionEnd.SignedOut)
         {
+            // The next session loads the cache for itself, now the last one has emptied it.
+            loading = null;
+
             // Only the launch itself was asked to start in the tray or with quick-add open. The
             // settings are read again because the window that just closed has written to them —
             // and forgotten again here, since that write can fail, and a file that still names the
@@ -217,7 +232,46 @@ internal static class Program
         ISecretStore Secrets,
         WindowsSingleInstance Instance,
         GitHubReleaseCheck Updates,
+        IAutoStartService AutoStart,
         ILog Log);
+
+    /// <summary>The cache, opened and read into the engine.</summary>
+    private sealed record Loaded(SqliteSnapshotStore Store, SyncEngine Engine);
+
+    /// <summary>
+    /// Opens the cache and reads it into an engine on another thread, so a start can get on with
+    /// the rest meanwhile.
+    /// </summary>
+    /// <remarks>
+    /// The tasks are projected there too. The first publish reads every one of them, and parsing
+    /// five thousand from their JSON is the best part of 40 ms; the engine keeps what it parsed, so
+    /// the publish finds them done.
+    /// </remarks>
+    /// <param name="paths">Where the cache is</param>
+    /// <param name="api">What the engine syncs through</param>
+    /// <param name="secrets">Where the token is kept</param>
+    /// <param name="log">Where the engine writes what goes wrong</param>
+    /// <returns>The store and the engine, once they're ready</returns>
+    private static Task<Loaded> StartLoading(IAppPaths paths, ITodoistApi api, ISecretStore secrets, ILog log)
+        => Task.Run(() =>
+        {
+            var store = new SqliteSnapshotStore(Path.Combine(paths.CacheDirectory, "cache.db"));
+            PerfTrace.Mark("bg-open");
+            try
+            {
+                var engine = new SyncEngine(api, store, secrets, log: log);
+                engine.Load();
+                PerfTrace.Mark("bg-load");
+                _ = engine.Snapshot();
+                PerfTrace.Mark("bg-projected");
+                return new Loaded(store, engine);
+            }
+            catch
+            {
+                store.Dispose();
+                throw;
+            }
+        });
 
     /// <summary>
     /// Runs one signed-in stretch: asks for a token if there isn't one, then shows the window until
@@ -227,18 +281,27 @@ internal static class Program
     /// <param name="settings">The settings to start this session with</param>
     /// <param name="tray">Start with no window on screen</param>
     /// <param name="quickAdd">Open the quick-add box straight away</param>
+    /// <param name="loading">The cache, when the launch has started loading it already</param>
     /// <returns>Why the window closed</returns>
-    private static SessionEnd RunSession(Launch launch, AppSettings settings, bool tray, bool quickAdd)
+    private static SessionEnd RunSession(Launch launch, AppSettings settings, bool tray, bool quickAdd, Task<Loaded>? loading)
     {
-        var (paths, settingsStore, api, secrets, instance, updates, log) = launch;
+        var (paths, settingsStore, api, secrets, instance, updates, autoStart, log) = launch;
+        loading ??= StartLoading(paths, api, secrets, log);
 
         var auth = new AuthPresenter(api, secrets);
 
-        var store = new SqliteSnapshotStore(Path.Combine(paths.CacheDirectory, "cache.db"));
-        using var storeHeld = new Held(store);
+        // Made while the cache loads, since neither needs it. The tray's menu is the first of the
+        // app's, and bringing menus up at all is most of what that costs.
+        using var hotkey = new WindowsGlobalHotkey();
 
-        var engine = new SyncEngine(api, store, secrets, log: log);
-        engine.Load();
+        // Not shown yet: the window puts it in the tray once it is up, so drawing the icon isn't on
+        // the path to the first paint.
+        using var notifier = new TrayNotifier();
+        PerfTrace.Mark("tray");
+
+        var (store, engine) = loading.GetAwaiter().GetResult();
+        using var storeHeld = new Held(store);
+        PerfTrace.Mark("cache");
 
         // After the load rather than before it: a damaged page is often only found by reading it,
         // and the store rebuilds itself there too.
@@ -256,6 +319,10 @@ internal static class Program
             if (tokenForm.ShowDialog() != DialogResult.OK)
                 return SessionEnd.Closed;
         }
+
+        // Once there's an account, so a first run that's cancelled at the token leaves no settings
+        // behind, and the next start still takes the installer's launch-at-login as the user's.
+        settings = StartupReconciliation.OnLaunch(settingsStore, settings, autoStart);
 
         // Swept on the way up rather than only after a download: an app left closed for a month
         // should not open holding a month-old cache it never got the chance to tidy.
@@ -298,20 +365,12 @@ internal static class Program
             history: history,
             log: log);
         var scheduler = new SyncScheduler(presenter.SyncAsync, settings.Cadence);
+        PerfTrace.Mark("presenter");
 
         // Said once, here, rather than at every place a write is made. The engine queues all of
         // them through one method and tells us from there, so a new kind of write cannot be added
         // without the loop hearing about it — which is what a comment managed for a while.
         engine.Queued += scheduler.NotifyWrite;
-
-        var autoStart = new WindowsAutoStart();
-        settings = StartupReconciliation.OnLaunch(settingsStore, settings, autoStart);
-
-        using var hotkey = new WindowsGlobalHotkey();
-
-        // Not shown yet: the window puts it in the tray once it is up, so drawing the icon isn't on
-        // the path to the first paint.
-        using var notifier = new TrayNotifier();
 
         var shell = new Shell(paths, settingsStore, settings, hotkey, autoStart, notifier, instance, updates, log, tray, quickAdd, store.Rebuilt, auth);
 
@@ -321,6 +380,7 @@ internal static class Program
         try
         {
             using var form = new MainForm(presenter, scheduler, shell);
+            PerfTrace.Mark("form");
             Application.Run(form);
             signedOut = form.SignedOut;
             switchTo = form.SwitchTo;

@@ -26,6 +26,20 @@ public class MarkdownViewTests
         return view;
     }
 
+    [WinFormsFact]
+    public void Redrawing_a_hidden_box_leaves_it_hidden()
+    {
+        // The editor's twin: drawing's switched off around a rebuild in the same way, and turning
+        // it back on would show the rendering behind the markdown while it's being written.
+        using var view = Render("First");
+        view.Visible = false;
+
+        view.Markdown = "**Second**";
+
+        Assert.False(view.Visible);
+        Assert.False(MarkdownEditorTests.HasVisibleStyle(view), "the rebuild put the hidden box's window back on screen");
+    }
+
     /// <summary>
     /// The font a run of the rendered text is drawn in.
     /// </summary>

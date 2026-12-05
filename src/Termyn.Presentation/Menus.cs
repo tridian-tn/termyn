@@ -12,11 +12,16 @@ namespace Termyn.Presentation;
 /// </param>
 /// <param name="SeparatorBefore">Opens a new group, so related entries read together.</param>
 /// <param name="Children">The entries beneath a heading.</param>
+/// <param name="Label">
+/// What an entry that runs a command says, where one menu words it differently from the rest: a
+/// header's "Stop grouping" is the View menu's None. Null for the command's own label
+/// </param>
 public sealed record MenuEntry(
     AppCommand Command,
     string? Heading = null,
     bool SeparatorBefore = false,
-    IReadOnlyList<MenuEntry>? Children = null)
+    IReadOnlyList<MenuEntry>? Children = null,
+    string? Label = null)
 {
     /// <summary>A heading with entries under it, which does nothing itself.</summary>
     public static MenuEntry Group(string heading, params MenuEntry[] children)
@@ -93,6 +98,69 @@ public static class Menus
     /// <summary>The right-click menu on a task.</summary>
     public static IReadOnlyList<MenuEntry> TaskContext => TaskEntries;
 
+    /// <summary>
+    /// What can be done to a sidebar row. The Organise menu and the sidebar's right-click menu are
+    /// this same list.
+    /// </summary>
+    private static readonly MenuEntry[] SelectionEntries =
+    [
+        MenuEntry.Of(AppCommand.RenameSelection),
+        MenuEntry.Of(AppCommand.DeleteSelection),
+        MenuEntry.AfterRule(AppCommand.ToggleFavourite),
+
+        // Their own group. Moving a project is a rare and deliberate thing, and it has no business
+        // sitting next to the entry that renames one.
+        MenuEntry.AfterRule(AppCommand.MoveSelectionUp),
+        MenuEntry.Of(AppCommand.MoveSelectionDown),
+
+        // Out of the app rather than a change to the row, ruled off as the task's own is.
+        MenuEntry.AfterRule(AppCommand.ShowSelectionInTodoist),
+    ];
+
+    /// <summary>The right-click menu on a sidebar row.</summary>
+    public static IReadOnlyList<MenuEntry> SidebarContext => SelectionEntries;
+
+    /// <summary>
+    /// Every column with a tick for the ones showing, then the way back to how they started. The
+    /// View menu's Columns and the bottom of a header's right-click menu are this same list.
+    /// </summary>
+    /// <remarks>
+    /// Each is listed by its name alone, as Directory Opus lists its own. The palette names them as
+    /// columns, since it has no heading over them to say so.
+    /// </remarks>
+    private static readonly MenuEntry[] ColumnEntries =
+    [
+        .. OutlineColumns.All.Select(c => new MenuEntry(Presentation.Commands.ShowCommandFor(c), Label: Presentation.Commands.ColumnName(c))),
+        MenuEntry.AfterRule(AppCommand.ResetColumns),
+    ];
+
+    /// <summary>
+    /// The right-click menu on a column's header: group by that column, stop grouping while the
+    /// view is grouped by any column, and which columns are showing.
+    /// </summary>
+    /// <remarks>
+    /// Laid out as Directory Opus lays out its own. The column's entry is ticked while the view is
+    /// grouped by it, and Stop grouping sits under it only while there's a grouping to stop. The
+    /// task's own column can't be grouped by, nor can Section, Created and Completed, nor the part
+    /// of the header past the last column, so their menus have no Group by entry. Stop grouping
+    /// is still there while the view is grouped.
+    /// </remarks>
+    /// <param name="column">The column whose header was clicked, or none for the header past the last one</param>
+    /// <param name="grouped">Whether the open view is grouped by a column</param>
+    /// <returns>The entries to show</returns>
+    public static IReadOnlyList<MenuEntry> HeaderContext(TaskColumn column, bool grouped)
+    {
+        var entries = new List<MenuEntry>();
+
+        if (Presentation.Commands.GroupCommandFor(column) is var command and not AppCommand.None) entries.Add(MenuEntry.Of(command));
+        if (grouped) entries.Add(new MenuEntry(AppCommand.GroupByNone, Label: Strings.CommandStopGrouping));
+
+        entries.Add(ColumnEntries[0] with { SeparatorBefore = true });
+        entries.AddRange(ColumnEntries.Skip(1));
+
+        return entries;
+    }
+
     /// <summary>The menu bar, in the order its headings are laid out.</summary>
     public static IReadOnlyList<MenuEntry> Bar { get; } =
     [
@@ -114,6 +182,7 @@ public static class Menus
         MenuEntry.Group(
             Strings.MenuEdit,
             MenuEntry.Of(AppCommand.Undo),
+            MenuEntry.Of(AppCommand.Redo),
             MenuEntry.AfterRule(AppCommand.Search),
             MenuEntry.Of(AppCommand.Palette)),
 
@@ -123,6 +192,19 @@ public static class Menus
             MenuEntry.Of(AppCommand.NextView),
             MenuEntry.AfterRule(AppCommand.ToggleCompleted),
             MenuEntry.Of(AppCommand.GroupBySection),
+
+            // Remembered for each view, and also on a right-click on a column's header.
+            MenuEntry.Group(
+                Strings.MenuGroupBy,
+                MenuEntry.Of(AppCommand.GroupByNone),
+                MenuEntry.AfterRule(AppCommand.GroupByPriority),
+                MenuEntry.Of(AppCommand.GroupByProject),
+                MenuEntry.Of(AppCommand.GroupByDue),
+                MenuEntry.Of(AppCommand.GroupByDeadline),
+                MenuEntry.Of(AppCommand.GroupByLabels)),
+
+            // Also on a right-click on a column's header, and here so the keyboard can reach them.
+            new MenuEntry(AppCommand.None, Strings.MenuColumns, Children: ColumnEntries),
             MenuEntry.AfterRule(AppCommand.ToggleDescription),
             MenuEntry.Of(AppCommand.ViewDescription),
             MenuEntry.Of(AppCommand.ViewComments),
@@ -147,17 +229,9 @@ public static class Menus
         // hasn't got.
         new MenuEntry(AppCommand.None, Strings.MenuTask, Children: TaskEntries),
 
-        // Everything the sidebar's own keys do, which had no home outside the sidebar before.
-        MenuEntry.Group(
-            Strings.MenuOrganise,
-            MenuEntry.Of(AppCommand.RenameSelection),
-            MenuEntry.Of(AppCommand.DeleteSelection),
-            MenuEntry.AfterRule(AppCommand.ToggleFavourite),
-
-            // Their own group at the end. Moving a project is a rare and deliberate thing, and it
-            // has no business sitting next to the entry that renames one.
-            MenuEntry.AfterRule(AppCommand.MoveSelectionUp),
-            MenuEntry.Of(AppCommand.MoveSelectionDown)),
+        // Everything the sidebar's own keys do, which had no home outside the sidebar before. The
+        // same entries its right-click menu shows, as the Task menu is the task's.
+        new MenuEntry(AppCommand.None, Strings.MenuOrganise, Children: SelectionEntries),
 
         MenuEntry.Group(
             Strings.MenuHelp,

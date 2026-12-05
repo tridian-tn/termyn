@@ -184,6 +184,14 @@
     <value>Show in Todoist</value>
     <comment>Opens the task's page on Todoist's website.</comment>
   </data>
+  <data name="CommandShowProjectInTodoist" xml:space="preserve">
+    <value>Show project in Todoist</value>
+    <comment>Opens the page of the project selected in the sidebar on Todoist's website. Also shown, greyed, over a sidebar row that has no page there.</comment>
+  </data>
+  <data name="CommandShowFilterInTodoist" xml:space="preserve">
+    <value>Show filter in Todoist</value>
+    <comment>Opens the page of the saved filter selected in the sidebar on Todoist's website.</comment>
+  </data>
   <data name="CommandDelete" xml:space="preserve">
     <value>Delete</value>
     <comment>Deletes the selected task.</comment>
@@ -319,6 +327,10 @@
     <value>Undo</value>
     <comment>Takes back the last change made in the app.</comment>
   </data>
+  <data name="CommandRedo" xml:space="preserve">
+    <value>Redo</value>
+    <comment>Does again what the last Undo took back.</comment>
+  </data>
   <data name="CommandSearch" xml:space="preserve">
     <value>Search…</value>
     <comment>Puts the cursor in the search box above the task list.</comment>
@@ -402,6 +414,10 @@
   <data name="SyncStatusOffline" xml:space="preserve">
     <value>Offline (showing cached)</value>
     <comment>In the status bar while Todoist can't be reached: the list is the copy kept on this computer, and changes wait to be sent.</comment>
+  </data>
+  <data name="SyncStatusRefused" xml:space="preserve">
+    <value>Refused by Todoist (showing cached)</value>
+    <comment>In the status bar while Todoist answers but won't sync, for a reason other than the token: the list is the copy kept on this computer, and changes wait to be sent.</comment>
   </data>
   <data name="SyncStatusPaused" xml:space="preserve">
     <value>Paused</value>
@@ -765,6 +781,10 @@
     <value>Downloads aren't available in this window.</value>
     <comment>Said on opening or saving a comment's file from a window that has nowhere to download it to.</comment>
   </data>
+  <data name="FileNotRemoved" xml:space="preserve">
+    <value>The file is still on the comment, as the comment can't be changed here now.</value>
+    <comment>Said when taking a file off a comment is turned down because what the comment is on can't be commented on now, such as while Todoist has turned the token away.</comment>
+  </data>
   <data name="UploadOutlivedComment" xml:space="preserve">
     <value>The file was taken off the comment, but Todoist couldn't be reached to delete the upload itself.</value>
     <comment>Said after removing a file from a comment while Todoist couldn't be reached: the comment no longer has it, but the uploaded copy is still on Todoist's servers.</comment>
@@ -858,6 +878,10 @@
   <data name="HistoryUndo" xml:space="preserve">
     <value>Took back the last change</value>
     <comment>Undo used.</comment>
+  </data>
+  <data name="HistoryRedo" xml:space="preserve">
+    <value>Made the change again</value>
+    <comment>Redo used: what the last Undo took back was done again.</comment>
   </data>
   <data name="HistoryMovedUp" xml:space="preserve">
     <value>Moved {0} up</value>
@@ -1056,5 +1080,141 @@
   <data name="DayHeadingTomorrow" xml:space="preserve">
     <value>Tomorrow</value>
     <comment>Names tomorrow in its heading, in place of the weekday, after the date: "27 Oct · Tomorrow".</comment>
+  </data>
+  <data name="MenuGroupBy" xml:space="preserve">
+    <value>Group b&amp;y column</value>
+    <comment>The View menu's submenu of columns to group the list by. The ampersand marks the menu's access key.</comment>
+  </data>
+  <data name="CommandGroupByNone" xml:space="preserve">
+    <value>None</value>
+    <comment>First in the View menu's Group by column submenu, ticked while the open view isn't grouped by a column. Section and day headings are separate and stay.</comment>
+  </data>
+  <data name="CommandStopGrouping" xml:space="preserve">
+    <value>Stop grouping</value>
+    <comment>In a column header's right-click menu while the view is grouped by a column. Takes the grouping off.</comment>
+  </data>
+  <data name="CommandGroupByPriority" xml:space="preserve">
+    <value>Group by priority</value>
+    <comment>Lays the open view out under a heading for each priority.</comment>
+  </data>
+  <data name="CommandGroupByProject" xml:space="preserve">
+    <value>Group by project</value>
+    <comment>Lays the open view out under a heading for each project.</comment>
+  </data>
+  <data name="CommandGroupByDue" xml:space="preserve">
+    <value>Group by due date</value>
+    <comment>Lays the open view out under a heading for each due date.</comment>
+  </data>
+  <data name="CommandGroupByDeadline" xml:space="preserve">
+    <value>Group by deadline</value>
+    <comment>Lays the open view out under a heading for each deadline.</comment>
+  </data>
+  <data name="CommandGroupByLabels" xml:space="preserve">
+    <value>Group by label</value>
+    <comment>Lays the open view out under a heading for each label. A task with several labels shows under each.</comment>
+  </data>
+  <data name="MenuColumns" xml:space="preserve">
+    <value>Colu&amp;mns</value>
+    <comment>The View menu's submenu of the task list's columns, each ticked while it's showing. The ampersand marks the menu's access key.</comment>
+  </data>
+  <data name="CommandColumnTask" xml:space="preserve">
+    <value>Task column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list. The task's own column, which can't be hidden, so it's always ticked and greyed.</comment>
+  </data>
+  <data name="CommandColumnPriority" xml:space="preserve">
+    <value>Priority column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnProject" xml:space="preserve">
+    <value>Project column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnSection" xml:space="preserve">
+    <value>Section column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnDue" xml:space="preserve">
+    <value>Due date column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnDeadline" xml:space="preserve">
+    <value>Deadline column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnLabels" xml:space="preserve">
+    <value>Labels column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list.</comment>
+  </data>
+  <data name="CommandColumnCreated" xml:space="preserve">
+    <value>Created column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list. The day the task was added.</comment>
+  </data>
+  <data name="CommandColumnCompleted" xml:space="preserve">
+    <value>Completed column</value>
+    <comment>In the command palette, ticked while the column is showing. Shows or hides the column in the task list. The day the task was ticked off.</comment>
+  </data>
+  <data name="CommandResetColumns" xml:space="preserve">
+    <value>Reset columns</value>
+    <comment>Puts the task list's columns back as they started: the usual ones showing, at their usual widths, with the task column fitted to the window.</comment>
+  </data>
+  <data name="ColumnNameTask" xml:space="preserve">
+    <value>Task</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing. The task's own column, which can't be hidden.</comment>
+  </data>
+  <data name="ColumnNamePriority" xml:space="preserve">
+    <value>Priority</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameProject" xml:space="preserve">
+    <value>Project</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameSection" xml:space="preserve">
+    <value>Section</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameDue" xml:space="preserve">
+    <value>Due date</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameDeadline" xml:space="preserve">
+    <value>Deadline</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameLabels" xml:space="preserve">
+    <value>Labels</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing.</comment>
+  </data>
+  <data name="ColumnNameCreated" xml:space="preserve">
+    <value>Created</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing. The day the task was added.</comment>
+  </data>
+  <data name="ColumnNameCompleted" xml:space="preserve">
+    <value>Completed</value>
+    <comment>In the View menu's Columns submenu and a column header's right-click menu, ticked while the column is showing. The day the task was ticked off.</comment>
+  </data>
+  <data name="GroupHeadingPriority" xml:space="preserve">
+    <value>Priority {0}</value>
+    <comment>Heads the tasks of one priority when the list is grouped by priority. {0} is Todoist's number, 1 the highest.</comment>
+  </data>
+  <data name="GroupHeadingNoProject" xml:space="preserve">
+    <value>No project</value>
+    <comment>Heads the tasks with no project when the list is grouped by project.</comment>
+  </data>
+  <data name="GroupHeadingNoDue" xml:space="preserve">
+    <value>No due date</value>
+    <comment>Heads the tasks with no due date when the list is grouped by due date.</comment>
+  </data>
+  <data name="GroupHeadingNoDeadline" xml:space="preserve">
+    <value>No deadline</value>
+    <comment>Heads the tasks with no deadline when the list is grouped by deadline.</comment>
+  </data>
+  <data name="GroupHeadingNoLabels" xml:space="preserve">
+    <value>No labels</value>
+    <comment>Heads the tasks with no labels when the list is grouped by label.</comment>
+  </data>
+  <data name="DayHeadingToday" xml:space="preserve">
+    <value>Today</value>
+    <comment>Names today in a date heading, in place of the weekday, after the date: "27 Oct · Today".</comment>
   </data>
 </root>

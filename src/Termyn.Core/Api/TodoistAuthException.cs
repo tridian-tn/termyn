@@ -1,9 +1,9 @@
 namespace Termyn.Core.Api;
 
 /// <summary>
-/// Raised when there's no token to go on with: Todoist rejected it (a 401, or a 403 from the
-/// account-wide sync and completed-tasks endpoints), none is stored, or the stored one can't be read
-/// just now. A 403 on a file or upload is about the file, and isn't this.
+/// Raised when there's no token to go on with: Todoist rejected it (a 401, or a 403 it tags as an
+/// auth failure), none is stored, or the stored one can't be read just now. Any other 403, like one
+/// on a file a collaborator uploaded, is about what the account may do, and isn't this.
 /// </summary>
 /// <remarks>
 /// Only a rejection puts the account on hold, which the engine sees to. <see cref="Unreachable"/>

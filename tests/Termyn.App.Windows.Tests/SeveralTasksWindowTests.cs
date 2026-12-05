@@ -46,6 +46,10 @@ public class SeveralTasksWindowTests
     {
         var window = TestWindow.Build(name, store, out _, out presenter);
         TestWindow.ShowOffScreen(window);
+
+        // The first sync waits for the window to be painted, and says it's synced when it's back. It
+        // runs here, so it can't land on top of what a test is reading off the status line.
+        Application.DoEvents();
         presenter.Select(ViewSelection.Of(SmartView.All));
 
         var outline = TestWindow.Find<OutlineView>(window);
@@ -67,6 +71,19 @@ public class SeveralTasksWindowTests
 
         window.Run(AppCommand.Undo);
         Assert.Equal(["Leave this one", "Ship it", "Something else"], presenter.Rows.Select(r => r.Content).Order());
+    }
+
+    [WinFormsFact]
+    public void Redo_after_the_undo_deletes_them_all_again()
+    {
+        using var window = Window("several-redo.json", out var presenter, "a", "b");
+
+        window.Run(AppCommand.Delete);
+        window.Run(AppCommand.Undo);
+        window.Run(AppCommand.Redo);
+
+        Assert.Equal(["c"], presenter.Rows.Select(r => r.Id));
+        Assert.False(presenter.CanRedo);
     }
 
     [WinFormsFact]

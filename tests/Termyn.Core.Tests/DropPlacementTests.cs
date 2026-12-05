@@ -371,6 +371,25 @@ public class DropPlacementTests
     }
 
     [Fact]
+    public async Task Sending_the_reorder_again_leaves_an_undo_there_to_redo()
+    {
+        // The reorder going back on the queue is the sync's doing, not a new write of the user's,
+        // so what they've just undone is still theirs to do again.
+        var api = new FakeApi { Next = Answering(move: false) };
+        var engine = NewEngine(ParentWithChildAndSiblingStore(), api);
+        Assert.True(Placed(engine, "c", "b", after: false));
+        engine.CompleteItem("b");
+        Assert.True(engine.Undo());
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["item_move", "item_reorder"], engine.Outbox.Select(c => c.Type));
+
+        Assert.True(engine.CanRedo);
+        Assert.True(engine.Redo());
+        Assert.True(Task(engine, "b").Completed);
+    }
+
+    [Fact]
     public async Task A_reorder_is_not_sent_again_for_a_move_that_has_been_given_up()
     {
         // That task isn't going anywhere, and its place has been put back.

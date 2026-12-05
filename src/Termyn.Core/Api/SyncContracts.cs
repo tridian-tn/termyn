@@ -40,7 +40,7 @@ public sealed record CompletedQuery(
 public sealed record CompletedPage(IReadOnlyList<ResourceChange> Items, string? NextCursor);
 
 /// <summary>What the token probe found out.</summary>
-/// <param name="Accepted">False when Todoist turned the token away (401/403)</param>
+/// <param name="Accepted">False when Todoist turned the token away: a 401, or a 403 tagged as an auth failure</param>
 /// <param name="UserId">
 /// The account the token belongs to, or null when it was turned away or the answer didn't say
 /// </param>

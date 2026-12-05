@@ -48,7 +48,13 @@ public sealed record SidebarNode(
     /// rather than the account's, and a dot beside them would be inventing something Todoist
     /// doesn't say. Resolved here so nothing drawing a row has to know what Todoist's names mean.
     /// </remarks>
-    Rgb? Colour = null)
+    Rgb? Colour = null,
+
+    /// <summary>
+    /// Whether the row is the account's Inbox project, which Todoist won't let be renamed or
+    /// deleted, and keeps at the top whatever its order says.
+    /// </summary>
+    bool IsInbox = false)
 {
     /// <summary>
     /// Whether the row sits in the dot column, and so starts where a dot would leave it.

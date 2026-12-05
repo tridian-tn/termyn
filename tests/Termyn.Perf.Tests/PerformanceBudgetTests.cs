@@ -220,26 +220,58 @@ public class PerformanceBudgetTests : IDisposable
         // One Ctrl+Z for the lot means the undo stack counts batches rather than writes. Counted by
         // a walk of the stack for every write, a batch of thousands was quadratic, and made with
         // the sync's lock held.
-        var best = TimeSpan.MaxValue;
-        for (var round = 0; round < 3; round++)
-        {
-            var store = new InMemorySnapshotStore();
-            ReferenceAccount.Seed(store);
-            var engine = new SyncEngine(new FakeApi(), store, new FakeSecrets(), new FixedClock(ReferenceAccount.Today));
-            engine.Load();
-            var ids = engine.Snapshot().Items.Select(i => i.Id).ToList();
+        //
+        // Timed by the thread's own processor time rather than the clock, so waiting for a core
+        // doesn't count. It's all computation, 50-60 ms of it alone.
+        //
+        // The same account each round, put back untimed in between. That leaves the undo stack
+        // as empty as a fresh one, though the redo stack holds the batch put back, and from the
+        // second round the delete clears it.
+        var store = new InMemorySnapshotStore();
+        ReferenceAccount.Seed(store);
+        var engine = new SyncEngine(new FakeApi(), store, new FakeSecrets(), new FixedClock(ReferenceAccount.Today));
+        engine.Load();
+        var ids = engine.Snapshot().Items.Select(i => i.Id).ToList();
 
-            var watch = Stopwatch.StartNew();
+        var best = TimeSpan.MaxValue;
+        var leastAllocated = long.MaxValue;
+        for (var round = 0; round < Rounds; round++)
+        {
+            Collected();
+
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            var cpuBefore = ThreadCpuTime.Now();
             engine.DeleteItems(ids);
-            watch.Stop();
+            var cpu = ThreadCpuTime.Now() - cpuBefore;
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
 
             Assert.Empty(engine.Snapshot().Items);
+            Assert.True(engine.Undo());
 
-            if (watch.Elapsed < best)
-                best = watch.Elapsed;
+            if (cpu < best) best = cpu;
+
+            leastAllocated = Math.Min(leastAllocated, allocated);
         }
 
-        Assert.True(best < InteractiveCeiling, $"deleting {ReferenceAccount.Tasks:N0} tasks together took {best.TotalMilliseconds:N0} ms");
+        Assert.True(best < InteractiveCeiling, $"deleting {ReferenceAccount.Tasks:N0} tasks together took {best.TotalMilliseconds:N0} ms of processor time");
+        Assert.True(
+            leastAllocated < DeleteAllAllocationCeiling,
+            $"deleting {ReferenceAccount.Tasks:N0} tasks together allocated {leastAllocated / 1_000_000.0:N1} MB");
+    }
+
+    /// <summary>
+    /// Clears away everything already dead before a timed round, so the round pays only for the
+    /// garbage it makes itself.
+    /// </summary>
+    /// <remarks>
+    /// Otherwise a round inherits the last one's undo and its own setup: a full collection or two
+    /// apiece, which on the whole account took longer than the delete did.
+    /// </remarks>
+    private static void Collected()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 
     [Fact]
@@ -283,6 +315,39 @@ public class PerformanceBudgetTests : IDisposable
     /// </remarks>
     private const int DiskBatch = 1_000;
 
+    /// <summary>
+    /// Rounds the batch delete and undo tests take, keeping the best. More than <see cref="Rounds"/>,
+    /// as the start-up test takes: these failed now and then with the whole suite running
+    /// alongside, and their budget isn't loosened for it. Each round is cheap, as the batch is put
+    /// back untimed rather than seeded again.
+    /// </summary>
+    private const int BatchRounds = 20;
+
+    /// <summary>
+    /// What deleting the whole reference account together may allocate, in bytes.
+    /// </summary>
+    /// <remarks>
+    /// Like <see cref="StartupAllocationCeiling"/>, a count rather than a time, so it holds on a
+    /// busy agent. Measured at 17.7 MB on 1 Dec 2026, the same in Debug and Release, so this is
+    /// about 10% above it. Raise it in a change that has good reason to cost more, and lower it in
+    /// one that makes the delete cheaper.
+    /// </remarks>
+    private const long DeleteAllAllocationCeiling = 19_500_000;
+
+    /// <summary>
+    /// What deleting <see cref="DiskBatch"/> tasks together on disk may allocate, in bytes.
+    /// </summary>
+    /// <remarks>
+    /// Measured at 7.2 MB on 1 Dec 2026, in Debug and Release. It's for the slow creep a busy
+    /// agent hides. A commit for each task is the time limit's to catch: that took 0.75 seconds,
+    /// and only about 0.9 MB more.
+    /// </remarks>
+    private const long DiskDeleteAllocationCeiling = 8_000_000;
+
+    /// <summary>What undoing that delete may allocate, in bytes.</summary>
+    /// <remarks>Measured at 8.6–8.7 MB on 1 Dec 2026, in Debug and Release.</remarks>
+    private const long DiskUndoAllocationCeiling = 9_600_000;
+
     [Fact]
     public void Deleting_a_thousand_tasks_together_on_disk_stays_interactive()
     {
@@ -295,20 +360,30 @@ public class PerformanceBudgetTests : IDisposable
         var batch = engine.Snapshot().Items.Select(i => i.Id).Take(DiskBatch).ToList();
 
         var best = TimeSpan.MaxValue;
-        for (var round = 0; round < Rounds; round++)
+        var leastAllocated = long.MaxValue;
+        for (var round = 0; round < BatchRounds; round++)
         {
+            Collected();
+
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             var watch = Stopwatch.StartNew();
             engine.DeleteItems(batch);
             watch.Stop();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
 
             Assert.Equal(ReferenceAccount.Tasks - DiskBatch, engine.Snapshot().Items.Count);
             Assert.True(engine.Undo());
 
             if (watch.Elapsed < best)
                 best = watch.Elapsed;
+
+            leastAllocated = Math.Min(leastAllocated, allocated);
         }
 
         Assert.True(best < InteractiveCeiling, $"deleting {DiskBatch:N0} tasks together on disk took {best.TotalMilliseconds:N0} ms");
+        Assert.True(
+            leastAllocated < DiskDeleteAllocationCeiling,
+            $"deleting {DiskBatch:N0} tasks together on disk allocated {leastAllocated / 1_000_000.0:N1} MB");
     }
 
     [Fact]
@@ -322,20 +397,29 @@ public class PerformanceBudgetTests : IDisposable
         var batch = engine.Snapshot().Items.Select(i => i.Id).Take(DiskBatch).ToList();
 
         var best = TimeSpan.MaxValue;
-        for (var round = 0; round < Rounds; round++)
+        var leastAllocated = long.MaxValue;
+        for (var round = 0; round < BatchRounds; round++)
         {
             engine.DeleteItems(batch);
+            Collected();
 
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             var watch = Stopwatch.StartNew();
             Assert.True(engine.Undo());
             watch.Stop();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
 
             if (watch.Elapsed < best)
                 best = watch.Elapsed;
+
+            leastAllocated = Math.Min(leastAllocated, allocated);
         }
 
         Assert.Equal(ReferenceAccount.Tasks, engine.Snapshot().Items.Count);
         Assert.True(best < InteractiveCeiling, $"undoing {DiskBatch:N0} tasks deleted together on disk took {best.TotalMilliseconds:N0} ms");
+        Assert.True(
+            leastAllocated < DiskUndoAllocationCeiling,
+            $"undoing {DiskBatch:N0} tasks deleted together on disk allocated {leastAllocated / 1_000_000.0:N1} MB");
     }
 
     /// <summary>

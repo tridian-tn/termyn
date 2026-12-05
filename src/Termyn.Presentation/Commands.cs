@@ -45,6 +45,7 @@ public enum AppCommand
     ToggleFavourite,
     MoveSelectionUp,
     MoveSelectionDown,
+    ShowSelectionInTodoist,
 
     // ---- Anywhere ----
     NewTask,
@@ -54,6 +55,22 @@ public enum AppCommand
     SyncNow,
     ToggleCompleted,
     GroupBySection,
+    GroupByNone,
+    GroupByPriority,
+    GroupByProject,
+    GroupByDue,
+    GroupByDeadline,
+    GroupByLabels,
+    ColumnTask,
+    ColumnPriority,
+    ColumnProject,
+    ColumnSection,
+    ColumnDue,
+    ColumnDeadline,
+    ColumnLabels,
+    ColumnCreated,
+    ColumnCompleted,
+    ResetColumns,
     History,
     SortDefault,
     ExpandAll,
@@ -66,6 +83,7 @@ public enum AppCommand
     ZoomOut,
     ZoomReset,
     Undo,
+    Redo,
     Search,
     Palette,
     PreviousView,
@@ -178,6 +196,13 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// <param name="GroupingBySection">Whether a project with sections is shown under a heading for each one</param>
 /// <param name="CanGroupBySection">Whether the open view is a project with sections, which that setting changes</param>
 /// <param name="CanWriteDescription">Whether the panel's description is one the account would take typing into</param>
+/// <param name="CanRedo">
+/// Whether there is an undo to do again. Last, rather than beside <paramref name="CanUndo"/>, so a
+/// context built in order keeps every other answer where it was
+/// </param>
+/// <param name="GroupedBy">The column the open view is grouped by, or none</param>
+/// <param name="Groupable">The columns the open view can be grouped by, or null for none of them</param>
+/// <param name="ShownColumns">The outline's columns that are showing, or null where there's no outline to ask</param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -198,7 +223,11 @@ public sealed record CommandContext(
     IReadOnlyList<TaskRow>? Tasks = null,
     bool GroupingBySection = false,
     bool CanGroupBySection = false,
-    bool CanWriteDescription = false)
+    bool CanWriteDescription = false,
+    bool CanRedo = false,
+    TaskColumn GroupedBy = TaskColumn.None,
+    IReadOnlyCollection<TaskColumn>? Groupable = null,
+    IReadOnlyCollection<TaskColumn>? ShownColumns = null)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -271,7 +300,7 @@ public static class Commands
 
     /// <summary>The commands that act on whichever row the sidebar is on.</summary>
     public static bool IsSelectionCommand(AppCommand command)
-        => command is >= AppCommand.RenameSelection and <= AppCommand.MoveSelectionDown;
+        => command is >= AppCommand.RenameSelection and <= AppCommand.ShowSelectionInTodoist;
 
     /// <summary>
     /// The task commands that can act on several tasks at once. Every other one needs a single task
@@ -315,12 +344,12 @@ public static class Commands
     /// away and the account is held read-only.
     /// </summary>
     /// <remarks>
-    /// Show in Todoist only opens a page, and Undo is greyed by its own rule, since the engine says
-    /// there's nothing to undo while it's waiting.
+    /// Show in Todoist only opens a page, for a task or a sidebar row alike, and Undo is greyed by
+    /// its own rule, since the engine says there's nothing to undo while it's waiting.
     /// </remarks>
     public static bool IsWrite(AppCommand command)
         => (IsTaskCommand(command) && command is not AppCommand.ShowInTodoist)
-           || IsSelectionCommand(command)
+           || (IsSelectionCommand(command) && command is not AppCommand.ShowSelectionInTodoist)
            || command is AppCommand.NewTask or AppCommand.NewProject or AppCommand.NewSection or AppCommand.QuickAdd;
 
     /// <summary>How a command should be shown, given what is currently selected.</summary>
@@ -419,6 +448,16 @@ public static class Commands
                 Structure(Strings.CommandMoveProjectDown, Strings.CommandMoveSectionDown),
                 context.SelectionCan.CanMoveDown),
 
+            // Named for the thing, like the entries above, so the palette can tell it from the
+            // task's own. A project or a saved filter, which are the rows with a page of their own;
+            // greyed and named for a project over anything else, and over a project that hasn't
+            // synced yet.
+            AppCommand.ShowSelectionInTodoist => new CommandState(
+                context.Selection?.Kind is SidebarKind.Filter
+                    ? Strings.CommandShowFilterInTodoist
+                    : Strings.CommandShowProjectInTodoist,
+                context.SelectionCan.CanShowInTodoist),
+
             // Greyed where the view has nothing to start a task with — Upcoming, All, a saved filter
             // — which Quick add, starting from nothing, is still there for.
             AppCommand.NewTask => new CommandState(Strings.CommandNewTask, context.NewTaskText is not null),
@@ -446,6 +485,34 @@ public static class Commands
                 Strings.CommandGroupBySection,
                 context.CanGroupBySection,
                 context.GroupingBySection),
+
+            // One of these is ticked for the open view, None when it isn't grouped by a column.
+            // Each column's is greyed where the view can't be grouped by it, Due in Upcoming say.
+            AppCommand.GroupByNone => new CommandState(
+                Strings.CommandGroupByNone,
+                context.Groupable is { Count: > 0 },
+                context.GroupedBy == TaskColumn.None),
+            AppCommand.GroupByPriority => GroupBy(Strings.CommandGroupByPriority, TaskColumn.Priority),
+            AppCommand.GroupByProject => GroupBy(Strings.CommandGroupByProject, TaskColumn.Project),
+            AppCommand.GroupByDue => GroupBy(Strings.CommandGroupByDue, TaskColumn.Due),
+            AppCommand.GroupByDeadline => GroupBy(Strings.CommandGroupByDeadline, TaskColumn.Deadline),
+            AppCommand.GroupByLabels => GroupBy(Strings.CommandGroupByLabels, TaskColumn.Labels),
+
+            // Ticked for each column that's showing. The task's own is always ticked and always
+            // greyed: it's listed so the menu names every column, but it can't be taken away.
+            AppCommand.ColumnTask => Column(Strings.CommandColumnTask, TaskColumn.Content),
+            AppCommand.ColumnPriority => Column(Strings.CommandColumnPriority, TaskColumn.Priority),
+            AppCommand.ColumnProject => Column(Strings.CommandColumnProject, TaskColumn.Project),
+            AppCommand.ColumnSection => Column(Strings.CommandColumnSection, TaskColumn.Section),
+            AppCommand.ColumnDue => Column(Strings.CommandColumnDue, TaskColumn.Due),
+            AppCommand.ColumnDeadline => Column(Strings.CommandColumnDeadline, TaskColumn.Deadline),
+            AppCommand.ColumnLabels => Column(Strings.CommandColumnLabels, TaskColumn.Labels),
+            AppCommand.ColumnCreated => Column(Strings.CommandColumnCreated, TaskColumn.Created),
+            AppCommand.ColumnCompleted => Column(Strings.CommandColumnCompleted, TaskColumn.Completed),
+
+            // Always offered while there's an outline. It puts the widths back as well as which
+            // columns show, and the widths aren't something the menu is told.
+            AppCommand.ResetColumns => new CommandState(Strings.CommandResetColumns, context.ShownColumns is not null),
 
             // Folding the whole view at once, which the expander on a row does one task at a time.
             // Each is greyed when there is nothing left for it to do, which is also how the pair
@@ -503,6 +570,7 @@ public static class Commands
             AppCommand.ZoomReset => new CommandState(Strings.CommandZoomReset, Scalable(context) && context.Zoomed),
 
             AppCommand.Undo => new CommandState(Strings.CommandUndo, context.CanUndo),
+            AppCommand.Redo => new CommandState(Strings.CommandRedo, context.CanRedo),
             AppCommand.Search => Always(Strings.CommandSearch),
             AppCommand.Palette => Always(Strings.CommandPalette),
             AppCommand.PreviousView => Always(Strings.CommandPreviousView),
@@ -525,6 +593,15 @@ public static class Commands
         CommandState Task(string label) => new(label, task is not null);
 
         CommandState Always(string label) => new(label, true);
+
+        CommandState GroupBy(string label, TaskColumn column)
+            => new(label, context.Groupable?.Contains(column) == true, context.GroupedBy == column);
+
+        CommandState Column(string label, TaskColumn column)
+            => new(
+                label,
+                context.ShownColumns is not null && OutlineColumns.CanHide(column),
+                context.ShownColumns?.Contains(column) == true || column == TaskColumn.Content);
 
         // The day beside the label, the way Todoist's scheduler shows it: the weekday alone for the
         // next two days, and the date with it further out, where the weekday alone could be either
@@ -561,9 +638,12 @@ public static class Commands
         //
         // A whole phrase for each kind rather than one with the noun dropped in, since a language
         // that changes the noun's ending or article with the verb couldn't translate the pattern.
+        //
+        // Not over the Inbox either, which Todoist won't rename or delete: offered, the delete took
+        // every Inbox task off the list until the server's refusal put them back.
         CommandState Selection(string project, string section, string label) => context.Selection?.Kind switch
         {
-            SidebarKind.Project => new(project, true),
+            SidebarKind.Project => new(project, context.Selection is not { IsInbox: true }),
             SidebarKind.Section => new(section, true),
             SidebarKind.Label => new(label, true),
             _ => new(project, false),
@@ -597,5 +677,83 @@ public static class Commands
         Priority.P2 => Strings.CommandPriority2,
         Priority.P3 => Strings.CommandPriority3,
         _ => Strings.CommandPriority4,
+    };
+
+    /// <summary>The column a Group By command groups by.</summary>
+    /// <param name="command">The command</param>
+    /// <returns>The column, <see cref="TaskColumn.None"/> for the one that stops grouping, or null for any other command</returns>
+    public static TaskColumn? GroupColumnOf(AppCommand command) => command switch
+    {
+        AppCommand.GroupByNone => TaskColumn.None,
+        AppCommand.GroupByPriority => TaskColumn.Priority,
+        AppCommand.GroupByProject => TaskColumn.Project,
+        AppCommand.GroupByDue => TaskColumn.Due,
+        AppCommand.GroupByDeadline => TaskColumn.Deadline,
+        AppCommand.GroupByLabels => TaskColumn.Labels,
+        _ => null,
+    };
+
+    /// <summary>The Group By command for a column.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>The command, or <see cref="AppCommand.None"/> for a column that can't be grouped by</returns>
+    public static AppCommand GroupCommandFor(TaskColumn column) => column switch
+    {
+        TaskColumn.Priority => AppCommand.GroupByPriority,
+        TaskColumn.Project => AppCommand.GroupByProject,
+        TaskColumn.Due => AppCommand.GroupByDue,
+        TaskColumn.Deadline => AppCommand.GroupByDeadline,
+        TaskColumn.Labels => AppCommand.GroupByLabels,
+        _ => AppCommand.None,
+    };
+
+    /// <summary>The column a Columns command shows or hides.</summary>
+    /// <param name="command">The command</param>
+    /// <returns>The column, or null for any other command</returns>
+    public static TaskColumn? ShownColumnOf(AppCommand command) => command switch
+    {
+        AppCommand.ColumnTask => TaskColumn.Content,
+        AppCommand.ColumnPriority => TaskColumn.Priority,
+        AppCommand.ColumnProject => TaskColumn.Project,
+        AppCommand.ColumnSection => TaskColumn.Section,
+        AppCommand.ColumnDue => TaskColumn.Due,
+        AppCommand.ColumnDeadline => TaskColumn.Deadline,
+        AppCommand.ColumnLabels => TaskColumn.Labels,
+        AppCommand.ColumnCreated => TaskColumn.Created,
+        AppCommand.ColumnCompleted => TaskColumn.Completed,
+        _ => null,
+    };
+
+    /// <summary>The Columns command that shows or hides a column.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>The command, or <see cref="AppCommand.None"/> for no column</returns>
+    public static AppCommand ShowCommandFor(TaskColumn column) => column switch
+    {
+        TaskColumn.Content => AppCommand.ColumnTask,
+        TaskColumn.Priority => AppCommand.ColumnPriority,
+        TaskColumn.Project => AppCommand.ColumnProject,
+        TaskColumn.Section => AppCommand.ColumnSection,
+        TaskColumn.Due => AppCommand.ColumnDue,
+        TaskColumn.Deadline => AppCommand.ColumnDeadline,
+        TaskColumn.Labels => AppCommand.ColumnLabels,
+        TaskColumn.Created => AppCommand.ColumnCreated,
+        TaskColumn.Completed => AppCommand.ColumnCompleted,
+        _ => AppCommand.None,
+    };
+
+    /// <summary>A column's name as the Columns menus list it, without the word "column" the palette needs.</summary>
+    /// <param name="column">The column</param>
+    /// <returns>Its name in the user's language</returns>
+    public static string ColumnName(TaskColumn column) => column switch
+    {
+        TaskColumn.Content => Strings.ColumnNameTask,
+        TaskColumn.Priority => Strings.ColumnNamePriority,
+        TaskColumn.Project => Strings.ColumnNameProject,
+        TaskColumn.Section => Strings.ColumnNameSection,
+        TaskColumn.Due => Strings.ColumnNameDue,
+        TaskColumn.Deadline => Strings.ColumnNameDeadline,
+        TaskColumn.Labels => Strings.ColumnNameLabels,
+        TaskColumn.Created => Strings.ColumnNameCreated,
+        TaskColumn.Completed => Strings.ColumnNameCompleted,
+        _ => string.Empty,
     };
 }

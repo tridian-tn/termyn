@@ -40,6 +40,7 @@ public class ActionsNotedTests
 
     // ---- The examples the request gave ---------------------------------------------------------
 
+
     [Fact]
     public void Clearing_a_due_date_says_so_and_names_the_task()
     {
@@ -72,6 +73,19 @@ public class ActionsNotedTests
     }
 
     // ---- The rest of it ------------------------------------------------------------------------
+
+    [Fact]
+    public void A_redo_is_a_line_of_its_own()
+    {
+        var presenter = Seeded();
+        presenter.Delete("t2");
+        presenter.Undo();
+
+        Assert.True(presenter.Redo());
+
+        Assert.Equal("Made the change again", Newest(presenter));
+        Assert.Equal(3, presenter.History.Recent().Count);
+    }
 
     [Fact]
     public void Completing_and_reopening_are_each_said()
