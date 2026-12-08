@@ -3631,7 +3631,8 @@ internal sealed class MainForm : Form
             _presenter.CanRedo,
             _presenter.GroupedBy,
             _presenter.GroupableColumns,
-            _outline.ShownColumns);
+            _outline.ShownColumns,
+            rows is [var shown] ? _presenter.ProjectToShow(shown.Id) : null);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
@@ -3691,7 +3692,10 @@ internal sealed class MainForm : Form
             }
 
             var state = Presentation.Commands.StateOf(entry.Command, context);
-            var item = new ToolStripMenuItem(entry.Label ?? state.Label)
+
+            // Ampersands are doubled because a menu reads a single one as a mnemonic, and a label can
+            // have a project's name in it: "R&D" would be drawn as "RD".
+            var item = new ToolStripMenuItem((entry.Label ?? state.Label).Replace("&", "&&"))
             {
                 Enabled = state.Enabled,
                 Checked = state.Checked,
@@ -4354,6 +4358,10 @@ internal sealed class MainForm : Form
                 Guarded(() => wrote = MoveElsewhere(id));
                 return wrote;
 
+            case AppCommand.ShowInProject:
+                Guarded(() => ShowInProject(id));
+                return false;
+
             case AppCommand.ShowInTodoist:
                 Guarded(() =>
                 {
@@ -4377,6 +4385,34 @@ internal sealed class MainForm : Form
             default:
                 return false;
         }
+    }
+
+    /// <summary>Opens the project a task is in, and selects the task there.</summary>
+    /// <param name="id">The task to show</param>
+    private void ShowInProject(string id)
+    {
+        // Still said, though the menus grey it: Ctrl+Shift+O reaches it without a menu having opened to
+        // grey anything. Asked before a waiting search is sent, since it's about the rows on screen.
+        if (_presenter.ShowingOneProject)
+        {
+            _status.Text = Strings.ShowInProjectAlready;
+            return;
+        }
+
+        FlushSearch();
+
+        // A sync can take either away while the menu's open.
+        if (!_presenter.ShowInProject(id))
+        {
+            _status.Text = Strings.ShowInProjectGone;
+            return;
+        }
+
+        _sidebarKey = _presenter.SelectedKey;
+        Highlight();
+
+        _outline.SelectId(id);
+        _outline.Focus();
     }
 
     /// <summary>

@@ -101,6 +101,7 @@ internal sealed class MainWindowController : NSWindowController
             OpenNewSubtask = OpenNewSubtask,
             OpenLabels = OpenLabels,
             OpenMoveTo = OpenMoveTo,
+            OpenProjectOf = OpenProjectOf,
         };
         _edits = new SidebarCommands(presenter, _commands, Say)
         {
@@ -283,6 +284,12 @@ internal sealed class MainWindowController : NSWindowController
         _search.Flush();
         open();
     }
+
+    /// <summary>Opens the project a task is in, with the task selected and the keyboard in the list.</summary>
+    private void OpenProjectOf(string id) => OpenView(() =>
+    {
+        if (_commands.ShowInProject(id)) Window.MakeFirstResponder(_tasks.FocusView);
+    });
 
     [Export(MainMenu.ShowCompleted)]
     private void ShowCompletedClicked(NSObject sender) => ToggleCompleted();
@@ -867,6 +874,9 @@ internal sealed class MainWindowController : NSWindowController
 
     /// <summary>The view that has the keyboard when the list does, for a test.</summary>
     internal NSView ListFocusForTest => _tasks.FocusView;
+
+    /// <summary>The task the list is on, for a test.</summary>
+    internal string? SelectedTaskForTest => _tasks.SelectedId;
 
     /// <summary>Validates a menu item as AppKit would before showing it, for a test.</summary>
     internal bool ValidateForTest(NSMenuItem item) => ValidateMenuItem(item);

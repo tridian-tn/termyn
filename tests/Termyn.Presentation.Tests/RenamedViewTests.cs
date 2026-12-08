@@ -17,13 +17,15 @@ public class RenamedViewTests
 {
     private static readonly DateOnly Today = new(2026, 10, 5);
 
-    private static (MainPresenter Presenter, FakeApi Api) Seeded()
+    private static (MainPresenter Presenter, FakeApi Api) Seeded() => Seeded(out _);
+
+    private static (MainPresenter Presenter, FakeApi Api) Seeded(out SyncEngine engine)
     {
         var store = new InMemorySnapshotStore();
         store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
 
         var api = new FakeApi();
-        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+        engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
         engine.Load();
 
         var presenter = new MainPresenter(engine, new QuickAddParser(new FixedClock(Today)), new FixedClock(Today));
@@ -104,6 +106,63 @@ public class RenamedViewTests
         Assert.True(presenter.IsCollapsed("i1"));
         Assert.Equal(["i1"], presenter.CollapsedTasks);
         Assert.True(presenter.Rows.Single().Collapsed);
+    }
+
+    [Theory]
+    [InlineData("show")]
+    [InlineData("indent")]
+    [InlineData("add")]
+    [InlineData("drop")]
+    public async Task A_folded_task_is_unfolded_even_before_its_new_name_is_published(string how)
+    {
+        var (presenter, api) = Seeded(out var engine);
+        await presenter.CaptureAsync("Plan #Work", TestContext.Current.CancellationToken);
+        presenter.Select(ViewSelection.OfProject("p1"));
+        var parent = presenter.Rows.Single().Id;
+        var step = presenter.AddSubtask(parent, "Step")!;
+        await presenter.CaptureAsync("Other #Work", TestContext.Current.CancellationToken);
+        var other = presenter.Rows.Single(r => r.Content == "Other").Id;
+        presenter.SetCollapsed(parent, true);
+
+        // The engine alone, which is how things stand between a sync landing and its publish.
+        api.Next = NamingTasks(
+            ["i1", "i2", "i3"],
+            Json.Change("items", "i1", """{"id":"i1","content":"Plan","project_id":"p1","child_order":1}"""),
+            Json.Change("items", "i2", """{"id":"i2","content":"Step","project_id":"p1","parent_id":"i1","child_order":1}"""),
+            Json.Change("items", "i3", """{"id":"i3","content":"Other","project_id":"p1","child_order":2}"""));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("i1", presenter.CurrentIdOf(parent));
+
+        var done = how switch
+        {
+            "show" => presenter.ShowInProject(step),
+            "indent" => presenter.Indent(other),
+            "add" => presenter.AddSubtask(parent, "More") is not null,
+            _ => presenter.Drop(other, new DropTarget(parent, DropZone.Onto, 0, 1)),
+        };
+
+        Assert.True(done);
+        Assert.Empty(presenter.CollapsedTasks);
+        Assert.Contains(presenter.Rows, r => r.Id == "i2");
+    }
+
+    [Fact]
+    public async Task A_task_can_be_shown_in_its_project_before_its_new_name_is_published()
+    {
+        // The row on screen is still under the old name then, and it's the one the menu opens over.
+        var (presenter, api) = Seeded(out var engine);
+        await presenter.CaptureAsync("Plan #Work", TestContext.Current.CancellationToken);
+        presenter.Select(ViewSelection.Of(SmartView.All));
+        var task = presenter.Rows.Single().Id;
+
+        api.Next = NamingTasks(["i1"], Json.Change("items", "i1", """{"id":"i1","content":"Plan","project_id":"p1","child_order":1}"""));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("i1", presenter.CurrentIdOf(task));
+        Assert.Equal(task, presenter.Rows.Single().Id);
+
+        Assert.Equal("Work", presenter.ProjectToShow(task));
+        Assert.True(presenter.ShowInProject(task));
+        Assert.Equal(["i1"], presenter.Rows.Select(r => r.Id));
     }
 
     [Fact]

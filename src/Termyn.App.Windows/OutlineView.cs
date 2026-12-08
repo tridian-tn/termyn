@@ -613,10 +613,10 @@ internal sealed class OutlineView : ListView
     /// out from somewhere else — a search, the palette, the tray — would otherwise spend the first
     /// arrow key afterwards bringing the focus back to it, and that press would look thrown away.
     /// </remarks>
-    /// <param name="id">The task to select</param>
+    /// <param name="id">The task to select, by the name it was noted under or the one it goes by now</param>
     public void SelectId(string id)
     {
-        if (IndexOf(id) is var index and >= 0)
+        if (RowOf(id) is var index and >= 0)
         {
             SelectedIndices.Clear();
             SelectedIndices.Add(index);

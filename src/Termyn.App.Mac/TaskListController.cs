@@ -507,7 +507,8 @@ internal sealed class TaskListController : NSViewController
 
         var index = (int)Current.SelectedRow;
         var selected = _wanted ?? SelectedId;
-        var reveal = _wanted is not null || OnScreen(index);
+        var wanted = _wanted is not null;
+        var followed = OnScreen(index);
         _wanted = null;
 
         _rows = rows;
@@ -530,8 +531,12 @@ internal sealed class TaskListController : NSViewController
 
                 // Followed if it's what was being looked at, so a task nudged past the edge of the
                 // window doesn't go out of sight. Left alone if the list's been scrolled away from it.
-                if (reveal && again != index)
+                // One that was asked for is always brought into view: it can be in another view's
+                // rows now, where the same row number says nothing about what's on screen.
+                if (wanted || (followed && again != index))
+                {
                     Current.ScrollRowToVisible(again);
+                }
             }
             else if (Nearest(index) is { } next)
                 Current.SelectRow(next, byExtendingSelection: false);

@@ -932,8 +932,7 @@ public sealed class MainPresenter
         var under = Named(parentId);
         var id = Add(parse, parent.ProjectId, parent.SectionId, parentId);
 
-        lock (_publishing)
-            _collapsed.Remove(parentId);
+        Unfold(parentId);
 
         History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryAddedUnder, parse.Content, under), $"subtask:{id}");
 
@@ -2686,6 +2685,157 @@ public sealed class MainPresenter
             ? Links.TodoistTask(serverId)
             : null;
 
+    /// <summary>
+    /// The name of the project a task can be shown in, for the menu entry that goes there.
+    /// </summary>
+    /// <remarks>
+    /// Read from the snapshot the rows came from rather than a new one. The Mac asks again for every
+    /// item in the menu, and a new snapshot projects every task in the account.
+    /// </remarks>
+    /// <param name="id">The task, or null when there is none</param>
+    /// <returns>
+    /// The project's name, or null when the open view is already one project, or the task's project
+    /// isn't one the sidebar shows
+    /// </returns>
+    public string? ProjectToShow(string? id)
+    {
+        if (id is null) return null;
+
+        lock (_publishing)
+        {
+            if (_projectedFrom is not { } snapshot || ShowingOneProject) return null;
+
+            return TaskIn(snapshot, id) is { } task ? HomeOf(snapshot, task)?.Name : null;
+        }
+    }
+
+    /// <summary>
+    /// Whether the tasks on screen are all one project's, so there's nowhere to show one in its own.
+    /// </summary>
+    /// <remarks>
+    /// Not during a search, which answers from the whole account whatever view it was typed over.
+    /// </remarks>
+    public bool ShowingOneProject
+    {
+        get
+        {
+            lock (_publishing)
+                return InOneProject && !Searching;
+        }
+    }
+
+    /// <summary>
+    /// Opens the project a task is in, with the task on screen to be selected.
+    /// </summary>
+    /// <remarks>
+    /// Any task it's nested under is unfolded, or it would have no row in the project to select. Not
+    /// where the project is grouped by a column, which lays it out flat and hides nothing: the folds
+    /// there are kept for when the grouping goes.
+    /// </remarks>
+    /// <param name="id">The task, by whatever name the outline holds it under</param>
+    /// <returns>False when the task or its project has gone, which leaves the view where it was</returns>
+    public bool ShowInProject(string id)
+    {
+        var snapshot = _engine.Snapshot();
+
+        if (TaskIn(snapshot, id) is not { } task || HomeOf(snapshot, task) is not { } home) return false;
+
+        bool flat;
+        lock (_publishing)
+            flat = _groupBy.ContainsKey(home.View.Key);
+
+        if (!flat) Unfold(Above(snapshot, task.Id));
+
+        Open(home.View, home.View.Key);
+        return true;
+    }
+
+    /// <summary>
+    /// A task in a snapshot, by the name it was asked for under or the one it goes by now.
+    /// </summary>
+    /// <remarks>
+    /// A sync can rename a task made here after the snapshot was taken, and the snapshot still has it
+    /// under the old name. Looked up only by the name it has now, a task that's on screen would seem
+    /// to have gone.
+    /// </remarks>
+    /// <param name="snapshot">The account as it stood</param>
+    /// <param name="id">The task, by whatever name the outline holds it under</param>
+    /// <returns>The task, finished or not, or null when it's under neither name</returns>
+    private TaskItem? TaskIn(ModelSnapshot snapshot, string id)
+    {
+        return Named(id) ?? (_engine.Resolve(id) is var now && now != id ? Named(now) : null);
+
+        TaskItem? Named(string name)
+            => snapshot.Items.FirstOrDefault(i => i.Id == name) ?? snapshot.CompletedItems.FirstOrDefault(i => i.Id == name);
+    }
+
+    /// <summary>Every task one is nested under, from its parent up.</summary>
+    /// <param name="snapshot">The account as it stands</param>
+    /// <param name="id">The task, by its name in the snapshot</param>
+    /// <returns>Their ids, or none for a task at the top level</returns>
+    private static string[] Above(ModelSnapshot snapshot, string id)
+    {
+        var parents = snapshot.Items
+            .DistinctBy(i => i.Id)
+            .ToDictionary(i => i.Id, i => i.ParentId, StringComparer.Ordinal);
+
+        var above = new List<string>();
+
+        // A parent cycle in the data would otherwise go round for good.
+        var seen = new HashSet<string>(StringComparer.Ordinal) { id };
+
+        for (var parent = parents.GetValueOrDefault(id); parent is not null && seen.Add(parent); parent = parents.GetValueOrDefault(parent))
+        {
+            above.Add(parent);
+        }
+
+        return [.. above];
+    }
+
+    /// <summary>
+    /// Forgets that tasks were folded, ahead of a publish that has to show what's under them.
+    /// </summary>
+    /// <remarks>
+    /// Compared by the names they were given and the ones they have now. A task made here and folded
+    /// is held under our own id until the publish after the sync that renames it, so between the two
+    /// its new name finds nothing to remove, and the publish would fold it again. Both names, since
+    /// the sync can rename it between one side being looked up and the other.
+    /// </remarks>
+    /// <param name="ids">The tasks to unfold</param>
+    private void Unfold(params string[] ids)
+    {
+        var named = ids.Concat(ids.Select(_engine.Resolve)).ToHashSet(StringComparer.Ordinal);
+
+        lock (_publishing)
+            _collapsed.RemoveWhere(id => named.Contains(id) || named.Contains(_engine.Resolve(id)));
+    }
+
+    /// <summary>
+    /// The view that shows the whole of a task's project, and what it's called.
+    /// </summary>
+    /// <remarks>
+    /// For an Inbox task that's the Inbox at the top of the sidebar rather than the project of the
+    /// same name further down, since it also has the tasks with no project at all.
+    /// </remarks>
+    /// <param name="snapshot">The account as it stands</param>
+    /// <param name="task">The task, from the same snapshot</param>
+    /// <returns>The view and its name, or null when its project isn't shown</returns>
+    private static (ViewSelection View, string Name)? HomeOf(ModelSnapshot snapshot, TaskItem task)
+    {
+        if (SmartViews.IsInbox(task, snapshot.InboxProjectId))
+        {
+            return (ViewSelection.Of(SmartView.Inbox), ViewPath.Named(SmartView.Inbox));
+        }
+
+        return snapshot.Projects.FirstOrDefault(p => p.Id == task.ProjectId && !p.IsArchived) is { } project
+            ? (ViewSelection.OfProject(project.Id), project.Name)
+            : null;
+    }
+
+    /// <summary>Whether the open view is one project, or one section of one. The Inbox counts.</summary>
+    private bool InOneProject
+        => Selection.ProjectId is not null || Selection.SectionId is not null || Selection.View == SmartView.Inbox;
+
     /// <summary>Moves a task one place up or down among its siblings.</summary>
     /// <returns>False when it was already at that end, so the caller can skip a needless sync.</returns>
     public bool Move(string id, int offset)
@@ -2718,8 +2868,7 @@ public sealed class MainPresenter
             var moved = _engine.Resolve(id);
             if (_engine.Snapshot().Items.FirstOrDefault(i => i.Id == moved)?.ParentId is { } parent)
             {
-                lock (_publishing)
-                    _collapsed.Remove(parent);
+                Unfold(parent);
             }
 
             History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryIndented, named), $"nest:{id}");
@@ -2837,7 +2986,7 @@ public sealed class MainPresenter
            && Sort.IsDefault
            && !Searching
            && GroupedBy == TaskColumn.None
-           && (Selection.ProjectId is not null || Selection.SectionId is not null || Selection.View == SmartView.Inbox);
+           && InOneProject;
 
     /// <summary>Whether a task can be put down where a drag is pointing, so the pointer can say so.</summary>
     /// <remarks>
@@ -2898,11 +3047,7 @@ public sealed class MainPresenter
         if (!dropped)
             return false;
 
-        if (onto)
-        {
-            lock (_publishing)
-                _collapsed.Remove(target.Id);
-        }
+        if (onto) Unfold(target.Id);
 
         // A line of its own each time. Nudges by key run together because three presses are one
         // move, but each drop is a whole move made with one gesture.

@@ -75,6 +75,7 @@ public class ShortcutTests
     [InlineData(Ctrl, Key.Down, AppCommand.MoveDown)]
     [InlineData(Ctrl, Key.M, AppCommand.MoveTo)]
     [InlineData(Ctrl, Key.O, AppCommand.ShowInTodoist)]
+    [InlineData(Ctrl | Shift, Key.O, AppCommand.ShowInProject)]
     [InlineData(None, Key.Delete, AppCommand.Delete)]
     [InlineData(Ctrl, Key.Z, AppCommand.Undo)]
     [InlineData(Ctrl, Key.Y, AppCommand.Redo)]

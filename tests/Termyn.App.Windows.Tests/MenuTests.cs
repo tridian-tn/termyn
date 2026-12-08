@@ -101,6 +101,7 @@ public class MenuTests
                 AppCommand.MoveUp,
                 AppCommand.MoveDown,
                 AppCommand.MoveTo,
+                AppCommand.ShowInProject,
                 AppCommand.ShowInTodoist,
                 AppCommand.Delete,
             ],
@@ -108,11 +109,11 @@ public class MenuTests
     }
 
     [WinFormsFact]
-    public void Showing_a_task_in_todoist_is_in_both_task_menus_in_a_group_of_its_own()
+    public void Showing_a_task_elsewhere_is_in_both_task_menus_in_a_group_of_its_own()
     {
         // Asked for on the right-click as well as in the Task menu, which are one list. Ruled off
-        // from the moves above it, since it changes nothing, and from Delete below, which keeps to
-        // itself.
+        // from the moves above, since neither changes anything, and from Delete below, which keeps
+        // to itself.
         var bar = Menus.Bar.Single(e => e.Heading == "&Task");
 
         Assert.Contains(AppCommand.ShowInTodoist, Menus.Commands(Menus.TaskContext));
@@ -122,8 +123,9 @@ public class MenuTests
         var items = built.Menu.Items.Cast<ToolStripItem>().ToList();
         var show = items.IndexOf(Find(built, "Show in Todoist"));
 
-        Assert.IsType<ToolStripSeparator>(items[show - 1]);
-        Assert.Equal("Move to…", items[show - 2].Text);
+        Assert.Equal("Show in project", items[show - 1].Text);
+        Assert.IsType<ToolStripSeparator>(items[show - 2]);
+        Assert.Equal("Move to…", items[show - 3].Text);
         Assert.IsType<ToolStripSeparator>(items[show + 1]);
         Assert.Equal("Delete", items[show + 2].Text);
     }
@@ -424,6 +426,91 @@ public class MenuTests
     }
 
     [WinFormsFact]
+    public void A_projects_ampersand_is_shown_rather_than_read_as_a_mnemonic()
+    {
+        using var built = BuildTaskMenu(OnTask() with { ProjectToShow = "R&D" });
+
+        Assert.True(Find(built, "Show in R&&D").Enabled);
+    }
+
+    [WinFormsTheory]
+    [InlineData("ship", "Show in Work", "project:p1")]
+    [InlineData("deep", "Show in Work", "project:p1")]
+    [InlineData("post", "Show in Inbox", "Inbox")]
+    public void Showing_a_task_in_its_project_selects_both(string task, string entry, string row)
+    {
+        // One of them is under a folded task, so it has no row in the project until that's unfolded.
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("projects", "in", """{"id":"in","name":"Inbox","child_order":0,"is_inbox_project":true}""");
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
+        store.PutResource("labels", "l1", """{"id":"l1","name":"urgent","item_order":1}""");
+        store.PutResource("items", "top", """{"id":"top","content":"Plan it","project_id":"p1","child_order":1}""");
+        store.PutResource("items", "deep", """{"id":"deep","content":"Draft it","project_id":"p1","parent_id":"top","child_order":1,"labels":["urgent"]}""");
+        store.PutResource("items", "ship", """{"id":"ship","content":"Ship it","project_id":"p1","child_order":2,"labels":["urgent"]}""");
+        store.PutResource("items", "post", """{"id":"post","content":"Post it","project_id":"in","child_order":1,"labels":["urgent"]}""");
+
+        using var window = TestWindow.Build("termyn-show-in-project.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        presenter.SetCollapsed("top", true);
+        TestWindow.Click(window, "label:urgent");
+
+        var outline = TestWindow.Find<OutlineView>(window);
+        outline.SelectId(task);
+        Assert.True(window.OpenTaskMenu());
+        Every(outline.ContextMenuStrip!.Items).Single(i => i.Text == entry).PerformClick();
+
+        Assert.Equal(row, TestWindow.Highlighted(window));
+        Assert.Equal(row, presenter.SelectedKey);
+        Assert.Equal(task, outline.SelectedId);
+
+        // There already, so there's nowhere left for it to go.
+        Assert.True(window.OpenTaskMenu());
+        Assert.False(Every(outline.ContextMenuStrip!.Items).Single(i => i.Text == "Show in project").Enabled);
+    }
+
+    [WinFormsFact]
+    public void The_key_for_showing_a_task_in_its_project_says_when_its_there_already()
+    {
+        // From a section, the key would otherwise leave it for the whole project, which the menu
+        // doesn't offer there.
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
+        store.PutResource("sections", "s1", """{"id":"s1","name":"Next","project_id":"p1","section_order":1}""");
+        store.PutResource("items", "ship", """{"id":"ship","content":"Ship it","project_id":"p1","section_id":"s1","child_order":1}""");
+
+        using var window = TestWindow.Build("termyn-show-in-project-already.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        TestWindow.Click(window, "section:s1");
+        TestWindow.Find<OutlineView>(window).SelectId("ship");
+
+        window.Run(MainForm.CommandFor(Keys.Control | Keys.Shift | Keys.O, ShortcutScope.Outline));
+
+        Assert.Equal("section:s1", presenter.SelectedKey);
+        Assert.Equal("This task is already shown in its project.", TestWindow.StatusLine(window).Text);
+    }
+
+    [WinFormsFact]
+    public void A_task_whose_project_has_gone_stays_where_it_is_and_says_so()
+    {
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("labels", "l1", """{"id":"l1","name":"urgent","item_order":1}""");
+        store.PutResource("items", "ship", """{"id":"ship","content":"Ship it","project_id":"gone","child_order":1,"labels":["urgent"]}""");
+
+        using var window = TestWindow.Build("termyn-show-in-project-gone.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        TestWindow.Click(window, "label:urgent");
+        var outline = TestWindow.Find<OutlineView>(window);
+        outline.SelectId("ship");
+
+        window.Run(AppCommand.ShowInProject);
+
+        Assert.Equal("label:urgent", presenter.SelectedKey);
+        Assert.Equal("label:urgent", TestWindow.Highlighted(window));
+        Assert.Equal("ship", outline.SelectedId);
+        Assert.Equal("The task or its project is no longer there.", TestWindow.StatusLine(window).Text);
+    }
+
+    [WinFormsFact]
     public void Undo_is_greyed_when_there_is_nothing_to_take_back()
     {
         using var nothing = Build(Edit, CommandContext.Empty);
@@ -656,8 +743,9 @@ public class MenuTests
     [WinFormsFact]
     public void Clicking_an_entry_runs_that_entry_and_not_the_last_one_built()
     {
-        // Due on a day, so No date has one to take away and is lit with the rest.
-        using var built = BuildTaskMenu(OnTask(Row() with { Due = "2 Nov" }));
+        // Due on a day, so No date has one to take away, and with a project to be shown in, so both
+        // are lit with the rest.
+        using var built = BuildTaskMenu(OnTask(Row() with { Due = "2 Nov" }) with { ProjectToShow = "Work" });
 
         // Every item, not one: with a single item "runs its own command" and "runs the command the
         // loop finished on" are the same thing, and the bug this guards against would walk past.

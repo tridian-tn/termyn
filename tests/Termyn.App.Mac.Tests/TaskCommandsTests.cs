@@ -150,6 +150,73 @@ public class TaskCommandsTests
     }
 
     [AppKitFact]
+    public void Showing_a_task_in_its_project_names_the_project_until_its_there()
+    {
+        var presenter = FakeAccount.Presenter();
+        var commands = FakeAccount.Commands(presenter);
+
+        var across = commands.State(AppCommand.ShowInProject, "a");
+        Assert.True(across.Enabled);
+        Assert.Equal("Show in Work", TaskCommands.Label(AppCommand.ShowInProject, across, commands.Row("a")));
+
+        presenter.Select(ViewSelection.OfProject("p1"));
+
+        var within = commands.State(AppCommand.ShowInProject, "a");
+        Assert.False(within.Enabled);
+        Assert.Equal("Show in Project", TaskCommands.Label(AppCommand.ShowInProject, within, commands.Row("a")));
+    }
+
+    [AppKitFact]
+    public void The_key_for_showing_a_task_in_its_project_says_when_its_there_already()
+    {
+        var presenter = FakeAccount.Presenter();
+        var said = new List<string>();
+        var commands = new TaskCommands(presenter, new RecordingLog(), said.Add);
+
+        Assert.False(commands.Explain(AppCommand.ShowInProject, "a"));
+
+        presenter.Select(ViewSelection.OfProject("p1"));
+
+        Assert.True(commands.Explain(AppCommand.ShowInProject, "a"));
+        Assert.Equal(["This task is already shown in its project."], said);
+    }
+
+    [AppKitFact]
+    public async Task A_turned_away_token_doesnt_stop_a_key_that_only_looks_being_explained()
+    {
+        var api = new FakeApi();
+        var presenter = FakeAccount.Presenter(api);
+        var said = new List<string>();
+        var commands = new TaskCommands(presenter, new RecordingLog(), said.Add);
+        presenter.Select(ViewSelection.OfProject("p1"));
+
+        api.Throw = new TodoistAuthException("rejected");
+        await Assert.ThrowsAsync<TodoistAuthException>(() => presenter.SyncAsync(TestContext.Current.CancellationToken));
+
+        // Indenting is refused by the token, which the banner says.
+        Assert.False(commands.Explain(AppCommand.Indent, "a"));
+        Assert.True(commands.Explain(AppCommand.ShowInProject, "a"));
+        Assert.Equal(["This task is already shown in its project."], said);
+    }
+
+    [AppKitFact]
+    public void A_task_whose_project_has_gone_stays_where_it_is_and_says_so()
+    {
+        var presenter = FakeAccount.Presenter(prepare: store =>
+            store.PutResource("items", "c", """{"id":"c","content":"Lost","project_id":"gone","child_order":3}"""));
+        var said = new List<string>();
+        var selected = new List<string>();
+        var commands = new TaskCommands(presenter, new RecordingLog(), said.Add) { SelectWhenShown = selected.Add };
+        var before = presenter.Selection;
+
+        Assert.False(commands.ShowInProject("c"));
+
+        Assert.Equal(before, presenter.Selection);
+        Assert.Empty(selected);
+        Assert.Equal(["The task or its project is no longer there."], said);
+    }
+
+    [AppKitFact]
     public void Every_command_on_offer_has_a_name()
         => Assert.All(TaskCommands.Offered, command => Assert.False(string.IsNullOrWhiteSpace(Label(command)), command.ToString()));
 

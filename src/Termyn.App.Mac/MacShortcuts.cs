@@ -50,6 +50,7 @@ internal static class MacShortcuts
         [AppCommand.MoveUp] = new(Up, OptionCommand),
         [AppCommand.MoveDown] = new(Down, OptionCommand),
         [AppCommand.MoveTo] = new("m", ShiftCommand),
+        [AppCommand.ShowInProject] = new("o", ShiftCommand),
         [AppCommand.ShowInTodoist] = new("o", Command),
         [AppCommand.Delete] = new(Backspace, Command),
         [AppCommand.Undo] = new("z", Command),
