@@ -1076,25 +1076,25 @@ The file is deleted from Todoist as well, and that can't be undone.</value>
     <comment>In the Move To, due date and deadline dialogs, the line above the box, in place of a task's name while the dialog is for several tasks. {0} is how many, always more than one.</comment>
   </data>
   <data name="ClearDueRepeats_One" xml:space="preserve">
-    <value>{0} of the selected tasks repeats. Clearing the due dates ends its repeat, and can't be undone.
+    <value>{0} of the selected tasks repeats. Clearing the due dates ends its repeat.
 
 Clear them?</value>
     <comment>Yes/No question before taking the due dates off several tasks together, when one of them repeats. {0} is how many repeat, not how many are selected.</comment>
   </data>
   <data name="ClearDueRepeats_Other" xml:space="preserve">
-    <value>{0} of the selected tasks repeat. Clearing the due dates ends their repeats, and can't be undone.
+    <value>{0} of the selected tasks repeat. Clearing the due dates ends their repeats.
 
 Clear them?</value>
     <comment>Yes/No question before taking the due dates off several tasks together, when some of them repeat. {0} is how many repeat, not how many are selected.</comment>
   </data>
   <data name="ReplaceRepeats_One" xml:space="preserve">
-    <value>{0} of the selected tasks repeats. Todoist will read what you typed, and it replaces that task's repeat. This can't be undone.
+    <value>{0} of the selected tasks repeats. Todoist will read what you typed, and it replaces that task's repeat.
 
 Set the due dates?</value>
     <comment>Yes/No question before setting several due dates from words only Todoist can read, when one of the tasks repeats. {0} is how many repeat, not how many are selected.</comment>
   </data>
   <data name="ReplaceRepeats_Other" xml:space="preserve">
-    <value>{0} of the selected tasks repeat. Todoist will read what you typed, and it replaces their repeats. This can't be undone.
+    <value>{0} of the selected tasks repeat. Todoist will read what you typed, and it replaces their repeats.
 
 Set the due dates?</value>
     <comment>Yes/No question before setting several due dates from words only Todoist can read, when some of the tasks repeat. {0} is how many repeat, not how many are selected.</comment>

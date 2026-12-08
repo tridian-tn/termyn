@@ -15,6 +15,9 @@ namespace Termyn.Core.Tests;
 /// Undoing a close means "I didn't mean to tick that off". It does not mean "put this task back to
 /// whatever it was at that moment" — anything edited since is a later intention, and taking it away
 /// is a silent loss of work the user can't see happening.
+///
+/// Where the later edit is one undo would take back first, the close is taken back by reopening the
+/// task, which drops it the same way and goes straight to it.
 /// </remarks>
 public class SyncEngineUndoScopeTests
 {
@@ -44,7 +47,7 @@ public class SyncEngineUndoScopeTests
         engine.CompleteItem("i1");
         engine.UpdateItem("i1", new JsonObject { [field] = value });
 
-        Assert.True(engine.Undo());
+        engine.ReopenItem("i1");
 
         var json = engine.Snapshot().Items.Single(i => i.Id == "i1");
         Assert.Equal(value, field == "content" ? json.Content : json.Description);
@@ -57,7 +60,7 @@ public class SyncEngineUndoScopeTests
         engine.CompleteItem("i1");
         engine.UpdateItem("i1", new JsonObject { ["priority"] = 4 });   // API 4 is P1
 
-        Assert.True(engine.Undo());
+        engine.ReopenItem("i1");
 
         Assert.Equal(Priority.P1, Item(engine, "i1").Priority);
     }
@@ -72,7 +75,7 @@ public class SyncEngineUndoScopeTests
         engine.CompleteItem("i1");
         engine.UpdateItem("i1", new JsonObject { ["due"] = ItemFields.Due(new DateOnly(2026, 8, 20), null) });
 
-        Assert.True(engine.Undo());
+        engine.ReopenItem("i1");
 
         var item = Item(engine, "i1");
         Assert.Equal("2026-08-20", item.DueDate);
@@ -87,7 +90,7 @@ public class SyncEngineUndoScopeTests
         engine.CompleteItem("i1");
         engine.UpdateItem("i1", new JsonObject { ["due"] = null });
 
-        Assert.True(engine.Undo());
+        engine.ReopenItem("i1");
 
         Assert.Null(Item(engine, "i1").DueDate);
     }
