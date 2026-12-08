@@ -452,27 +452,35 @@ internal sealed class TaskListController : NSViewController
     /// <param name="collapsed">True to hide them, false to show them again</param>
     public void Fold(string id, bool collapsed)
     {
-        if (collapsed && IndexOf(id) is { } parent && Current.SelectedRow is var selected && Under(parent, (int)selected))
+        if (collapsed && OutlineSelection.FoldedInto(_rows, (int)Current.SelectedRow, id, _commands.ShowingSubtasks) is { } parent)
+        {
             Select(parent);
+        }
 
         _commands.Fold(id, collapsed);
     }
 
     /// <summary>
-    /// Folds or unfolds every task in the view, leaving the selection on the task at the top of
-    /// the selected one's branch, which is the one still on screen once everything's folded.
+    /// Folds or unfolds every task in the view, leaving the selection on the task the selected one's
+    /// been folded into, which is the one still on screen once everything's folded.
     /// </summary>
     public void FoldAll(bool collapsed)
     {
-        if (collapsed && Current.SelectedRow is var selected && selected >= 0 && selected < _rows.Count)
+        if (collapsed && OutlineSelection.FoldedInto(_rows, (int)Current.SelectedRow, null, _commands.ShowingSubtasks) is { } top)
         {
-            var top = (int)selected;
-            while (_rows[top].Depth > 0 && Parent(top) is { } up)
-                top = up;
             Select(top);
         }
 
         _commands.FoldAll(collapsed);
+    }
+
+    /// <summary>
+    /// Moves the selection off a sub-task that was brought in and onto the task it came with, for when
+    /// the view's about to stop showing them.
+    /// </summary>
+    public void SelectPickedTask()
+    {
+        if (OutlineSelection.FoldedInto(_rows, (int)Current.SelectedRow, null, broughtInOnly: true) is { } picked) Select(picked);
     }
 
     /// <summary>Told when the user moves the selection, for what follows it, such as the description.</summary>
@@ -509,6 +517,10 @@ internal sealed class TaskListController : NSViewController
         var selected = _wanted ?? SelectedId;
         var wanted = _wanted is not null;
         var followed = OnScreen(index);
+
+        // Grouped by label, a task's listed under each of its labels, and the selection stays on the
+        // one it was on.
+        var copy = _wanted is null ? OutlineSelection.CopyAt(_rows, index) : 0;
         _wanted = null;
 
         _rows = rows;
@@ -525,7 +537,7 @@ internal sealed class TaskListController : NSViewController
             // Under the name it has now if it's not here under the old one, which for a task added a
             // moment ago means the sync's just heard what the server calls it. Same task, same
             // selection, and not to be mistaken for one that's gone.
-            if ((IndexOf(selected) ?? IndexOf(_commands.CurrentIdOf(selected))) is { } again)
+            if ((OutlineSelection.RowOf(rows, selected, copy) ?? OutlineSelection.RowOf(rows, _commands.CurrentIdOf(selected), copy)) is { } again)
             {
                 Current.SelectRow(again, byExtendingSelection: false);
 
@@ -706,34 +718,7 @@ internal sealed class TaskListController : NSViewController
     }
 
     /// <summary>The row of the task a row's task is filed under, or null for one at the top.</summary>
-    private int? Parent(int index)
-    {
-        var depth = _rows[index].Depth;
-        for (var i = index - 1; i >= 0 && depth > 0; i--)
-        {
-            if (_rows[i].IsHeading)
-                return null;
-            if (_rows[i].Depth < depth)
-                return i;
-        }
-
-        return null;
-    }
-
-    /// <summary>Whether a row is one of those filed, at any depth, under the task on another.</summary>
-    private bool Under(int parent, int row)
-    {
-        if (row <= parent || row >= _rows.Count)
-            return false;
-
-        for (var i = parent + 1; i <= row; i++)
-        {
-            if (_rows[i].IsHeading || _rows[i].Depth <= _rows[parent].Depth)
-                return false;
-        }
-
-        return true;
-    }
+    private int? Parent(int index) => OutlineSelection.ParentOf(_rows, index);
 
     private int? IndexOf(string id)
     {

@@ -380,6 +380,10 @@
     <value>Group by Section</value>
     <comment>View menu item, ticked while a project's tasks are shown under a heading for each of its sections.</comment>
   </data>
+  <data name="MenuShowSubtasks" xml:space="preserve">
+    <value>Show Sub-tasks</value>
+    <comment>View menu item, ticked while the open view shows the sub-tasks of the tasks in it, whether or not they belong there themselves.</comment>
+  </data>
   <data name="MenuExpandAll" xml:space="preserve">
     <value>Expand All</value>
     <comment>View menu item that shows every task's sub-tasks in the view.</comment>

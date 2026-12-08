@@ -140,6 +140,7 @@ public sealed class AppDelegate : NSApplicationDelegate
                     CollapsedTasks = _presenter.CollapsedTasks,
                     GroupBySection = _presenter.GroupBySection,
                     GroupedViews = _presenter.GroupedViews,
+                    SubtaskViews = _presenter.SubtaskViews,
                     ShowDescription = _mainWindow?.DescriptionShown ?? _settings.View.ShowDescription,
                 },
             });
@@ -178,6 +179,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         _presenter.RestoreCollapsed(_settings.View.CollapsedTasks);
         _presenter.SetGroupBySection(_settings.View.GroupBySection);
         _presenter.RestoreGroupedViews(_settings.View.GroupedViews);
+        _presenter.RestoreSubtaskViews(_settings.View.SubtaskViews);
 
         _scheduler = new SyncScheduler(_presenter.SyncAsync, _settings.Cadence);
 

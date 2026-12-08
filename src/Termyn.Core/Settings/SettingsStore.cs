@@ -225,6 +225,9 @@ public sealed class SettingsStore
             ColumnWidths = Object(view, "columnWidths") is { } columns ? Widths(columns) : defaults.ColumnWidths,
             ShownColumns = Object(view, "shownColumns") is { } shown ? Shown(shown) : defaults.ShownColumns,
             GroupedViews = Object(view, "groupedViews") is { } grouped ? Groupings(grouped) : defaults.GroupedViews,
+            SubtaskViews = Array(view, "subtaskViews") is { } subtasks
+                ? subtasks.OfType<JsonValue>().Select(v => v.ToString()).ToList()
+                : defaults.SubtaskViews,
         };
     }
 

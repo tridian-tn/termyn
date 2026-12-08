@@ -482,8 +482,10 @@ internal sealed class OutlineView : ListView
             // Read off the rows being replaced, which are the ones the native selection's indices
             // still point into.
             var selected = SelectedIds;
-            var focused = FocusedId;
-            var anchored = SelectionMark is var mark and >= 0 && mark < _rows.Count ? _rows[mark].Id : null;
+            var several = selected.Count > 1;
+            var copy = several ? 0 : SelectedCopy;
+            var focused = Held(FocusedItem?.Index ?? -1);
+            var anchored = Held(SelectionMark);
 
             _rows = value;
             _cache = new ListViewItem?[value.Count];
@@ -516,7 +518,10 @@ internal sealed class OutlineView : ListView
                 // A walk of the rows per task is nothing for the one or two a selection usually
                 // holds, and quadratic for a run Shift took over a whole view, so past a few
                 // they're looked up in a map of the rows made once.
-                Func<string, int> rowOf = selected.Count > 4 ? RowsById(value) : RowOf;
+                //
+                // One on its own goes back to the copy it was on, where its task is listed more than
+                // once. Several go back to the first copy of each, and the focus below goes with them.
+                Func<string, int> rowOf = selected.Count > 4 ? RowsById(value) : id => RowOf(id, copy);
                 var indices = selected.Select(rowOf).Where(i => i >= 0).Distinct().Order().ToArray();
 
                 if (!SelectedIndices.Cast<int>().Order().SequenceEqual(indices))
@@ -531,14 +536,14 @@ internal sealed class OutlineView : ListView
                 // Keyboard navigation moves from the focused row, so it has to stay on the task it
                 // was on. Failing that, on a selected one, so the two don't drift apart. Setting
                 // focus here doesn't scroll the viewport.
-                var focus = focused is null ? -1 : rowOf(focused);
+                var focus = focused is { } from ? RowOf(from.Id, several ? 0 : from.Copy) : -1;
                 if (focus < 0 && indices.Length > 0) focus = indices[0];
                 if (focus >= 0) Items[focus].Focused = true;
 
                 // And the row a Shift run is measured from, which the native list holds by index
                 // too. Left where it was, a task ticked off above the run takes its row away, and
                 // the next Shift press lets go of the task the run started from.
-                var anchor = anchored is null ? -1 : rowOf(anchored);
+                var anchor = anchored is { } start ? RowOf(start.Id, several ? 0 : start.Copy) : -1;
                 SelectionMark = anchor >= 0 ? anchor : focus;
 
                 Remember(moved: false);
@@ -601,9 +606,16 @@ internal sealed class OutlineView : ListView
     /// <summary>The tasks selected, by id, top to bottom.</summary>
     public IReadOnlyList<string> SelectedIds => SelectedRows.Select(r => r.Id).ToList();
 
-    /// <summary>The row the keyboard moves from, by id, or null when no row has the focus.</summary>
-    private string? FocusedId
-        => FocusedItem?.Index is { } index && index >= 0 && index < _rows.Count ? _rows[index].Id : null;
+    /// <summary>Which copy of its task the first selected row is, for a task listed more than once.</summary>
+    /// <remarks>Asked of the native list, for the reason <see cref="SelectedRows"/> is.</remarks>
+    public int SelectedCopy
+        => OutlineSelection.CopyAt(_rows, SelectedIndices.Cast<int>().Where(i => i < _rows.Count && !_rows[i].IsHeading).DefaultIfEmpty(-1).Min());
+
+    /// <summary>A row by its task and which copy of it, which is how it's found once the rows are replaced.</summary>
+    /// <param name="index">The row</param>
+    /// <returns>The task and the copy, or null when there's no such row</returns>
+    private (string Id, int Copy)? Held(int index)
+        => index >= 0 && index < _rows.Count ? (_rows[index].Id, OutlineSelection.CopyAt(_rows, index)) : null;
 
     /// <summary>
     /// Selects a task and scrolls it into view. For explicit navigation, not for refreshes.
@@ -614,9 +626,10 @@ internal sealed class OutlineView : ListView
     /// arrow key afterwards bringing the focus back to it, and that press would look thrown away.
     /// </remarks>
     /// <param name="id">The task to select, by the name it was noted under or the one it goes by now</param>
-    public void SelectId(string id)
+    /// <param name="copy">Which copy of it, where it's listed more than once</param>
+    public void SelectId(string id, int copy = 0)
     {
-        if (RowOf(id) is var index and >= 0)
+        if (RowOf(id, copy) is var index and >= 0)
         {
             SelectedIndices.Clear();
             SelectedIndices.Add(index);
@@ -874,13 +887,12 @@ internal sealed class OutlineView : ListView
     /// would otherwise find nothing, and the drag it starts would quietly not happen.
     /// </remarks>
     /// <param name="id">The task, by whatever name it was noted under</param>
+    /// <param name="copy">Which copy of it, where it's listed more than once</param>
     /// <returns>Its row, or -1 when it's under neither name</returns>
-    internal int RowOf(string id)
-    {
-        var index = IndexOf(id);
-
-        return index < 0 && Renamed?.Invoke(id) is { } now && now != id ? IndexOf(now) : index;
-    }
+    internal int RowOf(string id, int copy = 0)
+        => OutlineSelection.RowOf(_rows, id, copy)
+           ?? (Renamed?.Invoke(id) is { } now && now != id ? OutlineSelection.RowOf(_rows, now, copy) : null)
+           ?? -1;
 
     /// <summary>
     /// <see cref="RowOf"/> for a set of rows looked up in many times, by a map made once.
@@ -898,14 +910,6 @@ internal sealed class OutlineView : ListView
         return id => at.TryGetValue(id, out var index) ? index
             : Renamed?.Invoke(id) is { } now && now != id && at.TryGetValue(now, out var renamed) ? renamed
             : -1;
-    }
-
-    private int IndexOf(string id)
-    {
-        for (var i = 0; i < _rows.Count; i++)
-            if (_rows[i].Id == id)
-                return i;
-        return -1;
     }
 
     /// <summary>Asks for a task's sub-tasks to be hidden, or shown again.</summary>

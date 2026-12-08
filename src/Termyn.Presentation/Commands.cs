@@ -55,6 +55,7 @@ public enum AppCommand
     QuickAdd,
     SyncNow,
     ToggleCompleted,
+    ToggleSubtasks,
     GroupBySection,
     GroupByNone,
     GroupByPriority,
@@ -208,6 +209,8 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// The name of the project the task can be shown in, or null when there's none to go to or the open
 /// view is already one project
 /// </param>
+/// <param name="ShowingSubtasks">Whether the open view shows the sub-tasks of the tasks it picks</param>
+/// <param name="CanShowSubtasks">Whether the open view picks tasks by a date, a label or a query, which that setting changes</param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -233,7 +236,9 @@ public sealed record CommandContext(
     TaskColumn GroupedBy = TaskColumn.None,
     IReadOnlyCollection<TaskColumn>? Groupable = null,
     IReadOnlyCollection<TaskColumn>? ShownColumns = null,
-    string? ProjectToShow = null)
+    string? ProjectToShow = null,
+    bool ShowingSubtasks = false,
+    bool CanShowSubtasks = false)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -491,6 +496,13 @@ public static class Commands
                 Strings.CommandCompletedTasks,
                 true,
                 context.ShowingCompleted),
+
+            // Ticked for the open view alone. Greyed in a project, the Inbox and the rest that have
+            // every sub-task already, where there's nothing for it to bring in.
+            AppCommand.ToggleSubtasks => new CommandState(
+                Strings.CommandSubtasks,
+                context.CanShowSubtasks,
+                context.ShowingSubtasks),
 
             // Ticked for the setting, which holds for every project, and greyed where the open view
             // isn't a project with sections, since flipping it there would change nothing on screen.

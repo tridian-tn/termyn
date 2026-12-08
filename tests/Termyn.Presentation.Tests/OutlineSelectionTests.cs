@@ -74,4 +74,64 @@ public class OutlineSelectionTests
         // A click on a heading before anything was selected takes the day it heads.
         Assert.Equal(4, OutlineSelection.PastHeading(Rows, index: 3, lastOnTask: -1));
     }
+
+    // ---- A task listed more than once ----------------------------------------------------------
+
+    [Fact]
+    public void The_same_copy_of_a_task_is_found_again_in_new_rows()
+    {
+        TaskRow[] rows = [Placed("a"), Placed("b", 1), Placed("a"), Placed("c", 1)];
+
+        Assert.Equal([0, 0, 1, 0], Enumerable.Range(0, 4).Select(i => OutlineSelection.CopyAt(rows, i)).ToArray());
+        Assert.Equal(0, OutlineSelection.RowOf(rows, "a", 0));
+        Assert.Equal(2, OutlineSelection.RowOf(rows, "a", 1));
+    }
+
+    [Fact]
+    public void A_copy_that_has_gone_gives_way_to_the_last_one_left()
+    {
+        TaskRow[] rows = [Placed("b"), Placed("a")];
+
+        Assert.Equal(1, OutlineSelection.RowOf(rows, "a", 2));
+        Assert.Null(OutlineSelection.RowOf(rows, "gone", 0));
+        Assert.Equal(0, OutlineSelection.CopyAt(rows, -1));
+    }
+
+    // ---- A row about to be folded away ---------------------------------------------------------
+
+    [Fact]
+    public void Folding_a_task_listed_twice_takes_the_selection_to_the_copy_above_it()
+    {
+        TaskRow[] rows = [Placed("a"), Placed("b", 1, true), Placed("a"), Placed("b", 1, true), Placed("c", 2, true)];
+
+        Assert.Equal(0, OutlineSelection.FoldedInto(rows, 1, "a", broughtInOnly: true));
+        Assert.Equal(2, OutlineSelection.FoldedInto(rows, 4, "a", broughtInOnly: true));
+        Assert.Equal(2, OutlineSelection.FoldedInto(rows, 4, null, broughtInOnly: true));
+    }
+
+    [Fact]
+    public void A_picked_task_stays_where_it_is_only_in_a_view_showing_sub_tasks()
+    {
+        TaskRow[] rows = [Placed("a"), Placed("b", 1), Placed("c", 2, true)];
+
+        Assert.Null(OutlineSelection.FoldedInto(rows, 1, "a", broughtInOnly: true));
+        Assert.Null(OutlineSelection.FoldedInto(rows, 2, "a", broughtInOnly: true));
+        Assert.Equal(1, OutlineSelection.FoldedInto(rows, 2, null, broughtInOnly: true));
+
+        Assert.Equal(0, OutlineSelection.FoldedInto(rows, 1, "a", broughtInOnly: false));
+        Assert.Equal(0, OutlineSelection.FoldedInto(rows, 2, null, broughtInOnly: false));
+    }
+
+    [Fact]
+    public void Nothing_selected_or_a_task_at_the_top_is_not_folded_into_anything()
+    {
+        TaskRow[] rows = [Placed("a"), Placed("b")];
+
+        Assert.Null(OutlineSelection.FoldedInto(rows, -1, null, broughtInOnly: false));
+        Assert.Null(OutlineSelection.FoldedInto(rows, 1, null, broughtInOnly: false));
+        Assert.Null(OutlineSelection.FoldedInto(rows, 1, "a", broughtInOnly: false));
+    }
+
+    private static TaskRow Placed(string id, int depth = 0, bool broughtIn = false)
+        => new(id, id, Priority.P4, string.Empty, string.Empty, [], Depth: depth, BroughtIn: broughtIn);
 }

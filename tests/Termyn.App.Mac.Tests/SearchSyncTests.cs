@@ -142,6 +142,18 @@ public class SearchSyncTests
         Assert.True(presenter.GroupBySection);
     }
 
+    [AppKitFact]
+    public void Show_sub_tasks_picked_in_the_palette_shows_them_in_the_open_view()
+    {
+        var presenter = FakeAccount.Presenter();
+        using var window = Window(presenter);
+        presenter.Select(ViewSelection.OfLabel("home"));
+
+        window.RunPaletteEntry(presenter.Palette(string.Empty).Single(e => e.Command == AppCommand.ToggleSubtasks));
+
+        Assert.True(presenter.ShowingSubtasks);
+    }
+
     // ---- Fetching completed tasks --------------------------------------------------------------
 
     [AppKitFact]

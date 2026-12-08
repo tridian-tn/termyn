@@ -293,6 +293,20 @@ public class RenamedViewTests
     }
 
     [Fact]
+    public async Task A_label_renamed_elsewhere_goes_on_showing_sub_tasks()
+    {
+        var (presenter, api) = SeededWithLabel();
+        presenter.Select(ViewSelection.OfLabel("home"));
+        presenter.SetShowSubtasks(true);
+
+        api.Next = RenamedTo("house");
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(presenter.ShowingSubtasks);
+        Assert.Equal([SidebarKeys.For(SidebarKind.Label, "house")], presenter.SubtaskViews);
+    }
+
+    [Fact]
     public async Task A_project_made_here_keeps_its_views_grouping_once_the_server_names_it()
     {
         var (presenter, api) = Seeded();

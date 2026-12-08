@@ -344,6 +344,10 @@ internal sealed class MainWindowController : NSWindowController
                 ToggleCompleted();
                 break;
 
+            case AppCommand.ToggleSubtasks:
+                ToggleSubtasks(this);
+                break;
+
             case AppCommand.GroupBySection:
                 ToggleGroupBySection(this);
                 break;
@@ -562,6 +566,16 @@ internal sealed class MainWindowController : NSWindowController
     [Export(ViewMenus.ResetColumns)]
     private void ResetColumns(NSObject sender) => _tasks.ResetColumns();
 
+    /// <summary>Shows or hides the sub-tasks of the tasks in the open view, where it doesn't have them all anyway.</summary>
+    [Export(ViewMenus.Subtasks)]
+    private void ToggleSubtasks(NSObject sender)
+    {
+        if (!_presenter.CanShowSubtasks) return;
+
+        if (_presenter.ShowingSubtasks) _tasks.SelectPickedTask();
+        _presenter.SetShowSubtasks(!_presenter.ShowingSubtasks);
+    }
+
     /// <summary>Turns grouping by section on or off, where the open view is a project with sections.</summary>
     [Export(ViewMenus.GroupBySection)]
     private void ToggleGroupBySection(NSObject sender)
@@ -651,6 +665,13 @@ internal sealed class MainWindowController : NSWindowController
 
             case ViewMenus.ResetColumns:
                 return table;
+
+            // Ticked for the open view alone, and greyed where it has every sub-task already, as on
+            // Windows.
+            case ViewMenus.Subtasks:
+                var subtasks = _commands.State(AppCommand.ToggleSubtasks, null);
+                item.State = subtasks.Checked ? NSCellStateValue.On : NSCellStateValue.Off;
+                return subtasks.Enabled;
 
             // Ticked for the setting, which holds for every project, and greyed where the open view
             // isn't a project with sections, as on Windows.

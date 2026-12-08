@@ -158,6 +158,12 @@ public sealed record ViewState
     /// </remarks>
     public IReadOnlyDictionary<string, string> GroupedViews { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>The views that show the sub-tasks of the tasks in them, by the view's sidebar key.</summary>
+    /// <remarks>
+    /// One per view, as the groupings are: wanting them in Today says nothing about a filter.
+    /// </remarks>
+    public IReadOnlyList<string> SubtaskViews { get; init; } = [];
+
     /// <summary>
     /// How tall the description panel is, in pixels at 100% scale off the bottom of the outline, or
     /// null until the window has saved it.
@@ -202,12 +208,20 @@ public sealed record ViewState
     /// The same window with nothing left in it that belongs to the account.
     /// </summary>
     /// <remarks>
-    /// For signing out. The selection, the folds and the groupings point at the account's projects,
-    /// labels and tasks, labels by name, and none of it means anything to whoever signs in next. Where the
-    /// window sat and how its panels were sized belong to the machine, so they stay.
+    /// For signing out. The selection, the folds, the groupings and the views showing sub-tasks
+    /// point at the account's projects, labels and tasks, labels by name, and none of it means
+    /// anything to whoever signs in next. Where the window sat and how its panels were sized belong
+    /// to the machine, so they stay.
     /// </remarks>
-    /// <returns>This state with the selection, every fold and every view's grouping cleared</returns>
-    public ViewState WithoutAccount() => this with { SelectedKey = null, CollapsedKeys = [], CollapsedTasks = [], GroupedViews = new Dictionary<string, string>() };
+    /// <returns>This state with the selection, every fold and everything kept for a view cleared</returns>
+    public ViewState WithoutAccount() => this with
+    {
+        SelectedKey = null,
+        CollapsedKeys = [],
+        CollapsedTasks = [],
+        GroupedViews = new Dictionary<string, string>(),
+        SubtaskViews = [],
+    };
 
     /// <summary>
     /// Compares by what the state holds, not by which list instance holds it. A record compares a
@@ -233,7 +247,9 @@ public sealed record ViewState
            && CollapsedKeys.Count == other.CollapsedKeys.Count
            && !CollapsedKeys.Except(other.CollapsedKeys, StringComparer.Ordinal).Any()
            && CollapsedTasks.Count == other.CollapsedTasks.Count
-           && !CollapsedTasks.Except(other.CollapsedTasks, StringComparer.Ordinal).Any();
+           && !CollapsedTasks.Except(other.CollapsedTasks, StringComparer.Ordinal).Any()
+           && SubtaskViews.Count == other.SubtaskViews.Count
+           && !SubtaskViews.Except(other.SubtaskViews, StringComparer.Ordinal).Any();
 
     public override int GetHashCode()
     {
@@ -254,6 +270,7 @@ public sealed record ViewState
         // ids come out of a set as well, which has an order of its own and no promise about it.
         hash.Add(Unordered(CollapsedKeys));
         hash.Add(Unordered(CollapsedTasks));
+        hash.Add(Unordered(SubtaskViews));
         hash.Add(UnorderedByName(ColumnWidths));
         hash.Add(UnorderedByName(ShownColumns));
         hash.Add(UnorderedGroupings(GroupedViews));

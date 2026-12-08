@@ -467,6 +467,9 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
     /// <summary>Hides or shows what is filed under a task.</summary>
     public void Fold(string id, bool collapsed) => Guarded(() => presenter.SetCollapsed(id, collapsed));
 
+    /// <summary>Whether the open view shows sub-tasks, where a fold hides only the ones brought in.</summary>
+    public bool ShowingSubtasks => presenter.ShowingSubtasks;
+
     /// <summary>Hides or shows what is filed under every task in the view.</summary>
     public void FoldAll(bool collapsed) => Guarded(() => presenter.FoldAll(collapsed));
 
@@ -525,5 +528,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         CanGroupBySection: presenter.CanGroupBySection,
         GroupedBy: presenter.GroupedBy,
         Groupable: presenter.GroupableColumns,
-        ProjectToShow: presenter.ProjectToShow(taskId));
+        ProjectToShow: presenter.ProjectToShow(taskId),
+        ShowingSubtasks: presenter.ShowingSubtasks,
+        CanShowSubtasks: presenter.CanShowSubtasks);
 }

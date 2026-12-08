@@ -124,6 +124,7 @@ internal static class MainMenu
 
             // ⇧⌘H, Reminders' key for its own Show Completed. ⌘H alone hides the app.
             Item(Strings.MenuShowCompleted, ShowCompleted, "h", NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask),
+            Item(Strings.MenuShowSubtasks, ViewMenus.Subtasks),
             NSMenuItem.SeparatorItem,
             Item(Strings.MenuExpandAll, ViewMenus.ExpandAll),
             Item(Strings.MenuCollapseAll, ViewMenus.CollapseAll),
