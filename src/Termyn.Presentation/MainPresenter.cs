@@ -2066,15 +2066,27 @@ public sealed class MainPresenter
     {
         var named = Named(id);
         _engine.UpdateItem(id, new JsonObject { ["due"] = ItemFields.Due(date, time) });
+        NoteDue(id, named, date);
+        Publish();
+    }
 
-        History.Note(
+    /// <summary>Puts a due date given to a task, or taken away, in the history.</summary>
+    /// <param name="id">The task</param>
+    /// <param name="named">What it's called, from before the change</param>
+    /// <param name="date">The day it was given, or null when its due date was cleared</param>
+    private void NoteDue(string id, string named, DateOnly? date)
+        => History.Note(
             date is { } day
                 ? string.Format(CultureInfo.CurrentCulture, Strings.HistoryDueSet, named, DisplayDates.DayMonth(day, CultureInfo.CurrentCulture))
                 : string.Format(CultureInfo.CurrentCulture, Strings.HistoryDueCleared, named),
             $"due:{id}");
 
-        Publish();
-    }
+    /// <summary>Puts a due date set from words in the history.</summary>
+    /// <param name="id">The task</param>
+    /// <param name="named">What it's called, from before the change</param>
+    /// <param name="text">The words</param>
+    private void NoteDueWords(string id, string named, string text)
+        => History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryDueSetText, named, text.Trim()), $"due:{id}");
 
     /// <summary>
     /// Moves a task to another day, keeping the time it's due at and any repeat it's on.
@@ -2095,17 +2107,16 @@ public sealed class MainPresenter
 
         var snapshot = _engine.Snapshot();
         if (snapshot.Items.FirstOrDefault(i => i.Id == id) is not { } item
-            || SmartViews.DueOn(item, snapshot.TimeZone) == day)
+            || (SmartViews.DueOn(item, snapshot.TimeZone) == day && !_engine.DueAwaitingTodoist().Contains(id)))
+        {
             return false;
+        }
 
         var named = Named(id);
         if (!_engine.RescheduleItem(id, day))
             return false;
 
-        History.Note(
-            string.Format(CultureInfo.CurrentCulture, Strings.HistoryDueSet, named, DisplayDates.DayMonth(day, CultureInfo.CurrentCulture)),
-            $"due:{id}");
-
+        NoteDue(id, named, day);
         Publish();
         return true;
     }
@@ -2144,11 +2155,24 @@ public sealed class MainPresenter
                 return;
         }
 
-        // A repeat is marked as one before the server says so. Only a hint, and only worth having
-        // until it answers: without it a task set to "daily 9am" looks ordinary to the close that
-        // follows, and gets ticked off instead of advanced.
         var named = Named(id);
+        WriteDueWords(id, text, reading);
+        NoteDueWords(id, named, text);
+        Publish();
+    }
 
+    /// <summary>Sends a task's due date as words for Todoist to read.</summary>
+    /// <remarks>
+    /// A repeat is marked as one before the server says so. Only a hint, and only worth having until
+    /// it answers: without it a task set to "daily 9am" looks ordinary to the close that follows,
+    /// and gets ticked off instead of advanced.
+    /// </remarks>
+    /// <param name="id">The task</param>
+    /// <param name="text">The words</param>
+    /// <param name="reading">What they were read as here, which isn't a day</param>
+    /// <returns>False when the task isn't held here, so nothing was written</returns>
+    private bool WriteDueWords(string id, string text, DayReading reading)
+    {
         // Todoist ignores a start beside an end on a task that already has a due date, and carries
         // on from the date it had: "every day starting 10 Nov ending 20 Nov" on a task due 13 Nov
         // comes out due the 14th. So the words go without their start, and the task is then moved
@@ -2163,14 +2187,11 @@ public sealed class MainPresenter
             && start != Today)
         {
             var words = RepeatWords.Write(bounded, Today, withStart: false);
-            _engine.SetItemDueString(id, words, true);
-            _engine.UpdateItem(id, new JsonObject { ["due"] = ItemFields.RepeatFrom(words, start, bounded.Time) });
+            return _engine.SetItemDueString(id, words, true)
+                && _engine.UpdateItem(id, new JsonObject { ["due"] = ItemFields.RepeatFrom(words, start, bounded.Time) });
         }
-        else
-            _engine.SetItemDueString(id, text, reading.Kind is DayReadingKind.Repeat);
 
-        History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryDueSetText, named, text.Trim()), $"due:{id}");
-        Publish();
+        return _engine.SetItemDueString(id, text, reading.Kind is DayReadingKind.Repeat);
     }
 
     /// <summary>
@@ -2244,18 +2265,29 @@ public sealed class MainPresenter
 
         // Asked of the write itself rather than beforehand: a sync can take the task away in between.
         var named = Named(id);
-        if (!_engine.UpdateItem(id, new JsonObject { ["deadline"] = ItemFields.Deadline(date) }))
+        if (!_engine.UpdateItem(id, DeadlineChange(date)))
             return false;
 
-        History.Note(
+        NoteDeadline(id, named, date);
+        Publish();
+        return true;
+    }
+
+    /// <summary>The change to a task that sets its deadline.</summary>
+    /// <param name="date">The day, or null to clear it</param>
+    /// <returns>The field to write</returns>
+    private static JsonObject DeadlineChange(DateOnly? date) => new() { ["deadline"] = ItemFields.Deadline(date) };
+
+    /// <summary>Puts a deadline given to a task, or taken away, in the history.</summary>
+    /// <param name="id">The task</param>
+    /// <param name="named">What it's called, from before the change</param>
+    /// <param name="date">The day it was given, or null when its deadline was cleared</param>
+    private void NoteDeadline(string id, string named, DateOnly? date)
+        => History.Note(
             date is { } day
                 ? string.Format(CultureInfo.CurrentCulture, Strings.HistoryDeadlineSet, named, DisplayDates.DayMonth(day, CultureInfo.CurrentCulture))
                 : string.Format(CultureInfo.CurrentCulture, Strings.HistoryDeadlineCleared, named),
             $"deadline:{id}");
-
-        Publish();
-        return true;
-    }
 
     /// <summary>
     /// How long a task stays on the list after it's been ticked off.
@@ -2467,19 +2499,132 @@ public sealed class MainPresenter
     /// <summary>
     /// Gives several tasks one priority, passing over any that already have it.
     /// </summary>
+    /// <param name="ids">The tasks</param>
+    /// <param name="priority">The priority to give them</param>
+    /// <returns>False when none of them was changed, so nothing was written</returns>
+    public bool SetPriority(IReadOnlyList<string> ids, Priority priority)
+        => ChangeEach(
+            ids,
+            (item, _) => item.Priority != priority,
+            id => _engine.UpdateItem(id, PriorityChange(priority)),
+            (id, named) => NotePriority(id, named, priority));
+
+    /// <summary>
+    /// Moves several tasks to another day, each keeping any repeat it's on, and its own time unless
+    /// they're all being given one.
+    /// </summary>
+    /// <remarks>
+    /// A repeating task among them has this occurrence moved and goes on repeating. Replacing its
+    /// due date whole, the way <see cref="SetDue"/> does for one task, would end a repeat nobody
+    /// had been shown.
+    ///
+    /// A sub-task picked out with its parent is moved in its own right, since a date isn't
+    /// something a task passes on to what's under it.
+    /// </remarks>
+    /// <param name="ids">The tasks</param>
+    /// <param name="day">The day they're to be due</param>
+    /// <param name="time">The time they're to be due, or null for each to keep its own</param>
+    /// <returns>False when none of them was changed, so nothing was written</returns>
+    public bool Reschedule(IReadOnlyList<string> ids, DateOnly day, TimeOnly? time = null)
+    {
+        // Passed over for being on the day already, one of these would go wherever its words say
+        // once Todoist had read them.
+        var waiting = _engine.DueAwaitingTodoist();
+
+        return ChangeEach(
+            ids,
+            (item, zone) => waiting.Contains(item.Id)
+                || SmartViews.DueOn(item, zone) != day
+                || (time is not null && SmartViews.DueTimeOf(item, zone) != time),
+            id => _engine.RescheduleItem(id, day, time),
+            (id, named) => NoteDue(id, named, day));
+    }
+
+    /// <summary>
+    /// Takes the due date off several tasks, which ends the repeat of any that's on one.
+    /// </summary>
+    /// <param name="ids">The tasks</param>
+    /// <returns>False when none of them was changed, so nothing was written</returns>
+    public bool ClearDue(IReadOnlyList<string> ids)
+        => ChangeEach(
+            ids,
+            (item, _) => item.DueDate is not null || item.DueText is { Length: > 0 },
+            id => _engine.UpdateItem(id, new JsonObject { ["due"] = ItemFields.Due(null, null) }),
+            (id, named) => NoteDue(id, named, null));
+
+    /// <summary>
+    /// Sets several tasks' due dates from whatever was typed, clearing them when that's nothing.
+    /// </summary>
+    /// <remarks>
+    /// A day moves them, as <see cref="Reschedule(IReadOnlyList{string}, DateOnly, TimeOnly?)"/>
+    /// does, and a repeat replaces whatever schedule each was on. Words only Todoist can read are
+    /// passed over for a task that repeats unless the caller says otherwise: they could be a single
+    /// day, and that would end it.
+    /// </remarks>
+    /// <param name="ids">The tasks</param>
+    /// <param name="text">What was typed</param>
+    /// <param name="replaceRepeats">Whether words only Todoist can read may replace a repeat</param>
+    /// <returns>False when none of them was changed, so nothing was written</returns>
+    public bool SetDueFromText(IReadOnlyList<string> ids, string text, bool replaceRepeats = false)
+    {
+        var reading = ReadDay(text);
+
+        return reading switch
+        {
+            { Kind: DayReadingKind.Blank } => ClearDue(ids),
+            { Kind: DayReadingKind.Day, Day: { } day } => Reschedule(ids, day, reading.Time),
+            _ => ChangeEach(
+                ids,
+                (item, _) => !item.IsRecurring
+                    || ((replaceRepeats || reading.Kind is DayReadingKind.Repeat)
+                        && !string.Equals(item.DueText, text.Trim(), StringComparison.OrdinalIgnoreCase)),
+                id => WriteDueWords(id, text, reading),
+                (id, named) => NoteDueWords(id, named, text)),
+        };
+    }
+
+    /// <summary>How many of several tasks repeat, which clearing their due dates would end.</summary>
+    /// <param name="ids">The tasks</param>
+    /// <returns>The count, leaving out any the account doesn't hold and so couldn't be cleared</returns>
+    public int RepeatingAmong(IReadOnlyList<string> ids)
+    {
+        var current = ids.Select(_engine.Resolve).ToHashSet(StringComparer.Ordinal);
+        return _engine.Snapshot().Items.Count(i => i.IsRecurring && current.Contains(i.Id));
+    }
+
+    /// <summary>Sets or, with a null date, clears the day several tasks have to be finished by.</summary>
+    /// <param name="ids">The tasks</param>
+    /// <param name="date">The day, or null to clear it</param>
+    /// <returns>False when none of them was changed, so nothing was written</returns>
+    public bool SetDeadline(IReadOnlyList<string> ids, DateOnly? date)
+        => ChangeEach(
+            ids,
+            (item, zone) => SmartViews.DeadlineOn(item, zone) != date,
+            id => _engine.UpdateItem(id, DeadlineChange(date)),
+            (id, named) => NoteDeadline(id, named, date));
+
+    /// <summary>
+    /// Makes the same change to each of several tasks, passing over any that don't need it.
+    /// </summary>
     /// <remarks>
     /// Only the tasks the model holds. The rest are completed tasks out of the archive, which an
     /// edit is declined for, and counting them had the history say they'd been changed.
     /// </remarks>
     /// <param name="ids">The tasks</param>
-    /// <param name="priority">The priority to give them</param>
+    /// <param name="needs">Whether a task would be changed by it, given the account's timezone</param>
+    /// <param name="write">Makes the change to one, saying whether it was taken</param>
+    /// <param name="note">Puts one that was changed in the history, by its id and what it's called</param>
     /// <returns>False when none of them was changed, so nothing was written</returns>
-    public bool SetPriority(IReadOnlyList<string> ids, Priority priority)
+    private bool ChangeEach(
+        IReadOnlyList<string> ids,
+        Func<TaskItem, TimeZoneInfo, bool> needs,
+        Func<string, bool> write,
+        Action<string, string> note)
     {
         var snapshot = _engine.Snapshot();
         var held = snapshot.Items.ToDictionary(i => i.Id, StringComparer.Ordinal);
         var changing = ids.Distinct(StringComparer.Ordinal)
-            .Where(id => held.GetValueOrDefault(_engine.Resolve(id)) is { } item && item.Priority != priority)
+            .Where(id => held.GetValueOrDefault(_engine.Resolve(id)) is { } item && needs(item, snapshot.TimeZone))
             .ToList();
 
         var named = Names(snapshot, changing);
@@ -2492,13 +2637,13 @@ public sealed class MainPresenter
             foreach (var id in changing)
             {
                 // Declined for one a sync has taken away since the snapshot.
-                if (_engine.UpdateItem(id, PriorityChange(priority))) written.Add(id);
+                if (write(id)) written.Add(id);
             }
         });
 
         foreach (var id in written)
         {
-            NotePriority(id, named[id], priority);
+            note(id, named[id]);
         }
 
         if (written.Count == 0) return false;

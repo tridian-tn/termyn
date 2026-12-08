@@ -93,11 +93,39 @@ public class ItemFieldsTests
 
     private static readonly DateOnly Moved = new(2026, 11, 2);
 
-    private static JsonObject Rescheduled(string? due, string zone = "UTC")
+    private static JsonObject Rescheduled(string? due, string zone = "UTC", TimeOnly? time = null)
         => ItemFields.Rescheduled(
             due is null ? null : JsonNode.Parse(due)!.AsObject(),
             Moved,
-            TimeZoneInfo.FindSystemTimeZoneById(zone));
+            TimeZoneInfo.FindSystemTimeZoneById(zone),
+            time);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"date\":\"2026-10-27\"}")]
+    [InlineData("{\"date\":\"2026-10-27T16:30:00\"}")]
+    public void A_time_given_with_the_day_replaces_whatever_time_there_was(string? due)
+        => Assert.Equal("2026-11-02T11:00:00", Rescheduled(due, time: new TimeOnly(11, 0))["date"]!.ToString());
+
+    [Fact]
+    public void A_repeat_given_another_time_keeps_its_words()
+    {
+        var moved = Rescheduled("""{"date":"2026-10-26T09:00:00","string":"every monday 9am","is_recurring":true}""", time: new TimeOnly(16, 0));
+
+        Assert.Equal("2026-11-02T16:00:00", moved["date"]!.ToString());
+        Assert.Equal("every monday 9am", moved["string"]!.ToString());
+        Assert.True(moved["is_recurring"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void A_time_given_to_a_fixed_one_is_read_on_the_accounts_clock()
+    {
+        // Whoever typed eleven was looking at New York's clock, whichever zone the task is kept in.
+        var moved = Rescheduled("""{"date":"2026-10-24T08:00:00Z","timezone":"Europe/London"}""", zone: "America/New_York", time: new TimeOnly(11, 0));
+
+        Assert.Equal("2026-11-02T16:00:00Z", moved["date"]!.ToString());
+        Assert.Equal("Europe/London", moved["timezone"]!.ToString());
+    }
 
     [Fact]
     public void A_task_with_no_due_date_is_moved_onto_the_whole_day()

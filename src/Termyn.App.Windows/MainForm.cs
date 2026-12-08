@@ -422,7 +422,9 @@ internal sealed class MainForm : Form
         _outline.AfterLabelEdit += OnAfterLabelEdit;
         _outline.SortRequested += column => Guarded(() => _presenter.SortBy(column));
         AskForDue = AskDueWithDialog;
+        AskForDueOfSeveral = AskDueOfSeveralWithDialog;
         AskForDeadline = AskWithDialog;
+        AskForDeadlineOfSeveral = AskOfSeveralWithDialog;
         ShowInFolder = AppVersion.ShowInFolder;
         OpenFile = AppVersion.OpenFile;
         _outline.CollapseRequested += (id, collapsed) => Guarded(() => Collapse(id, collapsed));
@@ -4450,7 +4452,7 @@ internal sealed class MainForm : Form
             return false;
         }
 
-        var ids = rows.Select(r => r.Id).ToList();
+        var ids = Ids(rows);
         var wrote = false;
 
         switch (command)
@@ -4470,6 +4472,27 @@ internal sealed class MainForm : Form
             case AppCommand.Priority3:
             case AppCommand.Priority4:
                 Guarded(() => wrote = _presenter.SetPriority(ids, Presentation.Commands.PriorityOf(command) ?? Priority.P4));
+                return wrote;
+
+            case AppCommand.Due:
+                Guarded(() => wrote = ChangeDates(rows, PromptForDue));
+                return wrote;
+
+            case AppCommand.DueToday:
+            case AppCommand.DueTomorrow:
+            case AppCommand.DueWeekend:
+            case AppCommand.DueNextWeek:
+                Guarded(() => wrote = ChangeDates(
+                    rows,
+                    held => _presenter.ScheduleDays.For(command) is { } day && _presenter.Reschedule(Ids(held), day)));
+                return wrote;
+
+            case AppCommand.DueNone:
+                Guarded(() => wrote = ChangeDates(rows, held => ClearDue(Ids(held))));
+                return wrote;
+
+            case AppCommand.Deadline:
+                Guarded(() => wrote = ChangeDates(rows, PromptForDeadline));
                 return wrote;
 
             case AppCommand.MoveTo:
@@ -4819,6 +4842,135 @@ internal sealed class MainForm : Form
         => DueForm.Ask(this, row.Content, opened, _presenter.Today, _presenter.ReadDay, _presenter.DatesInEnglish, row.DueOn);
 
     /// <summary>
+    /// Asks when several tasks are due. A property for the reason <see cref="AskForDue"/> is.
+    /// </summary>
+    /// <remarks>
+    /// Given the tasks and the day they're all due, or null when they aren't all due on one, and
+    /// answers as <see cref="AskForDue"/> does.
+    /// </remarks>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Func<IReadOnlyList<TaskRow>, DateOnly?, string?> AskForDueOfSeveral { get; set; }
+
+    /// <summary>
+    /// Changes the dates of the selected tasks the account holds, and says so when that isn't all
+    /// of them.
+    /// </summary>
+    /// <remarks>
+    /// The rest are completed tasks out of the archive, which an edit is declined for. They're left
+    /// out before anything is asked, so a dialog counts and describes only what it can change, and
+    /// doesn't open at all when that's nothing.
+    /// </remarks>
+    /// <param name="rows">The tasks selected, top to bottom</param>
+    /// <param name="change">Makes the change to the ones held, saying whether it wrote</param>
+    /// <returns>True when it wrote</returns>
+    private bool ChangeDates(IReadOnlyList<TaskRow> rows, Func<IReadOnlyList<TaskRow>, bool> change)
+    {
+        var held = rows.Where(r => _presenter.HasTask(r.Id)).ToList();
+
+        if (held.Count == 0)
+        {
+            _status.Text = Strings.DatesCompletedRefused;
+            return false;
+        }
+
+        if (!change(held)) return false;
+
+        if (held.Count < rows.Count) _status.Text = Strings.DatesCompletedLeft;
+
+        return true;
+    }
+
+    /// <summary>The ids of some tasks, in the order they're given.</summary>
+    /// <param name="rows">The tasks</param>
+    /// <returns>Their ids</returns>
+    private static List<string> Ids(IReadOnlyList<TaskRow> rows) => rows.Select(r => r.Id).ToList();
+
+    /// <summary>Asks for a due date for several tasks and applies it to each.</summary>
+    /// <param name="rows">The tasks, top to bottom, all of them held by the account</param>
+    /// <returns>False when nothing was changed</returns>
+    private bool PromptForDue(IReadOnlyList<TaskRow> rows)
+    {
+        // One left once the archived ones are out, so it's asked about as one task.
+        if (rows is [var only]) return PromptForDue(only.Id);
+
+        if (AskForDueOfSeveral(rows, Shared(rows, r => r.DueOn)) is not { } answer) return false;
+
+        var ids = Ids(rows);
+
+        return _presenter.ReadDay(answer).Kind switch
+        {
+            DayReadingKind.Blank => ClearDue(ids),
+
+            // Nobody here knows whether the words are a repeat or a day, so either way the repeats
+            // they replace are asked about.
+            DayReadingKind.Unread => MayEndRepeats(ids, nameof(Strings.ReplaceRepeats_Other))
+                && _presenter.SetDueFromText(ids, answer, replaceRepeats: true),
+
+            _ => _presenter.SetDueFromText(ids, answer),
+        };
+    }
+
+    /// <summary>Puts the due-date dialog up for several tasks, which is what <see cref="AskForDueOfSeveral"/> is by default.</summary>
+    /// <remarks>
+    /// It opens on the day alone, even when they share a time or a repeat. Each task keeps its own
+    /// of those unless it's given another, so a time shown in the box and then taken out of it
+    /// would look as if it had been taken off them.
+    /// </remarks>
+    /// <param name="rows">The tasks being asked about</param>
+    /// <param name="day">The day they're all due, or null</param>
+    /// <returns>The words to set the due dates to, empty to clear them, or null when cancelled</returns>
+    private string? AskDueOfSeveralWithDialog(IReadOnlyList<TaskRow> rows, DateOnly? day)
+        => DueForm.Ask(
+            this,
+            Plurals.Format(Strings.ResourceManager, nameof(Strings.TasksCount_Other), rows.Count),
+            day is { } shared ? QuickAddParser.Written(shared, null, _presenter.DatesInEnglish) : string.Empty,
+            _presenter.Today,
+            _presenter.ReadDay,
+            _presenter.DatesInEnglish,
+            day,
+            new DueForm.Several(rows.Any(r => r.Due.Length > 0), rows.Any(r => r.IsRecurring)));
+
+    /// <summary>
+    /// Asks before ending repeats by clearing or replacing several due dates, so a test can answer
+    /// without a box to click. Null asks with the real one.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Func<string, bool>? AskBeforeEndingRepeats { get; set; }
+
+    /// <summary>
+    /// Takes the due date off several tasks, asking first when any of them repeats.
+    /// </summary>
+    /// <remarks>
+    /// A repeat is part of the due date and goes with it, and Ctrl+Z doesn't bring a due date back.
+    /// In a selection, the one that repeats is easy to miss.
+    /// </remarks>
+    /// <param name="ids">The tasks</param>
+    /// <returns>False when nothing was changed</returns>
+    private bool ClearDue(IReadOnlyList<string> ids)
+        => MayEndRepeats(ids, nameof(Strings.ClearDueRepeats_Other)) && _presenter.ClearDue(ids);
+
+    /// <summary>Asks before a change that would end the repeat of any of several tasks.</summary>
+    /// <param name="ids">The tasks</param>
+    /// <param name="question">The name of the question's <c>_Other</c> entry, which is given how many repeat</param>
+    /// <returns>True when none of them repeats, or the user said to go ahead</returns>
+    private bool MayEndRepeats(IReadOnlyList<string> ids, string question)
+    {
+        if (_presenter.RepeatingAmong(ids) is not (var repeating and > 0)) return true;
+
+        var asked = Plurals.Format(Strings.ResourceManager, question, repeating);
+        return AskBeforeEndingRepeats?.Invoke(asked) ?? Confirm(asked);
+    }
+
+    /// <summary>The day several tasks all have, or null when they differ or have none.</summary>
+    /// <param name="rows">The tasks</param>
+    /// <param name="dayOf">The day to compare: when it's due, or its deadline</param>
+    /// <returns>The day</returns>
+    private static DateOnly? Shared(IReadOnlyList<TaskRow> rows, Func<TaskRow, DateOnly?> dayOf)
+        => rows.Select(dayOf).Distinct().ToList() is [var only] ? only : null;
+
+    /// <summary>
     /// Asks for the day a task has to be finished by. A property so a test can answer without a
     /// dialog to click; the window sets it to the real one as it's built.
     /// </summary>
@@ -4924,6 +5076,44 @@ internal sealed class MainForm : Form
             ? (true, day)
             : (false, null);
 
+    /// <summary>
+    /// Asks for the day several tasks have to be finished by. A property for the reason
+    /// <see cref="AskForDeadline"/> is.
+    /// </summary>
+    /// <remarks>Given the tasks and the deadline they all have, or null when they differ or have none.</remarks>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Func<IReadOnlyList<TaskRow>, DateOnly?, (bool Answered, DateOnly? Day)> AskForDeadlineOfSeveral { get; set; }
+
+    /// <summary>Asks for a deadline for several tasks and applies it to each.</summary>
+    /// <param name="rows">The tasks, top to bottom, all of them held by the account</param>
+    /// <returns>False when nothing was changed</returns>
+    private bool PromptForDeadline(IReadOnlyList<TaskRow> rows)
+    {
+        if (rows is [var only]) return PromptForDeadline(only.Id);
+
+        var (answered, day) = AskForDeadlineOfSeveral(rows, Shared(rows, r => r.DeadlineOn));
+
+        return answered && _presenter.SetDeadline(Ids(rows), day);
+    }
+
+    /// <summary>Puts the deadline dialog up for several tasks, which is what <see cref="AskForDeadlineOfSeveral"/> is by default.</summary>
+    /// <param name="rows">The tasks being asked about</param>
+    /// <param name="current">The deadline they all have, or null</param>
+    /// <returns>Whether a day was settled on, and which — null being the deadlines cleared</returns>
+    private (bool Answered, DateOnly? Day) AskOfSeveralWithDialog(IReadOnlyList<TaskRow> rows, DateOnly? current)
+        => DeadlineForm.Ask(
+            this,
+            Plurals.Format(Strings.ResourceManager, nameof(Strings.TasksCount_Other), rows.Count),
+            current,
+            _presenter.Today,
+            _presenter.ReadDay,
+            _presenter.DatesInEnglish,
+            out var day,
+            rows.Any(r => r.DeadlineOn is not null))
+            ? (true, day)
+            : (false, null);
+
     /// <summary>Runs a command on a task, for a test with no keyboard or menu to reach it by.</summary>
     /// <param name="command">The command to run</param>
     /// <param name="id">The task to run it on</param>
@@ -4991,7 +5181,7 @@ internal sealed class MainForm : Form
             return false;
         }
 
-        var heading = Plurals.Format(Strings.ResourceManager, nameof(Strings.MoveTasksCount_Other), ids.Count);
+        var heading = Plurals.Format(Strings.ResourceManager, nameof(Strings.TasksCount_Other), ids.Count);
         if (MoveTaskForm.Pick(this, heading, _presenter.DestinationsFor(ids), _theme) is not { } destination) return false;
 
         if (_presenter.MoveTo(ids, destination) == 0)
