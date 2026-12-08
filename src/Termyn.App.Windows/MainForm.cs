@@ -414,6 +414,7 @@ internal sealed class MainForm : Form
         // moment the sync learns what the server calls it.
         _outline.Renamed = _presenter.CurrentIdOf;
         _outline.PriorityTips = _settings.ShowPriorityTips;
+        _outline.PriorityNumbers = _settings.ShowPriorityNumbers;
 
         _outline.KeyDown += OnOutlineKeyDown;
         _outline.MouseDown += (_, _) => Noticed();
@@ -1321,6 +1322,7 @@ internal sealed class MainForm : Form
 
         _settings = amended;
         _outline.PriorityTips = _settings.ShowPriorityTips;
+        _outline.PriorityNumbers = _settings.ShowPriorityNumbers;
 
         if (hotkeyNotice is not null)
             notices.Add(hotkeyNotice);

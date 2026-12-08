@@ -422,6 +422,22 @@ public class DialogTests
     }
 
     [WinFormsFact]
+    public void The_priority_number_box_opens_as_saved_and_saves_as_ticked()
+    {
+        using var form = new SettingsForm(new AppSettings { ShowPriorityNumbers = true }, AnyTheme);
+        form.CreateControl();
+
+        var box = Every(form).OfType<CheckBox>().Single(b => b.Text == "Show the priority number next to the dot");
+        Assert.True(box.Checked);
+
+        box.Checked = false;
+        Assert.False(form.Apply(new AppSettings { ShowPriorityNumbers = true }).ShowPriorityNumbers);
+
+        box.Checked = true;
+        Assert.True(form.Apply(new AppSettings()).ShowPriorityNumbers);
+    }
+
+    [WinFormsFact]
     public void The_show_after_downloading_box_opens_as_saved_and_saves_as_ticked()
     {
         using var form = new SettingsForm(new AppSettings { ShowAfterDownloading = false }, AnyTheme);

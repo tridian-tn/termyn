@@ -112,6 +112,24 @@ public static class OutlineCells
         => row.IsHeading || row.Priority == Priority.P4 ? null : Commands.PriorityLabel(row.Priority);
 
     /// <summary>
+    /// A row's priority as the number written next to its dot.
+    /// </summary>
+    /// <remarks>
+    /// A task with no priority is a 4, though it has no dot: with the numbers showing, a gap would
+    /// read as a number that's missing.
+    /// </remarks>
+    /// <param name="row">The task the cell belongs to</param>
+    /// <returns>1 to 4, or empty for a heading</returns>
+    public static string PriorityNumber(TaskRow row) => row switch
+    {
+        { IsHeading: true } => string.Empty,
+        { Priority: Priority.P1 } => "1",
+        { Priority: Priority.P2 } => "2",
+        { Priority: Priority.P3 } => "3",
+        _ => "4",
+    };
+
+    /// <summary>
     /// The labels of a row, each with the colour it's written in.
     /// </summary>
     /// <remarks>

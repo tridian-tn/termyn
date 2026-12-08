@@ -52,6 +52,18 @@ public class OutlineCellsTests
         Assert.Null(OutlineCells.PriorityTip(Row() with { Priority = Priority.P1, IsHeading = true }));
     }
 
+    [Theory]
+    [InlineData(Priority.P1, "1")]
+    [InlineData(Priority.P2, "2")]
+    [InlineData(Priority.P3, "3")]
+    [InlineData(Priority.P4, "4")]
+    public void A_priority_has_the_number_the_menu_gives_it(Priority priority, string number)
+        => Assert.Equal(number, OutlineCells.PriorityNumber(Row() with { Priority = priority }));
+
+    [Fact]
+    public void A_heading_has_no_priority_number()
+        => Assert.Equal(string.Empty, OutlineCells.PriorityNumber(Row() with { IsHeading = true }));
+
     [Fact]
     public void Each_column_is_filled_the_way_it_says()
     {
