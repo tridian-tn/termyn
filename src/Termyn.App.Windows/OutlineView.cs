@@ -1682,7 +1682,7 @@ internal sealed class OutlineView : ListView
     /// A row's cells in the order the columns stand, which is what the control is handed.
     /// </summary>
     /// <param name="row">The task to read across</param>
-    /// <returns>One string per column, empty for the ones drawn rather than written</returns>
+    /// <returns>One string per column, with the priority's empty unless <see cref="PriorityNumbers"/> is on</returns>
     internal string[] Cells(TaskRow row)
     {
         var cells = new string[Columns.Count];
