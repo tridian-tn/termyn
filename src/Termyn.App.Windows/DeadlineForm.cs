@@ -22,7 +22,7 @@ internal sealed class DeadlineForm : Form
 
     private bool _cleared;
 
-    private DeadlineForm(string task, DateOnly? current, DateOnly today, Func<string, DayReading> read, bool english)
+    private DeadlineForm(string task, DateOnly? current, DateOnly today, Func<string, DayReading> read, bool english, bool? anyOfSeveral)
     {
         Text = Strings.DeadlineTitle;
         Icon = AppIcon.Window;
@@ -47,13 +47,17 @@ internal sealed class DeadlineForm : Form
 
         var prompt = new Label
         {
-            Text = Strings.DeadlinePrompt,
+            Text = anyOfSeveral is null ? Strings.DeadlinePrompt : Strings.DeadlinePromptSeveral,
             Location = new Point(14, 38),
             Size = new Size(392, 20),
             ForeColor = SystemColors.GrayText,
         };
 
-        _box = new DayBox(read, reading => DayBoxText.ForDeadline(reading, english), today, takesTime: false, english)
+        Func<DayReading, DayVerdict> judge = anyOfSeveral is null
+            ? reading => DayBoxText.ForDeadline(reading, english)
+            : reading => DayBoxText.ForDeadlineOfSeveral(reading, current is not null, english);
+
+        _box = new DayBox(read, judge, today, takesTime: false, english)
         {
             Location = new Point(14, 62),
             Typed = current is { } day ? QuickAddParser.Written(day, null, english) : string.Empty,
@@ -66,7 +70,7 @@ internal sealed class DeadlineForm : Form
             Text = Strings.DeadlineClear,
             Location = new Point(14, 128),
             Size = new Size(88, 30),
-            Enabled = current is not null,
+            Enabled = anyOfSeveral ?? current is not null,
         };
 
         _ok = new Button { Text = Strings.ButtonOK, DialogResult = DialogResult.OK, Location = new Point(226, 128), Size = new Size(88, 30) };
@@ -109,9 +113,16 @@ internal sealed class DeadlineForm : Form
     /// <param name="today">Today, which the calendar opens on when the box doesn't name a day</param>
     /// <param name="read">Reads what's typed into the box</param>
     /// <param name="english">Whether the account reads a typed date in English</param>
+    /// <param name="anyOfSeveral">Whether any of several tasks has a deadline to clear, or null when it's for one task</param>
     /// <returns>The dialog, which the caller disposes</returns>
-    internal static DeadlineForm For(string task, DateOnly? current, DateOnly today, Func<string, DayReading> read, bool english)
-        => new(task, current, today, read, english);
+    internal static DeadlineForm For(
+        string task,
+        DateOnly? current,
+        DateOnly today,
+        Func<string, DayReading> read,
+        bool english,
+        bool? anyOfSeveral = null)
+        => new(task, current, today, read, english, anyOfSeveral);
 
     /// <summary>
     /// Presses Clear, for a test with no dialog to click.
@@ -133,6 +144,7 @@ internal sealed class DeadlineForm : Form
     /// <param name="read">Reads what's typed into the box, as quick add would</param>
     /// <param name="english">Whether the account reads a typed date in English</param>
     /// <param name="chosen">The day settled on, or null to clear the deadline</param>
+    /// <param name="anyOfSeveral">Whether any of several tasks has a deadline to clear, or null when it's for one task</param>
     /// <returns>True when a day was settled on or cleared, false when the dialog was cancelled</returns>
     internal static bool Ask(
         IWin32Window owner,
@@ -141,9 +153,10 @@ internal sealed class DeadlineForm : Form
         DateOnly today,
         Func<string, DayReading> read,
         bool english,
-        out DateOnly? chosen)
+        out DateOnly? chosen,
+        bool? anyOfSeveral = null)
     {
-        using var dialog = For(task, current, today, read, english);
+        using var dialog = For(task, current, today, read, english, anyOfSeveral);
 
         if (dialog.ShowDialog(owner) != DialogResult.OK)
         {

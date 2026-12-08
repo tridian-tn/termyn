@@ -17,6 +17,18 @@ public class DeadlineFormTests
     private static readonly DateOnly Today = new(2026, 7, 31);
 
     [WinFormsFact]
+    public void For_several_with_different_deadlines_it_opens_empty_and_only_Clear_clears_them()
+    {
+        using var dialog = Deadline(null, anyOfSeveral: true);
+
+        Assert.False(dialog.CanAccept);
+        Assert.True(dialog.CanClear);
+
+        dialog.Box.Typed = "4 aug";
+        Assert.True(dialog.CanAccept);
+    }
+
+    [WinFormsFact]
     public void It_opens_on_the_deadline_the_task_already_has()
     {
         using var dialog = Deadline(new DateOnly(2026, 8, 4));
@@ -200,8 +212,9 @@ public class DeadlineFormTests
     /// <summary>The dialog for a task called "Ship it", read with the grammar quick add uses.</summary>
     /// <param name="current">The deadline it has now, or null</param>
     /// <param name="language">The language the account reads its dates in, or null when it isn't known</param>
+    /// <param name="anyOfSeveral">Whether any of several tasks has a deadline, or null when it's for one</param>
     /// <returns>The dialog, which the caller disposes</returns>
-    private static DeadlineForm Deadline(DateOnly? current, string? language = null)
+    private static DeadlineForm Deadline(DateOnly? current, string? language = null, bool? anyOfSeveral = null)
     {
         var settings = new DateSettings(TimeZoneInfo.Utc, Language: language);
 
@@ -210,7 +223,8 @@ public class DeadlineFormTests
             current,
             Today,
             text => new QuickAddParser(new FixedClock(Today)).ReadDay(text, settings),
-            settings.ReadsEnglish);
+            settings.ReadsEnglish,
+            anyOfSeveral);
     }
 
     /// <summary>Reads a box's text as the app does, on a day fixed for the test.</summary>

@@ -318,14 +318,16 @@ public static class Commands
     /// and is greyed while the outline has more than one selected.
     /// </summary>
     /// <remarks>
-    /// Ticking off, deleting, a priority and a move: things that mean the same done to each task in
-    /// turn. Indenting or nudging a batch would turn on where each one sits among the others, and
-    /// renaming or dating one opens something that only has room for one task.
+    /// Ticking off, deleting, a priority, a move, a due date and a deadline: things that mean the
+    /// same done to each task in turn. Indenting or nudging a batch would turn on where each one
+    /// sits among the others, and renaming one opens something that only has room for one task.
     /// </remarks>
     /// <param name="command">The command</param>
     /// <returns>True when it can be run over several tasks</returns>
     public static bool ActsOnSeveral(AppCommand command)
         => command is AppCommand.ToggleComplete or AppCommand.Delete or AppCommand.MoveTo
+               or AppCommand.Due or AppCommand.DueToday or AppCommand.DueTomorrow or AppCommand.DueWeekend
+               or AppCommand.DueNextWeek or AppCommand.DueNone or AppCommand.Deadline
            || PriorityOf(command) is not null;
 
     /// <summary>
@@ -389,18 +391,19 @@ public static class Commands
             // No ellipsis: the editor opens on the row itself rather than in a dialog.
             AppCommand.Rename => Task(Strings.CommandRename),
 
-            AppCommand.Due => Task(Strings.CommandDue),
-            // Ticked on the day the task is already due, the way Priority ticks the one it has, and
-            // greyed where the account hasn't said which day the entry means.
+            AppCommand.Due => new CommandState(Strings.CommandDue, selected.Count > 0),
+
+            // Ticked on the day the tasks are already due, the way Priority ticks the one they have,
+            // and greyed where the account hasn't said which day the entry means.
             AppCommand.DueToday => Scheduled(Strings.CommandDueToday),
             AppCommand.DueTomorrow => Scheduled(Strings.CommandDueTomorrow),
             AppCommand.DueWeekend => Scheduled(Strings.CommandDueWeekend),
             AppCommand.DueNextWeek => Scheduled(Strings.CommandDueNextWeek),
 
-            // Greyed on a task with no due date to take away.
-            AppCommand.DueNone => new CommandState(Strings.CommandDueNone, task is { Due.Length: > 0 }),
+            // Greyed when there's no due date among them to take away.
+            AppCommand.DueNone => new CommandState(Strings.CommandDueNone, selected.Any(t => t.Due.Length > 0)),
 
-            AppCommand.Deadline => Task(Strings.CommandDeadline),
+            AppCommand.Deadline => new CommandState(Strings.CommandDeadline, selected.Count > 0),
             AppCommand.Labels => Task(Strings.CommandLabels),
 
             // Left offered on a plan without reminders: the dialog is where the user can see what
@@ -641,7 +644,7 @@ public static class Commands
                 ? DisplayDates.Weekday(day, CultureInfo.CurrentCulture)
                 : DisplayDates.WeekdayDayMonth(day, CultureInfo.CurrentCulture);
 
-            return new(label, task is not null, task?.DueOn == day, hint);
+            return new(label, selected.Count > 0, selected.Count > 0 && selected.All(t => t.DueOn == day), hint);
         }
 
         // The panel has something in it that can be scaled: the description, either way round. The

@@ -983,8 +983,36 @@ public sealed class SyncEngine
             .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// Moves a task's due date to another day, keeping its time and any repeat, and queues an
-    /// <c>item_update</c>.
+    /// The tasks whose due date was last set from words that Todoist has yet to read.
+    /// </summary>
+    /// <remarks>
+    /// The date held for one is the date it had before, kept so the task stays in the date views,
+    /// and the words are about to replace it. So it's no guide to the day the task is going to be on.
+    /// </remarks>
+    /// <returns>Their ids, as the model has them</returns>
+    public IReadOnlySet<string> DueAwaitingTodoist()
+    {
+        lock (_gate)
+        {
+            var waiting = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var command in _outbox.Where(c => c is { State: OutboxState.Pending, Type: "item_update" }))
+            {
+                var args = ParseArgs(command);
+                if (!args.ContainsKey("due") || args["id"]?.ToString() is not { } id) continue;
+
+                // The newest is the one that counts, and a date sent after the words settles it.
+                if (args["due"] is JsonObject due && due["date"] is null) waiting.Add(id);
+                else waiting.Remove(id);
+            }
+
+            return waiting;
+        }
+    }
+
+    /// <summary>
+    /// Moves a task's due date to another day, keeping any repeat, and its time unless it's given
+    /// another, and queues an <c>item_update</c>.
     /// </summary>
     /// <remarks>
     /// Built from the <c>due</c> held here rather than from a reading of it, since the parts that
@@ -993,8 +1021,9 @@ public sealed class SyncEngine
     /// </remarks>
     /// <param name="id">The task</param>
     /// <param name="day">The day it's to be due, in the account's timezone</param>
+    /// <param name="time">The time it's to be due, or null to keep the one it has</param>
     /// <returns>False when the task isn't held here, so nothing was queued</returns>
-    public bool RescheduleItem(string id, DateOnly day)
+    public bool RescheduleItem(string id, DateOnly day, TimeOnly? time = null)
     {
         lock (_gate)
         {
@@ -1004,7 +1033,7 @@ public sealed class SyncEngine
                 return false;
 
             var zone = Projections.ToTimeZone(Model.Get(ResourceType.User, ResourceType.User));
-            UpdateItem(id, new JsonObject { ["due"] = ItemFields.Rescheduled(existing["due"] as JsonObject, day, zone) });
+            UpdateItem(id, new JsonObject { ["due"] = ItemFields.Rescheduled(existing["due"] as JsonObject, day, zone, time) });
             return true;
         }
     }
@@ -1021,14 +1050,15 @@ public sealed class SyncEngine
     /// say, but until it answers this is what the next close goes on — a task just made repeating
     /// would otherwise be ticked off, and one just taken off a repeat would be advanced.
     /// </param>
-    public void SetItemDueString(string id, string text, bool recurring)
+    /// <returns>False when the task isn't held here, so nothing was queued</returns>
+    public bool SetItemDueString(string id, string text, bool recurring)
     {
         lock (_gate)
         {
             id = Promoted(id);
 
             if (Model.Get(ResourceType.Items, id) is not { } existing)
-                return;
+                return false;
 
             var trimmed = text.Trim();
             var prior = existing.ToJsonString();
@@ -1046,6 +1076,7 @@ public sealed class SyncEngine
 
             Persist("item_update", args, null, prior, [new StoredResource(ResourceType.Items, id, updated.ToJsonString())], []);
             Model.Upsert(ResourceType.Items, id, updated);
+            return true;
         }
     }
 

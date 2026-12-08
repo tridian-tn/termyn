@@ -553,6 +553,18 @@
     <value>Todoist reads this when it syncs</value>
     <comment>Under the due-date box when what's typed isn't a day Termyn can read, so it goes to Todoist as it was typed.</comment>
   </data>
+  <data name="DayBoxSeveral" xml:space="preserve">
+    <value>The day you enter goes on all of them</value>
+    <comment>Under the due-date or deadline box while it's empty, when it's for several tasks that don't share a date. OK is greyed until a day is entered.</comment>
+  </data>
+  <data name="DayBoxDueKeepsRepeats" xml:space="preserve">
+    <value>{0} — repeating tasks keep repeating</value>
+    <comment>Under the due-date box for several tasks, when some of them repeat and what's typed is a single day. {0} is the day, written out in full. The repeating ones move to it and carry on repeating.</comment>
+  </data>
+  <data name="DayBoxDueUnreadRepeats" xml:space="preserve">
+    <value>Not a day Termyn can read, and some of these repeat</value>
+    <comment>Under the due-date box for several tasks, when some of them repeat and what's typed isn't a day Termyn can read. It isn't sent to Todoist, since that could stop them repeating.</comment>
+  </data>
   <data name="DayBoxNoDeadline" xml:space="preserve">
     <value>No deadline</value>
     <comment>Under the deadline box while it's empty, which OK takes as clearing the deadline.</comment>

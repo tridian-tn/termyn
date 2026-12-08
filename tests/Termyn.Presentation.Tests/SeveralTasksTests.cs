@@ -10,7 +10,7 @@ namespace Termyn.Presentation.Tests;
 
 /// <summary>
 /// Several tasks selected at once: what the menus offer over them, what the panel says, and what
-/// each of the four things that can be done to several does.
+/// each of the things that can be done to several does.
 /// </summary>
 public class SeveralTasksTests
 {
@@ -25,7 +25,7 @@ public class SeveralTasksTests
     [MemberData(nameof(TaskCommands))]
     public void Over_several_only_what_can_act_on_several_is_offered(AppCommand command)
     {
-        // Everything else is about one task: its name, its dates, its place among its neighbours.
+        // Everything else is about one task: its name, its labels, its place among its neighbours.
         var context = new CommandContext(
             Abilities: new TaskAbilities(true, true, true, true, true, true, true),
             Tasks: [Row("a", due: "Today"), Row("b", due: "Today")],
@@ -35,10 +35,34 @@ public class SeveralTasksTests
     }
 
     [Fact]
-    public void Ticking_off_priorities_deleting_and_moving_are_what_act_on_several()
+    public void Ticking_off_dates_priorities_deleting_and_moving_are_what_act_on_several()
         => Assert.Equal(
-            [AppCommand.ToggleComplete, AppCommand.Priority1, AppCommand.Priority2, AppCommand.Priority3, AppCommand.Priority4, AppCommand.MoveTo, AppCommand.Delete],
-            Enum.GetValues<AppCommand>().Where(Commands.ActsOnSeveral));
+            new HashSet<AppCommand>
+            {
+                AppCommand.ToggleComplete,
+                AppCommand.Due, AppCommand.DueToday, AppCommand.DueTomorrow, AppCommand.DueWeekend, AppCommand.DueNextWeek, AppCommand.DueNone,
+                AppCommand.Deadline,
+                AppCommand.Priority1, AppCommand.Priority2, AppCommand.Priority3, AppCommand.Priority4,
+                AppCommand.MoveTo, AppCommand.Delete,
+            },
+            Enum.GetValues<AppCommand>().Where(Commands.ActsOnSeveral).ToHashSet());
+
+    [Fact]
+    public void A_day_is_ticked_only_when_every_one_of_them_is_due_on_it()
+    {
+        var schedule = ScheduleDays.From(Today, DayOfWeek.Saturday, DayOfWeek.Monday);
+        var due = Row("a", due: "Today") with { DueOn = Today };
+
+        Assert.True(Commands.StateOf(AppCommand.DueToday, Several(due, due) with { Schedule = schedule }).Checked);
+        Assert.False(Commands.StateOf(AppCommand.DueToday, Several(due, Row("b")) with { Schedule = schedule }).Checked);
+    }
+
+    [Fact]
+    public void Clearing_due_dates_is_offered_when_any_of_them_has_one()
+    {
+        Assert.True(Commands.StateOf(AppCommand.DueNone, Several(Row("a"), Row("b", due: "Today"))).Enabled);
+        Assert.False(Commands.StateOf(AppCommand.DueNone, Several(Row("a"), Row("b"))).Enabled);
+    }
 
     [Fact]
     public void Over_a_mix_of_done_and_open_it_offers_to_tick_them_off()
@@ -343,6 +367,221 @@ public class SeveralTasksTests
         Assert.Empty(presenter.History.Recent());
     }
 
+    // ---- Dates ---------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_day_given_to_several_keeps_each_ones_time_and_repeat(bool typed)
+    {
+        // Set whole, as one task's due date is, the repeating one would stop repeating, and nobody
+        // had been shown that it did.
+        var presenter = NewPresenter(Dated(), out var engine);
+        var friday = new DateOnly(2026, 8, 7);
+
+        Assert.True(typed ? presenter.SetDueFromText(["plain", "timed", "repeat"], "7 Aug 2026") : presenter.Reschedule(["plain", "timed", "repeat"], friday));
+
+        Assert.Equal("2026-08-07", Item(engine, "plain").DueDate);
+        Assert.Equal("2026-08-07T16:30:00", Item(engine, "timed").DueDate);
+        Assert.Equal("2026-08-07T09:00:00", Item(engine, "repeat").DueDate);
+        Assert.Equal("every monday 9am", Item(engine, "repeat").DueText);
+        Assert.True(Item(engine, "repeat").IsRecurring);
+    }
+
+    [Fact]
+    public void A_time_typed_with_the_day_goes_on_all_of_them_and_the_repeat_is_still_kept()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+
+        presenter.SetDueFromText(["plain", "timed", "repeat"], "7 Aug 2026 11:00");
+
+        Assert.All(["plain", "timed", "repeat"], id => Assert.Equal("2026-08-07T11:00:00", Item(engine, id).DueDate));
+        Assert.True(Item(engine, "repeat").IsRecurring);
+    }
+
+    [Fact]
+    public void A_task_already_due_that_day_is_passed_over_unless_the_time_is_new()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+        var day = new DateOnly(2026, 8, 3);
+
+        Assert.False(presenter.Reschedule(["timed", "repeat"], day));
+        Assert.Empty(engine.Outbox);
+
+        Assert.True(presenter.Reschedule(["timed", "repeat"], day, new TimeOnly(9, 0)));
+        Assert.Equal(["timed"], Asked(engine, "item_update"));
+    }
+
+    [Fact]
+    public void A_repeat_typed_for_several_goes_on_all_of_them()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+
+        Assert.True(presenter.SetDueFromText(["plain", "repeat"], "every day"));
+
+        Assert.All(["plain", "repeat"], id => Assert.Equal("every day", Item(engine, id).DueText));
+        Assert.All(["plain", "repeat"], id => Assert.True(Item(engine, id).IsRecurring));
+    }
+
+    [Fact]
+    public void A_repeat_one_of_them_is_already_on_isnt_sent_for_it_again()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+
+        presenter.SetDueFromText(["plain", "repeat"], "Every Monday 9am");
+
+        Assert.Equal(["plain"], Asked(engine, "item_update"));
+    }
+
+    [Fact]
+    public void Words_only_Todoist_can_read_are_kept_off_a_task_that_repeats()
+    {
+        // They could be a single day, which would end the repeat.
+        var presenter = NewPresenter(Dated(), out var engine);
+
+        presenter.SetDueFromText(["plain", "repeat"], "in three weeks");
+
+        Assert.Equal(["plain"], Asked(engine, "item_update"));
+        Assert.True(Item(engine, "repeat").IsRecurring);
+    }
+
+    [Fact]
+    public void Words_only_Todoist_can_read_replace_a_repeat_when_told_they_may()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+
+        presenter.SetDueFromText(["plain", "repeat"], "jeden Montag", replaceRepeats: true);
+
+        Assert.Equal(["plain", "repeat"], Asked(engine, "item_update"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_whose_words_Todoist_hasnt_read_yet_is_moved_even_to_the_day_it_had(bool alone)
+    {
+        // It still shows the day it had before the words. Passed over for that, it went wherever
+        // the words said at the next sync.
+        var presenter = NewPresenter(Dated(), out var engine);
+        var day = new DateOnly(2026, 8, 3);
+        presenter.SetDueFromText("timed", "in three weeks");
+
+        Assert.True(alone ? presenter.Reschedule("timed", day) : presenter.Reschedule(["timed", "repeat"], day));
+
+        Assert.Equal(["timed", "timed"], Asked(engine, "item_update"));
+        Assert.Equal("2026-08-03T16:30:00", JsonNode.Parse(engine.Outbox[^1].ArgsJson)!["due"]!["date"]!.ToString());
+
+        // Settled by the date that went after the words, so asking again writes nothing.
+        Assert.False(alone ? presenter.Reschedule("timed", day) : presenter.Reschedule(["timed", "repeat"], day));
+    }
+
+    [Fact]
+    public void Clearing_several_takes_every_due_date_and_passes_over_a_task_without_one()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+
+        Assert.True(presenter.ClearDue(["plain", "timed", "repeat"]));
+
+        Assert.Equal(["timed", "repeat"], Asked(engine, "item_update"));
+        Assert.All(["timed", "repeat"], id => Assert.Null(Item(engine, id).DueDate));
+        Assert.False(Item(engine, "repeat").IsRecurring);
+    }
+
+    [Fact]
+    public void Only_the_repeating_tasks_the_account_holds_are_counted_as_repeating()
+        => Assert.Equal(1, NewPresenter(Dated(), out _).RepeatingAmong(["plain", "timed", "repeat", "gone"]));
+
+    [Fact]
+    public void A_deadline_given_to_several_goes_on_each_and_leaves_the_due_dates_alone()
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+        var day = new DateOnly(2026, 8, 14);
+        presenter.SetDeadline("plain", day);
+
+        Assert.True(presenter.SetDeadline(["plain", "timed", "repeat"], day));
+
+        // The first is the single write above, so the batch passed over the task that had it.
+        Assert.Equal(["plain", "timed", "repeat"], Asked(engine, "item_update"));
+        Assert.All(["plain", "timed", "repeat"], id => Assert.Equal("2026-08-14", Item(engine, id).Deadline));
+        Assert.Equal("2026-08-03T09:00:00", Item(engine, "repeat").DueDate);
+
+        Assert.True(presenter.SetDeadline(["plain", "timed", "repeat"], null));
+        Assert.All(["plain", "timed", "repeat"], id => Assert.Null(Item(engine, id).Deadline));
+    }
+
+    [Fact]
+    public void A_sub_task_picked_out_with_its_parent_is_dated_in_its_own_right()
+    {
+        // Unlike a move or a delete, which the parent takes it along on.
+        var presenter = NewPresenter(Family(), out var engine);
+
+        presenter.Reschedule(["parent", "child"], Today);
+
+        Assert.Equal(["parent", "child"], Asked(engine, "item_update"));
+    }
+
+    [Fact]
+    public void A_date_is_noted_only_for_the_tasks_it_could_be_given_to()
+    {
+        var presenter = NewPresenter(Family(), out _);
+
+        Assert.True(presenter.Reschedule(["parent", "gone"], Today));
+        Assert.Single(presenter.History.Recent());
+        Assert.False(presenter.Reschedule(["gone"], Today));
+    }
+
+    [Fact]
+    public void A_day_given_to_several_is_saved_in_one_commit()
+    {
+        var store = new FillingStore(Family());
+        var presenter = NewPresenter(store, out _);
+
+        presenter.Reschedule(["parent", "child", "other"], Today);
+
+        Assert.Equal(1, store.Commits);
+    }
+
+    [Fact]
+    public void A_day_the_store_gives_out_on_partway_changes_nothing_and_notes_nothing()
+    {
+        var store = new FillingStore(Family()) { WritesLeft = 1 };
+        var presenter = NewPresenter(store, out var engine);
+
+        Assert.Throws<IOException>(() => presenter.Reschedule(["parent", "other"], Today));
+
+        Assert.Null(Item(engine, "parent").DueDate);
+        Assert.Empty(presenter.History.Recent());
+    }
+
+    // ---- The date boxes ------------------------------------------------------------------------
+
+    [Fact]
+    public void An_empty_box_is_refused_for_several_unless_it_opened_on_a_day_they_share()
+    {
+        Assert.False(DayBoxText.ForDueOfSeveral(DayReading.Blank, shared: false, repeats: false, english: true).Accepted);
+        Assert.True(DayBoxText.ForDueOfSeveral(DayReading.Blank, shared: true, repeats: false, english: true).Accepted);
+        Assert.False(DayBoxText.ForDeadlineOfSeveral(DayReading.Blank, shared: false, english: true).Accepted);
+        Assert.True(DayBoxText.ForDeadlineOfSeveral(DayReading.Blank, shared: true, english: true).Accepted);
+    }
+
+    [Fact]
+    public void Words_only_Todoist_can_read_are_refused_when_one_of_them_repeats()
+    {
+        Assert.False(DayBoxText.ForDueOfSeveral(DayReading.Unread, shared: true, repeats: true, english: true).Accepted);
+        Assert.True(DayBoxText.ForDueOfSeveral(DayReading.Unread, shared: true, repeats: false, english: true).Accepted);
+    }
+
+    [Fact]
+    public void They_are_taken_for_an_account_that_has_no_other_way_to_write_a_repeat()
+        => Assert.True(DayBoxText.ForDueOfSeveral(DayReading.Unread, shared: true, repeats: true, english: false).Accepted);
+
+    [Fact]
+    public void A_day_says_the_repeating_ones_keep_repeating_only_when_there_are_some()
+    {
+        Assert.EndsWith("repeating tasks keep repeating", DayBoxText.ForDueOfSeveral(DayReading.On(Today), shared: true, repeats: true, english: true).Says);
+        Assert.Equal(DayBoxText.ForDue(DayReading.On(Today)), DayBoxText.ForDueOfSeveral(DayReading.On(Today), shared: true, repeats: false, english: true));
+    }
+
     // ---- Moving --------------------------------------------------------------------------------
 
     [Fact]
@@ -467,6 +706,17 @@ public class SeveralTasksTests
         Put(store, "parent", "Parent", order: 1);
         Put(store, "child", "Child", parent: "parent");
         Put(store, "other", "Other", order: 2);
+        return store;
+    }
+
+    /// <summary>A task with no due date, one due at a time, and one that repeats, the last two on one day.</summary>
+    private static InMemorySnapshotStore Dated()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "work", """{"id":"work","name":"Work","child_order":1}""");
+        store.PutResource("items", "plain", """{"id":"plain","content":"Plain","project_id":"work","child_order":1}""");
+        store.PutResource("items", "timed", """{"id":"timed","content":"Timed","project_id":"work","child_order":2,"due":{"date":"2026-08-03T16:30:00","string":"3 Aug 16:30","is_recurring":false}}""");
+        store.PutResource("items", "repeat", """{"id":"repeat","content":"Repeat","project_id":"work","child_order":3,"due":{"date":"2026-08-03T09:00:00","string":"every monday 9am","lang":"en","is_recurring":true}}""");
         return store;
     }
 

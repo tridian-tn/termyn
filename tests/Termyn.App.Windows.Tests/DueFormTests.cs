@@ -16,6 +16,65 @@ public class DueFormTests
     private static readonly DateOnly Today = new(2026, 7, 31);
 
     [WinFormsFact]
+    public void For_several_due_on_different_days_it_opens_empty_and_only_Clear_clears_them()
+    {
+        // An empty box is how one task's due date is cleared, so Return pressed on this as it opened
+        // would have cleared them all.
+        using var dialog = Due(string.Empty, several: new DueForm.Several(Dated: true, Repeats: false));
+
+        Assert.False(dialog.CanAccept);
+        Assert.True(dialog.CanClear);
+
+        dialog.Box.Typed = "tomorrow";
+        Assert.True(dialog.CanAccept);
+    }
+
+    [WinFormsFact]
+    public void For_several_with_no_due_dates_there_is_nothing_to_clear()
+    {
+        using var dialog = Due(string.Empty, several: new DueForm.Several(Dated: false, Repeats: false));
+
+        Assert.False(dialog.CanClear);
+    }
+
+    [WinFormsFact]
+    public void For_several_with_a_repeat_the_list_says_repeats_are_kept()
+    {
+        // "Doesn't repeat" would be wrong about them, since a day leaves them repeating.
+        using var repeating = Due(string.Empty, several: new DueForm.Several(Dated: true, Repeats: true));
+        using var none = Due(string.Empty, several: new DueForm.Several(Dated: true, Repeats: false));
+
+        Assert.Equal(Strings.RepeatKept, repeating.Repeat.Items[0]);
+        Assert.Equal(Strings.RepeatNone, none.Repeat.Items[0]);
+    }
+
+    [WinFormsTheory]
+    [InlineData("", "")]
+    [InlineData("6 Aug 2026", "6 Aug 2026")]
+    [InlineData("31 Jul 2026", "31 Jul 2026")]
+    public void Going_back_to_keeping_repeats_leaves_several_tasks_where_the_box_had_them(string typed, string expected)
+    {
+        // With no day to go back to, it wrote today's, and OK would have moved them all there.
+        using var dialog = Due(string.Empty, several: new DueForm.Several(Dated: true, Repeats: true));
+        dialog.Box.Typed = typed;
+
+        dialog.Repeat.SelectedIndex = 1;
+        Assert.StartsWith("every day", dialog.Box.Typed);
+        dialog.Repeat.SelectedIndex = 0;
+
+        Assert.Equal(expected, dialog.Box.Typed);
+        Assert.Equal(expected.Length > 0, dialog.CanAccept);
+    }
+
+    [WinFormsFact]
+    public void One_tasks_due_date_still_takes_an_empty_box()
+    {
+        using var dialog = Due(string.Empty);
+
+        Assert.True(dialog.CanAccept);
+    }
+
+    [WinFormsFact]
     public void It_opens_on_the_due_date_it_was_given()
     {
         using var dialog = Due("1 Aug 2026 16:00");
@@ -341,13 +400,15 @@ public class DueFormTests
     /// <summary>The dialog for a task called "Ship it", read with the grammar quick add uses.</summary>
     /// <param name="current">The due date the box opens on</param>
     /// <param name="due">The day the task is due on now, or null when it has none</param>
+    /// <param name="several">What it's told about several tasks, or null when it's for one</param>
     /// <returns>The dialog, which the caller disposes</returns>
-    private static DueForm Due(string current, DateOnly? due = null)
+    private static DueForm Due(string current, DateOnly? due = null, DueForm.Several? several = null)
         => DueForm.For(
             "Ship it",
             current,
             Today,
             text => new QuickAddParser(new FixedClock(Today)).ReadDay(text, new DateSettings(TimeZoneInfo.Utc)),
             english: true,
-            due);
+            due,
+            several);
 }

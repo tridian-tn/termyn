@@ -33,6 +33,11 @@ namespace Termyn.App.Windows;
 /// </remarks>
 internal sealed class DueForm : Form
 {
+    /// <summary>What the dialog needs to know about several tasks, when it's for more than one.</summary>
+    /// <param name="Dated">Whether any of them has a due date to clear</param>
+    /// <param name="Repeats">Whether any of them repeats</param>
+    internal sealed record Several(bool Dated, bool Repeats);
+
     /// <summary>The time a ticked time field starts on, which is Todoist's own "in the morning".</summary>
     private static readonly TimeOnly Morning = new(9, 0);
 
@@ -46,8 +51,16 @@ internal sealed class DueForm : Form
     private readonly DateTimePicker _time;
     private readonly ComboBox _repeat;
     private readonly Button _clear;
+    private readonly Button _ok;
     private readonly DateOnly _today;
     private readonly bool _english;
+
+    /// <summary>What the Repeat list calls a day that isn't a repeat.</summary>
+    /// <remarks>
+    /// A day given to several tasks leaves the repeating ones repeating, so over those the entry
+    /// can't say they don't.
+    /// </remarks>
+    private readonly string _single;
 
     private bool _cleared;
 
@@ -63,14 +76,22 @@ internal sealed class DueForm : Form
     /// </summary>
     private DateOnly _anchor;
 
+    /// <summary>
+    /// Whether that day came from somewhere, rather than being today for want of one, when the
+    /// dialog is for several tasks.
+    /// </summary>
+    private bool _anchored;
+
     /// <summary>The repeats the Repeat list offers after its first entry, for the day they're built on.</summary>
     private RepeatRule[] _choices = [];
 
-    private DueForm(string task, string current, DateOnly today, Func<string, DayReading> read, bool english, DateOnly? due)
+    private DueForm(string task, string current, DateOnly today, Func<string, DayReading> read, bool english, DateOnly? due, Several? several)
     {
         _today = today;
         _english = english;
+        _single = several is { Repeats: true } ? Strings.RepeatKept : Strings.RepeatNone;
         _anchor = due ?? today;
+        _anchored = several is null || due is not null;
         AskForRepeat = (rule, day, time, unreadable) => RepeatForm.Ask(this, rule, day, time, unreadable, today);
 
         Text = Strings.DueTitle;
@@ -96,13 +117,17 @@ internal sealed class DueForm : Form
 
         var prompt = new Label
         {
-            Text = Strings.DuePrompt,
+            Text = several is null ? Strings.DuePrompt : Strings.DuePromptSeveral,
             Location = new Point(14, 38),
             Size = new Size(392, 20),
             ForeColor = SystemColors.GrayText,
         };
 
-        _box = new DayBox(read, DayBoxText.ForDue, today, takesTime: true, english)
+        Func<DayReading, DayVerdict> judge = several is null
+            ? DayBoxText.ForDue
+            : reading => DayBoxText.ForDueOfSeveral(reading, current.Length > 0, several.Repeats, english);
+
+        _box = new DayBox(read, judge, today, takesTime: true, english)
         {
             Location = new Point(14, 62),
         };
@@ -150,10 +175,10 @@ internal sealed class DueForm : Form
             Text = Strings.DueClear,
             Location = new Point(14, 202),
             Size = new Size(88, 30),
-            Enabled = current.Length > 0,
+            Enabled = several?.Dated ?? current.Length > 0,
         };
 
-        var ok = new Button { Text = Strings.ButtonOK, DialogResult = DialogResult.OK, Location = new Point(226, 202), Size = new Size(88, 30) };
+        _ok = new Button { Text = Strings.ButtonOK, DialogResult = DialogResult.OK, Location = new Point(226, 202), Size = new Size(88, 30) };
         var cancel = new Button { Text = Strings.ButtonCancel, DialogResult = DialogResult.Cancel, Location = new Point(318, 202), Size = new Size(88, 30) };
 
         _clear.Click += (_, _) =>
@@ -161,6 +186,10 @@ internal sealed class DueForm : Form
             _cleared = true;
             DialogResult = DialogResult.OK;
         };
+
+        // Only ever greyed for several tasks, since one task's due date takes anything.
+        _box.ReadingChanged += (_, _) => _ok.Enabled = _box.Verdict.Accepted;
+        _ok.Enabled = _box.Verdict.Accepted;
 
         _box.ReadingChanged += (_, _) => Follow();
         _time.ValueChanged += (_, _) => TimeChanged();
@@ -172,9 +201,9 @@ internal sealed class DueForm : Form
         _box.Typed = current;
         Follow();
 
-        AcceptButton = ok;
+        AcceptButton = _ok;
         CancelButton = cancel;
-        Controls.AddRange([heading, prompt, _box, at, _time, every, _repeat, _clear, ok, cancel]);
+        Controls.AddRange([heading, prompt, _box, at, _time, every, _repeat, _clear, _ok, cancel]);
 
         ActiveControl = _box.Entry;
         Shown += (_, _) => _box.Entry.SelectAll();
@@ -192,6 +221,9 @@ internal sealed class DueForm : Form
     /// <summary>The time the field shows, or null when it's unticked.</summary>
     internal TimeOnly? TimeShown => _time.Checked ? TimeOnly.FromDateTime(_time.Value) : null;
 
+    /// <summary>Whether OK will close the dialog with what's in the box.</summary>
+    internal bool CanAccept => _ok.Enabled;
+
     /// <summary>Whether clearing is offered, which it isn't on a task with no due date to clear.</summary>
     internal bool CanClear => _clear.Enabled;
 
@@ -205,9 +237,17 @@ internal sealed class DueForm : Form
     /// <param name="read">Reads what's typed into the box</param>
     /// <param name="english">Whether the account reads a typed date in English</param>
     /// <param name="due">The day the task is due on now, or null when it has none</param>
+    /// <param name="several">What it needs to know about several tasks, or null when it's for one</param>
     /// <returns>The dialog, which the caller disposes</returns>
-    internal static DueForm For(string task, string current, DateOnly today, Func<string, DayReading> read, bool english, DateOnly? due = null)
-        => new(task, current, today, read, english, due);
+    internal static DueForm For(
+        string task,
+        string current,
+        DateOnly today,
+        Func<string, DayReading> read,
+        bool english,
+        DateOnly? due = null,
+        Several? several = null)
+        => new(task, current, today, read, english, due, several);
 
     /// <summary>
     /// Sets the time field as a person would, for a test with no field to click.
@@ -290,9 +330,15 @@ internal sealed class DueForm : Form
         // Only a start the words gave: one read into them — the next 24th, say, for a task moved
         // off its date by hand — isn't the day the task is on, and Doesn't repeat puts the anchor back.
         if (reading is { Kind: DayReadingKind.Day, Day: { } day })
+        {
             _anchor = day;
+            _anchored = true;
+        }
         else if (started && rule?.Start is { } start)
+        {
             _anchor = start;
+            _anchored = true;
+        }
 
         _choosing = true;
         try
@@ -303,7 +349,7 @@ internal sealed class DueForm : Form
                 ? Array.FindIndex(_choices, c => Same(c with { Time = rule.Time }, rule))
                 : -1;
 
-            var labels = new List<string> { Strings.RepeatNone };
+            var labels = new List<string> { _single };
             labels.AddRange(_choices.Select(Label));
 
             if (reading.Kind is DayReadingKind.Repeat && matched < 0)
@@ -376,8 +422,11 @@ internal sealed class DueForm : Form
 
         // Doesn't repeat on a box already holding one day has nothing to change, and the entry for
         // the box's own words, above Custom…, is the words already there.
+        //
+        // Several tasks with no day between them go back to the empty box they opened on. Written
+        // in as today, the day would have moved them all there.
         if (index == 0 && reading.Kind is DayReadingKind.Repeat)
-            _box.Typed = QuickAddParser.Written(_anchor, time, _english);
+            _box.Typed = _anchored ? QuickAddParser.Written(_anchor, time, _english) : string.Empty;
         else if (index == _repeat.Items.Count - 1)
             ChooseCustom();
         else if (index > 0 && index <= _choices.Length)
@@ -479,10 +528,19 @@ internal sealed class DueForm : Form
     /// <param name="read">Reads what's typed into the box, as quick add would</param>
     /// <param name="english">Whether the account reads a typed date in English</param>
     /// <param name="due">The day the task is due on now, which a repeat picked off the list is built on</param>
+    /// <param name="several">What it needs to know about several tasks, or null when it's for one</param>
     /// <returns>What the due date is to be, empty to clear it, or null when the dialog was cancelled</returns>
-    internal static string? Ask(IWin32Window owner, string task, string current, DateOnly today, Func<string, DayReading> read, bool english, DateOnly? due)
+    internal static string? Ask(
+        IWin32Window owner,
+        string task,
+        string current,
+        DateOnly today,
+        Func<string, DayReading> read,
+        bool english,
+        DateOnly? due,
+        Several? several = null)
     {
-        using var dialog = For(task, current, today, read, english, due);
+        using var dialog = For(task, current, today, read, english, due, several);
         return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.Answer : null;
     }
 }

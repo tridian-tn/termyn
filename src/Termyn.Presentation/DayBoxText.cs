@@ -49,6 +49,37 @@ public static class DayBoxText
         _ => new(Strings.DayBoxDueForTodoist, true),
     };
 
+    /// <summary>What the due-date box says about what's been typed into it for several tasks.</summary>
+    /// <remarks>
+    /// An empty box clears a due date, so one that opened empty because the tasks are due on
+    /// different days isn't accepted: Return pressed on it would wipe every one of them. And words
+    /// only Todoist can read aren't taken for a task that repeats, since they could be a single day,
+    /// which would end the repeat.
+    ///
+    /// They are for an account that reads another language, where a repeat is one of the things
+    /// only Todoist can read and there'd be no other way to write one. The window asks first.
+    /// </remarks>
+    /// <param name="reading">What it was read as</param>
+    /// <param name="shared">Whether the box opened on a day they're all due</param>
+    /// <param name="repeats">Whether any of them repeats</param>
+    /// <param name="english">Whether the account reads a typed date in English</param>
+    /// <returns>The line under the box, and whether OK takes it</returns>
+    public static DayVerdict ForDueOfSeveral(DayReading reading, bool shared, bool repeats, bool english) => reading.Kind switch
+    {
+        DayReadingKind.Blank when !shared => new(Strings.DayBoxSeveral, false),
+        DayReadingKind.Day when repeats => new(Format(Strings.DayBoxDueKeepsRepeats, Written(reading)), true),
+        DayReadingKind.Unread when repeats && english => new(Strings.DayBoxDueUnreadRepeats, false),
+        _ => ForDue(reading),
+    };
+
+    /// <summary>What the deadline box says about what's been typed into it for several tasks.</summary>
+    /// <param name="reading">What it was read as</param>
+    /// <param name="shared">Whether the box opened on a deadline they all have</param>
+    /// <param name="english">Whether the account reads a typed date in English</param>
+    /// <returns>The line under the box, and whether OK takes it</returns>
+    public static DayVerdict ForDeadlineOfSeveral(DayReading reading, bool shared, bool english)
+        => reading.Kind is DayReadingKind.Blank && !shared ? new(Strings.DayBoxSeveral, false) : ForDeadline(reading, english);
+
     /// <summary>What the deadline box says about what's been typed into it.</summary>
     /// <remarks>
     /// The examples in a refusal are the grammar's, like <see cref="Hint"/>'s, so they're handed to
