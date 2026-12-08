@@ -1515,6 +1515,7 @@ internal sealed class MainForm : Form
         _presenter.RestoreCollapsed(state.CollapsedTasks);
         _presenter.SetGroupBySection(state.GroupBySection);
         _presenter.RestoreGroupedViews(state.GroupedViews);
+        _presenter.RestoreSubtaskViews(state.SubtaskViews);
     }
 
     /// <summary>A size in the window's display pixels as it would be at 100%, which is how sizes are saved.</summary>
@@ -1602,6 +1603,7 @@ internal sealed class MainForm : Form
             ShowDescription = !_detail.Panel2Collapsed,
             GroupBySection = _presenter.GroupBySection,
             GroupedViews = _presenter.GroupedViews,
+            SubtaskViews = _presenter.SubtaskViews,
             DescriptionHeight = _descriptionHeight,
             WindowX = bounds.X,
             WindowY = bounds.Y,
@@ -1662,7 +1664,8 @@ internal sealed class MainForm : Form
     private void FoldAll(bool collapsed) => Folding(() => _presenter.FoldAll(collapsed));
 
     /// <summary>
-    /// Folds something, and leaves the selection somewhere it can still be seen.
+    /// Folds something, or stops showing sub-tasks, and leaves the selection somewhere it can still be
+    /// seen.
     /// </summary>
     /// <remarks>
     /// A fold that closes over the selected task takes its row off the list, and the panel beside
@@ -1676,14 +1679,17 @@ internal sealed class MainForm : Form
     /// Several selected are left alone while any of them is still on screen. Folded away together,
     /// they go to the place the first of them was folded into.
     /// </remarks>
-    /// <param name="fold">The fold to carry out, answering whether it changed anything</param>
+    /// <param name="fold">What to carry out, answering whether it changed anything</param>
     private void Folding(Func<bool> fold)
     {
         var was = _outline.SelectedIds;
+        var copy = _outline.SelectedCopy;
 
         if (!fold() || was.Count == 0 || _outline.SelectedRows.Count > 0) return;
 
-        if (_presenter.NearestShown(was[0]) is { } instead) _outline.SelectId(instead);
+        // The same copy of it, where it's listed under more than one label: what was folded away went
+        // with its parent to each of them.
+        if (_presenter.NearestShown(was[0]) is { } instead) _outline.SelectId(instead, copy);
     }
 
     // ---- Rendering -----------------------------------------------------------------------------
@@ -3632,7 +3638,9 @@ internal sealed class MainForm : Form
             _presenter.GroupedBy,
             _presenter.GroupableColumns,
             _outline.ShownColumns,
-            rows is [var shown] ? _presenter.ProjectToShow(shown.Id) : null);
+            rows is [var shown] ? _presenter.ProjectToShow(shown.Id) : null,
+            _presenter.ShowingSubtasks,
+            _presenter.CanShowSubtasks);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
@@ -4009,6 +4017,15 @@ internal sealed class MainForm : Form
 
             case AppCommand.ToggleCompleted:
                 _ = ToggleCompletedAsync();
+                return false;
+
+            // Only where the menu entry's lit, since the palette lists it in every view.
+            case AppCommand.ToggleSubtasks:
+                if (_presenter.CanShowSubtasks)
+                {
+                    Guarded(() => Folding(() => _presenter.SetShowSubtasks(!_presenter.ShowingSubtasks)));
+                }
+
                 return false;
 
             // Only where the menu entry's lit. Ctrl+G reaches here from any view, and flipping the

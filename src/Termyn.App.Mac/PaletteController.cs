@@ -28,6 +28,7 @@ internal sealed class PaletteController(Func<string, IReadOnlyList<PaletteEntry>
         AppCommand.NewSection,
         AppCommand.SyncNow,
         AppCommand.ToggleCompleted,
+        AppCommand.ToggleSubtasks,
         AppCommand.GroupBySection,
         AppCommand.Undo,
         AppCommand.Redo,

@@ -196,6 +196,106 @@ public class FoldsAcrossRestartTests : IDisposable
         Assert.Equal(new[] { "Loose", "Filed" }, presenter.Rows.Select(r => r.Content).ToArray());
     }
 
+    // ---- Showing sub-tasks, saved alongside them -------------------------------------------------
+
+    /// <summary>A task wearing a label, with one under it that isn't.</summary>
+    private static InMemorySnapshotStore Labelled()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "p", """{"id":"p","name":"Work","child_order":1}""");
+        store.PutResource("labels", "l", """{"id":"l","name":"fun","item_order":1}""");
+        store.PutResource("items", "a", """{"id":"a","content":"Parent","project_id":"p","child_order":1,"labels":["fun"]}""");
+        store.PutResource("items", "b", """{"id":"b","content":"Child","project_id":"p","parent_id":"a","child_order":1}""");
+        return store;
+    }
+
+    [WinFormsFact]
+    public void A_view_showing_sub_tasks_still_shows_them_after_a_restart()
+    {
+        using (var window = Window(out var first, Labelled()))
+        {
+            first.Select(ViewSelection.OfLabel("fun"));
+            Assert.False(window.NewContext(null).ShowingSubtasks);
+            Assert.True(window.NewContext(null).CanShowSubtasks);
+
+            window.Run(AppCommand.ToggleSubtasks);
+
+            Assert.True(window.NewContext(null).ShowingSubtasks);
+            window.Close();
+        }
+
+        using var second = Window(out var presenter, Labelled());
+        presenter.Select(ViewSelection.OfLabel("fun"));
+
+        Assert.Equal(new[] { "Parent", "Child" }, presenter.Rows.Select(r => r.Content).ToArray());
+
+        second.Run(AppCommand.ToggleSubtasks);
+
+        Assert.Equal(new[] { "Parent" }, presenter.Rows.Select(r => r.Content).ToArray());
+    }
+
+    // ---- Where the selection goes with them -----------------------------------------------------
+
+    /// <summary>The task above given a second label, so it's listed twice grouped by label.</summary>
+    private static InMemorySnapshotStore LabelledTwice()
+    {
+        var store = Labelled();
+        store.PutResource("labels", "m", """{"id":"m","name":"money","item_order":2}""");
+        store.PutResource("items", "a", """{"id":"a","content":"Parent","project_id":"p","child_order":1,"labels":["fun","money"]}""");
+        return store;
+    }
+
+    [WinFormsFact]
+    public void Turning_sub_tasks_off_takes_the_selection_to_the_task_that_brought_it()
+    {
+        using var window = Window(out var presenter, Labelled());
+        var outline = TestWindow.Find<OutlineView>(window);
+        presenter.Select(ViewSelection.OfLabel("fun"));
+        window.Run(AppCommand.ToggleSubtasks);
+        outline.SelectId("b");
+        Assert.Equal("b", outline.SelectedId);
+
+        window.Run(AppCommand.ToggleSubtasks);
+
+        Assert.Equal("a", outline.SelectedId);
+    }
+
+    [WinFormsFact]
+    public void Folding_the_second_copy_of_a_task_stays_on_it_and_can_be_undone()
+    {
+        using var window = Window(out var presenter, LabelledTwice());
+        var outline = TestWindow.Find<OutlineView>(window);
+        presenter.Select(ViewSelection.OfLabel("fun"));
+        window.Run(AppCommand.ToggleSubtasks);
+        window.Run(AppCommand.GroupByLabels);
+        Assert.Equal(new[] { "fun", "Parent", "Child", "money", "Parent", "Child" }, presenter.Rows.Select(r => r.Content).ToArray());
+        outline.SelectId("a", copy: 1);
+
+        Assert.True(outline.Fold(Keys.Left));
+
+        Assert.Equal(new[] { "fun", "Parent", "money", "Parent" }, presenter.Rows.Select(r => r.Content).ToArray());
+        Assert.Equal(new[] { 3 }, outline.SelectedIndices.Cast<int>().ToArray());
+
+        Assert.True(outline.Fold(Keys.Right));
+
+        Assert.Equal(new[] { 4 }, outline.SelectedIndices.Cast<int>().ToArray());
+    }
+
+    [WinFormsFact]
+    public void Folding_over_the_selection_goes_to_the_copy_it_was_under()
+    {
+        using var window = Window(out var presenter, LabelledTwice());
+        var outline = TestWindow.Find<OutlineView>(window);
+        presenter.Select(ViewSelection.OfLabel("fun"));
+        window.Run(AppCommand.ToggleSubtasks);
+        window.Run(AppCommand.GroupByLabels);
+        outline.SelectId("b", copy: 1);
+
+        window.Run(AppCommand.CollapseAll);
+
+        Assert.Equal(new[] { 3 }, outline.SelectedIndices.Cast<int>().ToArray());
+    }
+
     private string Saved() => File.Exists(_config) ? File.ReadAllText(_config) : string.Empty;
 
     /// <summary>One for the run. Nothing here reaches the network; the check just wants a client.</summary>

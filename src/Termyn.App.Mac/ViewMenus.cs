@@ -29,6 +29,7 @@ internal static class ViewMenus
     public const string ShowAllColumns = "showAllTaskColumns:";
     public const string ResetColumns = "resetTaskColumns:";
     public const string GroupBySection = "toggleGroupBySection:";
+    public const string Subtasks = "toggleSubtasks:";
 
     /// <summary>Groups the open view by the column in the item's tag, or stops grouping it for none.</summary>
     public const string GroupBy = "groupByColumn:";

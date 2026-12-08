@@ -397,6 +397,37 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void The_views_showing_sub_tasks_come_back_after_a_restart()
+    {
+        // Saved over a file that already has two, by a store that read it, as the app does from one
+        // start to the next. The one turned off mustn't come back.
+        File.WriteAllText(Config, """{"view":{"subtaskViews":["label:Phone","filter:f"]}}""");
+        var store = new SettingsStore(Config);
+        var loaded = store.Load();
+        Assert.Equal(["label:Phone", "filter:f"], loaded.View.SubtaskViews);
+
+        store.Save(loaded with { View = loaded.View with { SubtaskViews = ["label:Phone"] } });
+
+        Assert.Equal(["label:Phone"], new SettingsStore(Config).Load().View.SubtaskViews);
+    }
+
+    [Fact]
+    public void The_views_showing_sub_tasks_count_towards_a_changed_view_whatever_order_they_are_in()
+    {
+        var one = new ViewState { SubtaskViews = ["a", "b"] };
+        var same = new ViewState { SubtaskViews = ["b", "a"] };
+
+        Assert.Equal(one, same);
+        Assert.Equal(one.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(one, new ViewState { SubtaskViews = ["a", "c"] });
+        Assert.NotEqual(new ViewState(), one);
+    }
+
+    [Fact]
+    public void Signing_out_forgets_which_views_show_sub_tasks()
+        => Assert.Empty(new ViewState { SubtaskViews = ["label:Phone"] }.WithoutAccount().SubtaskViews);
+
+    [Fact]
     public void The_description_panel_starts_closed()
     {
         // One more thing on screen for someone who doesn't use descriptions, so it is asked for

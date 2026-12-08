@@ -24,7 +24,8 @@ namespace Termyn.Presentation;
 /// <param name="HasChildren">
 /// Whether anything is filed under it, which is what decides that a row is offered an expander at
 /// all. Answered from the outline being built rather than from the task, so a sub-task filtered out
-/// of the view it is being shown in doesn't leave its parent claiming children nobody can see.
+/// of the view it is being shown in doesn't leave its parent claiming children nobody can see. In a
+/// view showing sub-tasks only the ones brought in count, since they're all a fold hides there.
 /// </param>
 /// <param name="Collapsed">Whether what is filed under it is currently being kept out of sight.</param>
 /// <param name="Advancing">
@@ -105,7 +106,16 @@ public sealed record TaskRow(
     string CompletedDate = "",
 
     /// <summary>When the task was ticked off, for ordering by it.</summary>
-    DateTimeOffset? CompletedAt = null);
+    DateTimeOffset? CompletedAt = null,
+
+    /// <summary>
+    /// Whether the task isn't one the view picks, and is only there because a task above it is.
+    /// </summary>
+    /// <remarks>
+    /// For grouping. One of these goes wherever its parent goes, since the day or the value it'd go
+    /// under on its own isn't why it's in the view.
+    /// </remarks>
+    bool BroughtIn = false);
 
 /// <summary>
 /// One comment, as the pane draws it.
@@ -217,6 +227,15 @@ public sealed class MainPresenter
     private readonly Lock _publishing = new();
 
     private IReadOnlyList<TaskRow> _allRows = [];
+
+    /// <summary>
+    /// The outline as it's laid out with nothing folded, which is what folding everything goes by.
+    /// </summary>
+    /// <remarks>
+    /// Not always the nesting in <see cref="_allRows"/>: under headings a sub-task can be away from
+    /// its parent, and the parent may then have nothing under it to fold.
+    /// </remarks>
+    private IReadOnlyList<TaskRow> _unfolded = [];
 
     /// <summary>
     /// Every task in the account as rows, for search. Built on the first keystroke rather than on
@@ -1559,6 +1578,10 @@ public sealed class MainPresenter
         }
 
         Rekey(_groupBy, key => RenamedLabelKey(key, renames));
+
+        var following = _subtaskViews.Select(key => RenamedLabelKey(key, renames)).ToList();
+        _subtaskViews.Clear();
+        _subtaskViews.UnionWith(following);
     }
 
     /// <summary>
@@ -3917,7 +3940,8 @@ public sealed class MainPresenter
 
     /// <summary>
     /// Flattens the tasks in the current selection into an outline, depth-first, so a sub-task
-    /// appears under its parent. A task whose parent isn't in view becomes a root of its own.
+    /// appears under its parent. A task whose parent isn't in view becomes a root of its own. In a
+    /// view showing sub-tasks, each task it picks brings everything under it.
     /// </summary>
     private List<TaskRow> BuildOutline(ModelSnapshot snapshot, bool scoped)
     {
@@ -3936,10 +3960,24 @@ public sealed class MainPresenter
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
 
         var (selected, selectedCompleted) = scoped ? InSelection(snapshot) : (_ => true, _ => true);
-        var visible = VisibleItems(snapshot, withKept: true)
+        var items = VisibleItems(snapshot, withKept: true);
+        var visible = items
             .Where(i => i.Id.Length > 0 && selected(i))
             .ToList();
         var present = visible.Select(i => i.Id).ToHashSet();
+
+        var withSubtasks = scoped && WithSubtasks;
+        var broughtIn = new HashSet<string>(StringComparer.Ordinal);
+        if (withSubtasks)
+        {
+            foreach (var item in Beneath(items, present))
+            {
+                visible.Add(item);
+                broughtIn.Add(item.Id);
+            }
+
+            present.UnionWith(broughtIn);
+        }
 
         var byParent = visible
             .GroupBy(i => i.ParentId is { } p && present.Contains(p) ? p : string.Empty)
@@ -3954,6 +3992,14 @@ public sealed class MainPresenter
         var emitted = new HashSet<string>();
         Emit(string.Empty, 0);
 
+        // Data with a task above itself gives everything in the loop a parent in view, once the ones
+        // between have been brought in, and none of it a place at the top. What the view picked is
+        // still shown, as it is without them.
+        if (broughtIn.Count > 0)
+        {
+            foreach (var item in visible.Where(i => !broughtIn.Contains(i.Id))) EmitTask(item, 0);
+        }
+
         // Less what's already up there, kept where it was for a moment after being ticked off.
         if (ShowingCompleted)
             rows.AddRange(CompletedRows(snapshot, i => selectedCompleted(i) && !present.Contains(i.Id), Row));
@@ -3965,15 +4011,22 @@ public sealed class MainPresenter
             if (!byParent.TryGetValue(parentKey, out var children))
                 return;
 
-            foreach (var item in children)
-            {
-                // A parent cycle in the data would otherwise recurse until the stack goes.
-                if (!emitted.Add(item.Id))
-                    continue;
+            foreach (var item in children) EmitTask(item, depth);
+        }
 
-                rows.Add(Row(item, depth) with { HasChildren = byParent.ContainsKey(item.Id) });
-                Emit(item.Id, depth + 1);
-            }
+        void EmitTask(TaskItem item, int depth)
+        {
+            // A parent cycle in the data would otherwise recurse until the stack goes.
+            if (!emitted.Add(item.Id)) return;
+
+            var under = byParent.GetValueOrDefault(item.Id);
+
+            rows.Add(Row(item, depth) with
+            {
+                HasChildren = under is not null && (!withSubtasks || under.Any(c => broughtIn.Contains(c.Id))),
+                BroughtIn = broughtIn.Contains(item.Id),
+            });
+            Emit(item.Id, depth + 1);
         }
 
         TaskRow Row(TaskItem item, int depth)
@@ -4021,6 +4074,37 @@ public sealed class MainPresenter
                 : null;
 
         DateTimeOffset Now() => TimeZoneInfo.ConvertTime(_clock.UtcNow, snapshot.TimeZone);
+    }
+
+    /// <summary>
+    /// The tasks filed under the ones a view picks, at any depth, that it doesn't pick itself.
+    /// </summary>
+    /// <remarks>
+    /// Leaving out the tasks the view picks is also what ends this where the data has a task above
+    /// itself. A task has one parent, so the only way into such a loop is from a picked task in it.
+    /// </remarks>
+    /// <param name="items">Every task the outline could show</param>
+    /// <param name="picked">The ids of the tasks the view picks</param>
+    /// <returns>Each one once</returns>
+    private static List<TaskItem> Beneath(List<TaskItem> items, HashSet<string> picked)
+    {
+        var byParent = items
+            .Where(i => i.Id.Length > 0 && i.ParentId is not null && !picked.Contains(i.Id))
+            .ToLookup(i => i.ParentId!, StringComparer.Ordinal);
+
+        var found = new List<TaskItem>();
+        var from = new Stack<string>(picked);
+
+        while (from.TryPop(out var parent))
+        {
+            foreach (var child in byParent[parent])
+            {
+                found.Add(child);
+                from.Push(child.Id);
+            }
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -4243,18 +4327,201 @@ public sealed class MainPresenter
         }
 
         var ordered = Ordered(rows);
-
-        // One or the other, never both. Grouping lays the view out flat under its days, and a fold
-        // hides what sits under a task — which, under a day, is nothing at all. Sections are another
-        // matter: a sub-task is always in its parent's section, so the tree survives being grouped
-        // and folds work under the headings as they do without them.
-        //
-        // A column's grouping goes under either, and lays its tasks out flat the way the days do,
-        // so nothing is folded while it's on.
         var column = ColumnGroup;
-        var outer = Grouping ? ByDay(ordered) : BySection(column == TaskColumn.None ? Folded(ordered) : ordered);
-        Rows = column == TaskColumn.None ? outer : ByColumn(outer, column);
+
+        if (Nesting)
+        {
+            // Folded last, since it's the headings that settle which tasks are still under their
+            // parent. No sections here: the views that show sub-tasks aren't a project's.
+            var laid = Grouping ? ByDay(ordered) : ordered;
+            _unfolded = column == TaskColumn.None ? laid : ByColumn(laid, column);
+            Rows = WithoutFoldedSubtasks(_unfolded);
+        }
+        else
+        {
+            // One or the other, never both. Grouping lays the view out flat under its days, and a
+            // fold hides what sits under a task — which, under a day, is nothing at all. Sections
+            // are another matter: a sub-task is always in its parent's section, so the tree survives
+            // being grouped and folds work under the headings as they do without them.
+            //
+            // A column's grouping goes under either, and lays its tasks out flat the way the days
+            // do, so nothing is folded while it's on.
+            var outer = Grouping ? ByDay(ordered) : BySection(column == TaskColumn.None ? Folded(ordered) : ordered);
+            _unfolded = ordered;
+            Rows = column == TaskColumn.None ? outer : ByColumn(outer, column);
+        }
+
         Status = ComposeStatus(pending, failed);
+    }
+
+    /// <summary>
+    /// The views that show the sub-tasks of the tasks they pick, by the view's sidebar key.
+    /// </summary>
+    /// <remarks>
+    /// One per view, as the groupings are: wanting them in Today says nothing about a filter that
+    /// looks for something in particular. Changed only under <see cref="_publishing"/>, since the
+    /// outline is built from it there.
+    /// </remarks>
+    private readonly HashSet<string> _subtaskViews = new(StringComparer.Ordinal);
+
+    /// <summary>Whether the open view shows the sub-tasks of the tasks it picks.</summary>
+    public bool ShowingSubtasks
+    {
+        get
+        {
+            lock (_publishing)
+                return WithSubtasks;
+        }
+    }
+
+    /// <summary>
+    /// Whether the open view is one that showing sub-tasks would change.
+    /// </summary>
+    /// <remarks>
+    /// Not during a search, which answers from the whole account and lays its matches out flat.
+    /// </remarks>
+    public bool CanShowSubtasks
+    {
+        get
+        {
+            lock (_publishing)
+                return PicksTasks && !Searching;
+        }
+    }
+
+    /// <summary>
+    /// Whether the open view picks tasks one at a time, by their date, a label or a query.
+    /// </summary>
+    /// <remarks>
+    /// A project, a section, the Inbox and All aren't among them. A sub-task is always in its
+    /// parent's project and section, so those have every sub-task already.
+    /// </remarks>
+    private bool PicksTasks
+        => Selection.View is SmartView.Today or SmartView.Upcoming || Selection.LabelName is not null || Selection.FilterId is not null;
+
+    /// <summary>Whether the open view shows sub-tasks, read under <see cref="_publishing"/>.</summary>
+    private bool WithSubtasks => PicksTasks && _subtaskViews.Contains(Selection.Key);
+
+    /// <summary>Whether sub-tasks stay under their parents when the outline's put under headings.</summary>
+    private bool Nesting => WithSubtasks && !Searching;
+
+    /// <summary>
+    /// Shows or hides the sub-tasks of the tasks the open view picks.
+    /// </summary>
+    /// <remarks>
+    /// Published rather than republished, since it changes which tasks are in the outline at all.
+    /// </remarks>
+    /// <param name="on">True to show them</param>
+    /// <returns>False when it was already that way, or the view isn't one it would change</returns>
+    public bool SetShowSubtasks(bool on)
+    {
+        lock (_publishing)
+        {
+            if (!PicksTasks || !(on ? _subtaskViews.Add(Selection.Key) : _subtaskViews.Remove(Selection.Key))) return false;
+        }
+
+        Publish();
+
+        return true;
+    }
+
+    /// <summary>Every view that shows sub-tasks, in order, for saving with the rest of the view state.</summary>
+    public IReadOnlyList<string> SubtaskViews
+    {
+        get
+        {
+            lock (_publishing)
+                return _subtaskViews.Order(StringComparer.Ordinal).ToList();
+        }
+    }
+
+    /// <summary>Puts back the views a previous session left showing sub-tasks.</summary>
+    /// <param name="saved">Their sidebar keys</param>
+    public void RestoreSubtaskViews(IEnumerable<string> saved)
+    {
+        var restored = saved.ToList();
+
+        lock (_publishing)
+        {
+            _subtaskViews.Clear();
+            _subtaskViews.UnionWith(restored);
+        }
+
+        // On a start this comes before the first projection, and there's nothing yet to change.
+        if (_projectedFrom is not null) Publish();
+    }
+
+    /// <summary>
+    /// Files an outline under headings, keeping a sub-task under its parent wherever the two go
+    /// under the same one.
+    /// </summary>
+    /// <remarks>
+    /// A task the view picks goes under its own headings, so each heading has everything that
+    /// belongs to it. Where its parent isn't under the same one, it's at the top level there. A task
+    /// that was only brought in goes wherever its parent does.
+    ///
+    /// Each heading's tree is finished before any of it is written out. A task can leave its parent
+    /// and have a sub-task of its own under the parent's heading, and written as it was found that
+    /// one would land among the parent's other sub-tasks and take the ones after it.
+    /// </remarks>
+    /// <typeparam name="T">What tells one heading from another</typeparam>
+    /// <param name="rows">The outline, depth-first</param>
+    /// <param name="headings">The headings a task goes under on its own account</param>
+    /// <returns>The rows under each heading, depth-first from the top level</returns>
+    private Dictionary<T, List<TaskRow>> Filed<T>(IReadOnlyList<TaskRow> rows, Func<TaskRow, IEnumerable<T>> headings)
+        where T : notnull
+    {
+        var roots = new Dictionary<T, List<Node>>();
+
+        foreach (var node in Nest(rows)) File(node, []);
+
+        // The rest are still among the siblings they were sorted with.
+        if (!Sort.IsDefault)
+        {
+            var kept = Kept();
+            foreach (var top in roots.Values) top.Sort((a, b) => Compare(a.Row, b.Row, kept));
+        }
+
+        return roots.ToDictionary(r => r.Key, r => Written(r.Value));
+
+        void File(Node node, Dictionary<T, Node> above)
+        {
+            var here = new Dictionary<T, Node>();
+
+            foreach (var heading in node.Row.BroughtIn ? above.Keys : headings(node.Row))
+            {
+                var filed = here[heading] = new Node(node.Row);
+
+                if (above.TryGetValue(heading, out var parent))
+                {
+                    parent.Children.Add(filed);
+                }
+                else
+                {
+                    if (!roots.TryGetValue(heading, out var top)) roots[heading] = top = [];
+
+                    top.Add(filed);
+                }
+            }
+
+            foreach (var child in node.Children) File(child, here);
+        }
+
+        static List<TaskRow> Written(List<Node> top)
+        {
+            var written = new List<TaskRow>();
+            Write(top, 0);
+            return written;
+
+            void Write(List<Node> siblings, int depth)
+            {
+                foreach (var node in siblings)
+                {
+                    written.Add(node.Row with { Depth = depth, HasChildren = node.Children.Any(c => c.Row.BroughtIn), Collapsed = false });
+                    Write(node.Children, depth + 1);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -4266,7 +4533,8 @@ public sealed class MainPresenter
     ///
     /// The tasks go flat to be grouped. A sub-task due on a different day from its parent can't sit
     /// under both its parent and its own day, and the day is what this view is for — so nesting is
-    /// what gives, and every task stands under the day it's due.
+    /// what gives, and every task stands under the day it's due. With sub-tasks showing, one due the
+    /// same day as its parent stays under it, and so does one that isn't due in the week ahead.
     ///
     /// A finished task keeps to the bottom under no heading at all, the way it does everywhere
     /// else: it isn't work waiting on a day.
@@ -4282,6 +4550,8 @@ public sealed class MainPresenter
         // column was clicked for — and neither has anything to say about which day comes first.
         var days = new SortedDictionary<DateOnly, List<TaskRow>>();
         var loose = new List<TaskRow>();
+        var nested = new List<TaskRow>();
+        var nesting = Nesting;
         var kept = Kept();
 
         foreach (var row in rows)
@@ -4291,17 +4561,33 @@ public sealed class MainPresenter
             // A finished task keeps to the bottom, and so does anything with no day to file it
             // under — shown under no heading rather than quietly dropped. One only just ticked off
             // stays under its day until it goes.
-            if (Settled(row, kept) || row.DueOn is not { } due)
+            if (Settled(row, kept) || (row.DueOn is null && !(nesting && row.BroughtIn)))
             {
                 loose.Add(row);
                 continue;
             }
 
+            if (nesting)
+            {
+                nested.Add(row);
+                continue;
+            }
+
+            var due = row.DueOn!.Value;
             if (!days.TryGetValue(due, out var under))
                 days[due] = under = [];
 
             under.Add(row with { Depth = 0, HasChildren = false, Collapsed = false });
         }
+
+        // A sub-task came in among its siblings, wherever its parent was sorted to.
+        if (!Sort.IsDefault)
+        {
+            foreach (var under in days.Values) under.Sort((a, b) => Compare(a, b, kept));
+        }
+
+        // Only ever asked the day of a task the view picked, which has one.
+        foreach (var (day, under) in Filed(nested, row => new[] { row.DueOn!.Value })) days[day] = under;
 
         var grouped = new List<TaskRow>(rows.Count + days.Count);
 
@@ -4635,7 +4921,8 @@ public sealed class MainPresenter
     ///
     /// Flat, the way the days are. A sub-task can have a different priority or label from its
     /// parent, and it goes under its own rather than its parent's. A task with several labels goes
-    /// under each of them, so it can be on screen more than once.
+    /// under each of them, so it can be on screen more than once. With sub-tasks showing, one that
+    /// goes under the same value as its parent stays under the parent.
     ///
     /// Finished work keeps to the bottom under no heading, as it does everywhere else.
     /// </remarks>
@@ -4647,6 +4934,7 @@ public sealed class MainPresenter
         if (rows.Count == 0 || _projectedFrom is not { } snapshot) return rows;
 
         var kept = Kept();
+        var nesting = Nesting;
         var grouped = new List<TaskRow>(rows.Count * 2);
         var settled = new List<TaskRow>();
         var stretch = new List<TaskRow>();
@@ -4665,8 +4953,8 @@ public sealed class MainPresenter
                 continue;
             }
 
-            var flat = row with { Depth = 0, HasChildren = false, Collapsed = false };
-            (Settled(row, kept) ? settled : stretch).Add(flat);
+            var settling = Settled(row, kept);
+            (settling ? settled : stretch).Add(nesting && !settling ? row : row with { Depth = 0, HasChildren = false, Collapsed = false });
         }
 
         Flush();
@@ -4698,10 +4986,10 @@ public sealed class MainPresenter
     /// </summary>
     /// <remarks>
     /// The groups come in the column's own order: highest priority first, the earliest day first,
-    /// names alphabetically. Sorted by the same column the other way, they turn round with it. The
-    /// tasks keep whatever order they arrived in within each group.
+    /// names alphabetically. Sorted by the same column the other way, they turn round with it. Within
+    /// each group the tasks are in the order the outline's sorted by, or the account's own.
     /// </remarks>
-    /// <param name="tasks">The tasks in the stretch, flat</param>
+    /// <param name="tasks">The tasks in the stretch, flat unless the view's showing sub-tasks</param>
     /// <param name="column">The column to group by</param>
     /// <param name="scope">The id of the heading the stretch is under, or empty for none</param>
     /// <param name="depth">How far in the headings sit</param>
@@ -4712,21 +5000,25 @@ public sealed class MainPresenter
         if (tasks.Count == 0) return [];
 
         var values = new Dictionary<string, GroupValue>(StringComparer.Ordinal);
-        var none = new List<TaskRow>();
+        var none = new GroupValue(string.Empty, NoValue(column));
 
-        foreach (var task in tasks)
+        if (Nesting)
         {
-            var any = false;
-
-            foreach (var value in ValuesOf(task, column, today))
+            foreach (var (group, filed) in Filed(tasks, GroupsOf)) group.Rows.AddRange(filed);
+        }
+        else
+        {
+            foreach (var task in tasks)
             {
-                if (!values.TryGetValue(value.Key, out var group)) values[value.Key] = group = value;
-
-                group.Rows.Add(task);
-                any = true;
+                foreach (var group in GroupsOf(task)) group.Rows.Add(task);
             }
 
-            if (!any) none.Add(task);
+            // A sub-task came in among its siblings, wherever its parent was sorted to.
+            if (!Sort.IsDefault)
+            {
+                var kept = Kept();
+                foreach (var group in values.Values.Append(none)) group.Rows.Sort((a, b) => Compare(a, b, kept));
+            }
         }
 
         var ordered = values.Values.ToList();
@@ -4742,13 +5034,29 @@ public sealed class MainPresenter
             shown.AddRange(group.Rows);
         }
 
-        if (none.Count > 0)
+        if (none.Rows.Count > 0)
         {
-            shown.Add(GroupRow($"group:{scope}:{column}:none", NoValue(column), depth));
-            shown.AddRange(none);
+            shown.Add(GroupRow($"group:{scope}:{column}:none", none.Title, depth));
+            shown.AddRange(none.Rows);
         }
 
         return shown;
+
+        // The same group each time for the same value, and the one for none when a task hasn't any.
+        IEnumerable<GroupValue> GroupsOf(TaskRow task)
+        {
+            var any = false;
+
+            foreach (var value in ValuesOf(task, column, today))
+            {
+                if (!values.TryGetValue(value.Key, out var group)) values[value.Key] = group = value;
+
+                any = true;
+                yield return group;
+            }
+
+            if (!any) yield return none;
+        }
     }
 
     /// <summary>The values a task is grouped under: one, none, or for labels as many as it has.</summary>
@@ -4976,17 +5284,18 @@ public sealed class MainPresenter
     /// Whether anything on screen could still be folded, or unfolded.
     /// </summary>
     /// <remarks>
-    /// Neither is offered where the view is grouped by day or by a column: it's laid out flat, so
-    /// nothing on screen has anything under it, and an entry that did nothing visible would be
-    /// worse than one that's plainly unavailable. Nor during a search, for the same reason: the results are
-    /// flat, and the rows a fold would act on are the view's, hidden behind them.
+    /// Neither is offered where the view is grouped by day or by a column, unless it's showing
+    /// sub-tasks: it's laid out flat, so nothing on screen has anything under it, and an entry that
+    /// did nothing visible would be worse than one that's plainly unavailable. Nor during a search,
+    /// for the same reason: the results are flat, and the rows a fold would act on are the view's,
+    /// hidden behind them.
     /// </remarks>
     public bool CanCollapseAll
     {
         get
         {
             lock (_publishing)
-                return Foldable && _allRows.Any(r => r.HasChildren && !_collapsed.Contains(r.Id));
+                return Foldable && _unfolded.Any(r => r.HasChildren && !_collapsed.Contains(r.Id));
         }
     }
 
@@ -4996,12 +5305,12 @@ public sealed class MainPresenter
         get
         {
             lock (_publishing)
-                return Foldable && _allRows.Any(r => r.HasChildren && _collapsed.Contains(r.Id));
+                return Foldable && _unfolded.Any(r => r.HasChildren && _collapsed.Contains(r.Id));
         }
     }
 
     /// <summary>Whether the rows on screen are the view's outline, which folding acts on.</summary>
-    private bool Foldable => !Grouping && !Searching && ColumnGroup == TaskColumn.None;
+    private bool Foldable => Nesting || (!Grouping && !Searching && ColumnGroup == TaskColumn.None);
 
     /// <summary>
     /// Folds, or unfolds, every task in the view that has anything under it.
@@ -5029,9 +5338,10 @@ public sealed class MainPresenter
             if (!Foldable)
                 return false;
 
-            foreach (var row in _allRows)
-                if (row.HasChildren)
-                    changed |= collapsed ? _collapsed.Add(row.Id) : _collapsed.Remove(row.Id);
+            foreach (var row in _unfolded.Where(r => r.HasChildren))
+            {
+                changed |= collapsed ? _collapsed.Add(row.Id) : _collapsed.Remove(row.Id);
+            }
         }
 
         if (changed)
@@ -5041,51 +5351,44 @@ public sealed class MainPresenter
     }
 
     /// <summary>
-    /// The task standing in for one that a fold has taken off the screen — its nearest ancestor
-    /// that is still on it.
+    /// The task standing in for one that has gone off the screen with the sub-tasks it was among —
+    /// its nearest ancestor that is still on it.
     /// </summary>
     /// <remarks>
-    /// For a selection that has just been folded away. Read from the whole outline, where the
-    /// nesting is all still there, against the rows actually on screen — so the answer is the row
-    /// the user's task has been folded into, however many levels up that turns out to be.
+    /// For a selection that has just been folded away, or was on a sub-task in a view that's stopped
+    /// showing them. Read from the account, since the view may not have the task at all now, against
+    /// the rows actually on screen — so the answer is the row the user's task was under, however many
+    /// levels up that turns out to be.
     /// </remarks>
     /// <param name="id">A task that was on screen and now isn't</param>
     /// <returns>The nearest ancestor still on screen, or null when there is none</returns>
     public string? NearestShown(string id)
     {
-        // Both lists from the one publish: the sync's can replace either of them in between.
-        IReadOnlyList<TaskRow> all;
+        // Both from the one publish: the sync's can replace either of them in between.
+        ModelSnapshot? snapshot;
         IReadOnlyList<TaskRow> rows;
         lock (_publishing)
         {
-            all = _allRows;
+            snapshot = _projectedFrom;
             rows = Rows;
         }
 
-        var at = -1;
-        for (var i = 0; i < all.Count; i++)
-            if (all[i].Id == id)
-            {
-                at = i;
-                break;
-            }
-
-        if (at < 0)
-            return null;
+        if (snapshot is null) return null;
 
         var shown = rows.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
-        var depth = all[at].Depth;
-
-        // Backwards up the chain rather than to the first shallower row: that one is the parent,
-        // and the parent can be folded away itself.
-        for (var i = at - 1; i >= 0; i--)
+        var parents = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in snapshot.Items)
         {
-            if (all[i].Depth >= depth)
-                continue;
+            if (item.ParentId is { } above) parents[item.Id] = above;
+        }
 
-            depth = all[i].Depth;
-            if (shown.Contains(all[i].Id))
-                return all[i].Id;
+        // All the way up rather than only to the parent, which can be folded away itself. Each link
+        // is taken out as it's followed, so data with a task above itself comes to an end.
+        while (parents.Remove(id, out var parent))
+        {
+            if (shown.Contains(parent)) return parent;
+
+            id = parent;
         }
 
         return null;
@@ -5127,6 +5430,55 @@ public sealed class MainPresenter
 
             if (collapsed)
                 under = row.Depth;
+        }
+
+        return shown;
+    }
+
+    /// <summary>
+    /// <see cref="Folded"/> for a view showing sub-tasks, where a fold hides only the ones that were
+    /// brought in.
+    /// </summary>
+    /// <remarks>
+    /// A task the view picked is always shown. It may have been folded away in its project long ago,
+    /// and it's still due today, or still wearing the label. One whose parent is hidden moves out to
+    /// sit under the nearest task above it that isn't, and what was brought in with it stays with it.
+    /// </remarks>
+    /// <param name="rows">The outline, depth-first, headings and all</param>
+    /// <returns>The rows that should be on screen</returns>
+    private IReadOnlyList<TaskRow> WithoutFoldedSubtasks(IReadOnlyList<TaskRow> rows)
+    {
+        if (_collapsed.Count == 0) return rows;
+
+        var shown = new List<TaskRow>(rows.Count);
+
+        // The task open at each level: whether what was brought in under it is hidden, and the depth
+        // it's shown at. A hidden one has the depth of the nearest shown above it.
+        var above = new List<(bool Hides, int Depth)>();
+
+        foreach (var row in rows)
+        {
+            // Never under a task, though a column's can be indented under a day's. The tasks after it
+            // start from the top level again.
+            if (row.IsHeading)
+            {
+                shown.Add(row);
+                continue;
+            }
+
+            if (above.Count > row.Depth) above.RemoveRange(row.Depth, above.Count - row.Depth);
+
+            var (hides, depth) = above.Count > 0 ? above[^1] : (false, -1);
+
+            if (row.BroughtIn && hides)
+            {
+                above.Add((true, depth));
+                continue;
+            }
+
+            var collapsed = row.HasChildren && _collapsed.Contains(row.Id);
+            shown.Add(row with { Depth = depth + 1, Collapsed = collapsed });
+            above.Add((collapsed, depth + 1));
         }
 
         return shown;
@@ -5215,7 +5567,7 @@ public sealed class MainPresenter
 
         void Emit(List<Node> siblings)
         {
-            siblings.Sort((a, b) => Compare(a.Row, b.Row));
+            siblings.Sort((a, b) => Compare(a.Row, b.Row, kept));
 
             foreach (var node in siblings)
             {
@@ -5223,29 +5575,31 @@ public sealed class MainPresenter
                 Emit(node.Children);
             }
         }
+    }
 
-        int Compare(TaskRow a, TaskRow b)
-        {
-            // Completed rows keep to the bottom whatever the column. Their place stopped meaning
-            // anything when they were ticked off, and sorting by priority is not a request to have
-            // last month's finished work back among this week's. One ticked off a moment ago holds
-            // its place until it goes.
-            if (Settled(a, kept) != Settled(b, kept))
-                return Settled(a, kept) ? 1 : -1;
+    /// <summary>Which of two rows comes first in the order the user asked for.</summary>
+    /// <param name="a">One row</param>
+    /// <param name="b">The other</param>
+    /// <param name="kept">What's being kept where it was, from <see cref="Kept"/></param>
+    /// <returns>Less than nought when <paramref name="a"/> comes first</returns>
+    private int Compare(TaskRow a, TaskRow b, HashSet<string> kept)
+    {
+        // Completed rows keep to the bottom whatever the column. Their place stopped meaning
+        // anything when they were ticked off, and sorting by priority is not a request to have
+        // last month's finished work back among this week's. One ticked off a moment ago holds
+        // its place until it goes.
+        if (Settled(a, kept) != Settled(b, kept)) return Settled(a, kept) ? 1 : -1;
 
-            // An empty cell goes to the bottom whichever way the column points: blank is not the
-            // smallest value in the column, it is the absence of one.
-            if (Blank(a) != Blank(b))
-                return Blank(a) ? 1 : -1;
+        // An empty cell goes to the bottom whichever way the column points: blank is not the
+        // smallest value in the column, it is the absence of one.
+        if (Blank(a) != Blank(b)) return Blank(a) ? 1 : -1;
 
-            var order = Sort.Descending ? -Key(a, b) : Key(a, b);
-            if (order != 0)
-                return order;
+        var order = Sort.Descending ? -Key(a, b) : Key(a, b);
+        if (order != 0) return order;
 
-            // Ties read alphabetically, then by id so the same list comes out the same way twice.
-            var content = string.Compare(a.Content, b.Content, StringComparison.CurrentCultureIgnoreCase);
-            return content != 0 ? content : string.CompareOrdinal(a.Id, b.Id);
-        }
+        // Ties read alphabetically, then by id so the same list comes out the same way twice.
+        var content = string.Compare(a.Content, b.Content, StringComparison.CurrentCultureIgnoreCase);
+        return content != 0 ? content : string.CompareOrdinal(a.Id, b.Id);
 
         int Key(TaskRow a, TaskRow b) => Sort.Column switch
         {
@@ -5428,6 +5782,7 @@ public sealed class MainPresenter
         AppCommand.NewSection,
         AppCommand.SyncNow,
         AppCommand.ToggleCompleted,
+        AppCommand.ToggleSubtasks,
         AppCommand.GroupBySection,
         AppCommand.Undo,
         AppCommand.Redo,
@@ -5451,7 +5806,9 @@ public sealed class MainPresenter
             GroupingBySection: GroupBySection,
             CanGroupBySection: CanGroupBySection,
             GroupedBy: GroupedBy,
-            Groupable: GroupableColumns);
+            Groupable: GroupableColumns,
+            ShowingSubtasks: ShowingSubtasks,
+            CanShowSubtasks: CanShowSubtasks);
 
         foreach (var command in PaletteActions)
         {

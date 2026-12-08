@@ -199,6 +199,9 @@ public static class Menus
             MenuEntry.Of(AppCommand.PreviousView),
             MenuEntry.Of(AppCommand.NextView),
             MenuEntry.AfterRule(AppCommand.ToggleCompleted),
+
+            // Remembered for each view, unlike the one above it.
+            MenuEntry.Of(AppCommand.ToggleSubtasks),
             MenuEntry.Of(AppCommand.GroupBySection),
 
             // Remembered for each view, and also on a right-click on a column's header.

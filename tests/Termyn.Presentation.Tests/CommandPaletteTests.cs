@@ -158,6 +158,7 @@ public class CommandPaletteTests
                 AppCommand.NewSection,
                 AppCommand.SyncNow,
                 AppCommand.ToggleCompleted,
+                AppCommand.ToggleSubtasks,
                 AppCommand.GroupBySection,
                 AppCommand.Undo,
                 AppCommand.Redo,

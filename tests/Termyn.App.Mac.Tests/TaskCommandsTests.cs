@@ -127,6 +127,26 @@ public class TaskCommandsTests
     }
 
     [AppKitFact]
+    public void Show_sub_tasks_is_lit_in_a_label_and_ticked_for_that_view_alone()
+    {
+        var presenter = FakeAccount.Presenter();
+        var commands = FakeAccount.Commands(presenter);
+
+        // All has every sub-task already.
+        Assert.False(commands.State(AppCommand.ToggleSubtasks, null).Enabled);
+
+        presenter.Select(ViewSelection.OfLabel("home"));
+        Assert.True(commands.State(AppCommand.ToggleSubtasks, null).Enabled);
+        Assert.False(commands.State(AppCommand.ToggleSubtasks, null).Checked);
+
+        presenter.SetShowSubtasks(true);
+        Assert.True(commands.State(AppCommand.ToggleSubtasks, null).Checked);
+
+        presenter.Select(ViewSelection.OfLabel("urgent"));
+        Assert.False(commands.State(AppCommand.ToggleSubtasks, null).Checked);
+    }
+
+    [AppKitFact]
     public void Redo_is_lit_after_an_undo_and_does_the_delete_again()
     {
         var presenter = FakeAccount.Presenter();
