@@ -36,6 +36,7 @@ public enum AppCommand
     MoveUp,
     MoveDown,
     MoveTo,
+    ShowInProject,
     ShowInTodoist,
     Delete,
 
@@ -203,6 +204,10 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// <param name="GroupedBy">The column the open view is grouped by, or none</param>
 /// <param name="Groupable">The columns the open view can be grouped by, or null for none of them</param>
 /// <param name="ShownColumns">The outline's columns that are showing, or null where there's no outline to ask</param>
+/// <param name="ProjectToShow">
+/// The name of the project the task can be shown in, or null when there's none to go to or the open
+/// view is already one project
+/// </param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -227,7 +232,8 @@ public sealed record CommandContext(
     bool CanRedo = false,
     TaskColumn GroupedBy = TaskColumn.None,
     IReadOnlyCollection<TaskColumn>? Groupable = null,
-    IReadOnlyCollection<TaskColumn>? ShownColumns = null)
+    IReadOnlyCollection<TaskColumn>? ShownColumns = null,
+    string? ProjectToShow = null)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -344,11 +350,12 @@ public static class Commands
     /// away and the account is held read-only.
     /// </summary>
     /// <remarks>
-    /// Show in Todoist only opens a page, for a task or a sidebar row alike, and Undo is greyed by
-    /// its own rule, since the engine says there's nothing to undo while it's waiting.
+    /// Show in Todoist only opens a page, for a task or a sidebar row alike, and showing a task in
+    /// its project only opens a view. Undo is greyed by its own rule, since the engine says there's
+    /// nothing to undo while it's waiting.
     /// </remarks>
     public static bool IsWrite(AppCommand command)
-        => (IsTaskCommand(command) && command is not AppCommand.ShowInTodoist)
+        => (IsTaskCommand(command) && command is not (AppCommand.ShowInProject or AppCommand.ShowInTodoist))
            || (IsSelectionCommand(command) && command is not AppCommand.ShowSelectionInTodoist)
            || command is AppCommand.NewTask or AppCommand.NewProject or AppCommand.NewSection or AppCommand.QuickAdd;
 
@@ -409,6 +416,12 @@ public static class Commands
             AppCommand.MoveUp => new CommandState(Strings.CommandMoveUp, can.CanMoveUp),
             AppCommand.MoveDown => new CommandState(Strings.CommandMoveDown, can.CanMoveDown),
             AppCommand.MoveTo => new CommandState(Strings.CommandMoveTo, can.CanMoveTo),
+
+            // Named for the project, so it says where it goes. Greyed in a view that's already one
+            // project, and over several tasks, which needn't share one.
+            AppCommand.ShowInProject => task is not null && context.ProjectToShow is { } project
+                ? new CommandState(string.Format(CultureInfo.CurrentCulture, Strings.CommandShowInProject, project), true)
+                : new CommandState(Strings.CommandShowInProjectNone, false),
 
             // No ellipsis: nothing opens here to ask anything, the browser just goes to the task.
             AppCommand.ShowInTodoist => new CommandState(Strings.CommandShowInTodoist, can.CanShowInTodoist),

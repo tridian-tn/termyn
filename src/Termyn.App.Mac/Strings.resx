@@ -260,6 +260,18 @@
     <value>Priority {0}</value>
     <comment>Priority submenu item. {0} is 1 to 4, 1 being the highest, as Todoist numbers them.</comment>
   </data>
+  <data name="ShowInProjectNone" xml:space="preserve">
+    <value>Show in Project</value>
+    <comment>Task menu item that opens the project the task is in, greyed when there's no project to go to. With one, it has the project's name instead: "Show in Work".</comment>
+  </data>
+  <data name="ShowInProjectAlready" xml:space="preserve">
+    <value>This task is already shown in its project.</value>
+    <comment>Window subtitle when ⇧⌘O is pressed in a project, a section or the Inbox, where there's no other project to show the task in.</comment>
+  </data>
+  <data name="ShowInProjectGone" xml:space="preserve">
+    <value>The task or its project is no longer there.</value>
+    <comment>Window subtitle when a task can't be shown in its project because one of them was deleted while the menu was open.</comment>
+  </data>
   <data name="ShowInTodoist" xml:space="preserve">
     <value>Show in Todoist</value>
     <comment>Task menu item that opens the selected task in Todoist's web app.</comment>

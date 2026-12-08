@@ -47,6 +47,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         AppCommand.MoveUp,
         AppCommand.MoveDown,
         AppCommand.MoveTo,
+        AppCommand.ShowInProject,
         AppCommand.ShowInTodoist,
         AppCommand.Delete,
         AppCommand.NewTask,
@@ -75,6 +76,9 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
 
     /// <summary>Opens the popover that moves a task to another project or section. Set by the window.</summary>
     public Action<string>? OpenMoveTo { get; set; }
+
+    /// <summary>Opens the project a task is in, with the task selected. Set by the window.</summary>
+    public Action<string>? OpenProjectOf { get; set; }
 
     /// <summary>Puts the selection on a task once the rows it's in have arrived. Set by the task list.</summary>
     public Action<string>? SelectWhenShown { get; set; }
@@ -114,6 +118,8 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         AppCommand.DueNone => Strings.DueNone,
         AppCommand.Priority1 or AppCommand.Priority2 or AppCommand.Priority3 or AppCommand.Priority4
             => string.Format(CultureInfo.CurrentCulture, Strings.PriorityN, (int)(Commands.PriorityOf(command) ?? Priority.P4)),
+        // The shared words already have the project's name in them, and read the same on a Mac.
+        AppCommand.ShowInProject => state.Enabled ? state.Label : Strings.ShowInProjectNone,
         AppCommand.ShowInTodoist => Strings.ShowInTodoist,
         AppCommand.Delete => Strings.Delete,
         AppCommand.NewTask => Strings.MenuNewTask,
@@ -251,6 +257,10 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
                 Guarded(() => presenter.SetPriority(id, Commands.PriorityOf(command) ?? Priority.P4));
                 break;
 
+            case AppCommand.ShowInProject:
+                OpenProjectOf?.Invoke(id);
+                break;
+
             case AppCommand.ShowInTodoist:
                 if (Links.Openable(presenter.TodoistLinkFor(id)) is { } link)
                     NSWorkspace.SharedWorkspace.OpenUrl(new NSUrl(link));
@@ -272,8 +282,8 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
     /// <remarks>
     /// The menu greys these when they can't run, which is right for the menu but leaves the key with
     /// nothing to do: AppKit won't send a disabled item's action, so ⌘] on a task with nothing above
-    /// it would otherwise just beep. The list asks this first. A turned-away token greys them too,
-    /// but that's said by the banner, and has nothing to do with where the task sits.
+    /// it would otherwise just beep. The list asks this first. A turned-away token greys the ones
+    /// that write too, but that's said by the banner, and has nothing to do with where the task sits.
     /// </remarks>
     /// <param name="command">The command the key belongs to</param>
     /// <param name="taskId">The selected task, or null for none</param>
@@ -281,7 +291,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
     public bool Explain(AppCommand command, string? taskId)
     {
         if (taskId is null
-            || presenter.ReconnectNeeded
+            || (presenter.ReconnectNeeded && Commands.IsWrite(command))
             || State(command, taskId).Enabled
             || Refusal(command, taskId) is not { } why)
         {
@@ -303,6 +313,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         AppCommand.Outdent => Strings.IndentTopLevel,
         AppCommand.MoveUp or AppCommand.MoveDown => Strings.MoveAtEnd,
         AppCommand.MoveTo => Strings.MoveCompletedRefused,
+        AppCommand.ShowInProject => presenter.ShowingOneProject ? Strings.ShowInProjectAlready : Strings.ShowInProjectGone,
         _ => null,
     };
 
@@ -380,6 +391,26 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         else
             say(string.Format(CultureInfo.CurrentCulture, Strings.MovedNotShown, destination.Path));
     });
+
+    /// <summary>
+    /// Opens the project a task is in and selects the task there, or says that one of them has gone.
+    /// </summary>
+    /// <param name="id">The task</param>
+    /// <returns>True when the project was opened</returns>
+    public bool ShowInProject(string id)
+    {
+        var shown = false;
+
+        // Only when it was turned away. One that threw has already said what went wrong.
+        if (Guarded(() => shown = presenter.ShowInProject(id)) && !shown)
+        {
+            say(Strings.ShowInProjectGone);
+        }
+
+        if (shown) SelectWhenShown?.Invoke(id);
+
+        return shown;
+    }
 
     /// <summary>
     /// Stays on a sub-task just added if the view shows it, or says it won't. A row that never
@@ -493,5 +524,6 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         GroupingBySection: presenter.GroupBySection,
         CanGroupBySection: presenter.CanGroupBySection,
         GroupedBy: presenter.GroupedBy,
-        Groupable: presenter.GroupableColumns);
+        Groupable: presenter.GroupableColumns,
+        ProjectToShow: presenter.ProjectToShow(taskId));
 }

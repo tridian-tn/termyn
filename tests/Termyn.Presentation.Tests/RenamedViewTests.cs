@@ -109,6 +109,7 @@ public class RenamedViewTests
     }
 
     [Theory]
+    [InlineData("show")]
     [InlineData("indent")]
     [InlineData("add")]
     [InlineData("drop")]
@@ -118,7 +119,7 @@ public class RenamedViewTests
         await presenter.CaptureAsync("Plan #Work", TestContext.Current.CancellationToken);
         presenter.Select(ViewSelection.OfProject("p1"));
         var parent = presenter.Rows.Single().Id;
-        presenter.AddSubtask(parent, "Step");
+        var step = presenter.AddSubtask(parent, "Step")!;
         await presenter.CaptureAsync("Other #Work", TestContext.Current.CancellationToken);
         var other = presenter.Rows.Single(r => r.Content == "Other").Id;
         presenter.SetCollapsed(parent, true);
@@ -134,6 +135,7 @@ public class RenamedViewTests
 
         var done = how switch
         {
+            "show" => presenter.ShowInProject(step),
             "indent" => presenter.Indent(other),
             "add" => presenter.AddSubtask(parent, "More") is not null,
             _ => presenter.Drop(other, new DropTarget(parent, DropZone.Onto, 0, 1)),

@@ -60,9 +60,62 @@ public class MainWindowControllerTests
         await Close(window, scheduler);
     }
 
-    private static (MainWindowController Window, SyncScheduler Scheduler) Open()
+    [AppKitFact]
+    public async Task Showing_a_task_in_its_project_selects_it_there_with_the_keyboard_in_the_list()
     {
         var presenter = FakeAccount.Presenter(plan: ("pro", true));
+        var (window, scheduler) = Open(presenter);
+        await Settle(0.3);
+
+        presenter.Select(ViewSelection.OfLabel("home"));
+        await Settle(0.3);
+        window.Window!.MakeFirstResponder(Outline(window.Window.ContentView!)!);
+
+        window.RunOnTask(AppCommand.ShowInProject, "a");
+        await Settle(0.3);
+
+        Assert.Equal("project:p1", presenter.SelectedKey);
+        Assert.Equal("a", window.SelectedTaskForTest);
+        Assert.Same(window.ListFocusForTest, window.Window.FirstResponder);
+
+        await Close(window, scheduler);
+    }
+
+    [AppKitFact]
+    public async Task A_task_shown_in_its_project_is_scrolled_to_even_on_the_same_row()
+    {
+        // The first row in both views, with the list scrolled to the bottom of the first of them.
+        var presenter = FakeAccount.Presenter(plan: ("pro", true), prepare: store =>
+        {
+            for (var i = 10; i < 110; i++)
+            {
+                store.PutResource("items", $"t{i}", $$"""{"id":"t{{i}}","content":"Task {{i}}","project_id":"p1","child_order":{{i}},"labels":["home"]}""");
+            }
+        });
+        var (window, scheduler) = Open(presenter);
+        await Settle(0.3);
+        presenter.Select(ViewSelection.OfLabel("home"));
+        await Settle(0.3);
+
+        var list = Assert.IsAssignableFrom<NSTableView>(window.ListFocusForTest);
+        list.SelectRow(0, byExtendingSelection: false);
+        list.ScrollRowToVisible(list.RowCount - 1);
+        Assert.Equal("a", window.SelectedTaskForTest);
+        Assert.True(list.RowsInRect(list.VisibleRect()).Location > 0);
+
+        window.RunOnTask(AppCommand.ShowInProject, "a");
+        await Settle(0.3);
+
+        Assert.Equal("a", window.SelectedTaskForTest);
+        Assert.Equal(0, (int)list.SelectedRow);
+        Assert.Equal(0, (int)list.RowsInRect(list.VisibleRect()).Location);
+
+        await Close(window, scheduler);
+    }
+
+    private static (MainWindowController Window, SyncScheduler Scheduler) Open(MainPresenter? presenter = null)
+    {
+        presenter ??= FakeAccount.Presenter(plan: ("pro", true));
         var scheduler = new SyncScheduler(ct => presenter.SyncAsync(ct));
         var window = new MainWindowController(presenter, scheduler, new AuthPresenter(new FakeApi(), new FakeSecrets { Stored = "tok" }), new RecordingLog(), _ => { });
         window.Window!.AlphaValue = 0;

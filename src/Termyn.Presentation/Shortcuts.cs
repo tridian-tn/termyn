@@ -81,6 +81,9 @@ public static class Shortcuts
         // O for open, and the outline's alone for the same reason as the move: it's the task under
         // the cursor that goes to the browser.
         Bind(Ctrl, Key.O, AppCommand.ShowInTodoist, Outline),
+
+        // Shift on the same letter, since it opens the same task somewhere else.
+        Bind(Ctrl | Shift, Key.O, AppCommand.ShowInProject, Outline),
         Bind(None, Key.Delete, AppCommand.Delete, Outline),
 
         // Kept off the window, where it would take Ctrl+Z away from every text box in it — undoing

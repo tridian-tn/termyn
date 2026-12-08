@@ -995,6 +995,14 @@ The file is deleted from Todoist as well, and that can't be undone.</value>
     <value>Already at the end of its list.</value>
     <comment>Status bar when moving a task past the end of its list.</comment>
   </data>
+  <data name="ShowInProjectAlready" xml:space="preserve">
+    <value>This task is already shown in its project.</value>
+    <comment>Status bar when Ctrl+Shift+O is pressed in a project, a section or the Inbox, where there's no other project to show the task in.</comment>
+  </data>
+  <data name="ShowInProjectGone" xml:space="preserve">
+    <value>The task or its project is no longer there.</value>
+    <comment>Status bar when a task can't be shown in its project because one of them was deleted while the menu was open.</comment>
+  </data>
   <data name="ShowInTodoistNotYet" xml:space="preserve">
     <value>Todoist hasn't got this task yet. It will once it has synced.</value>
     <comment>Status bar when opening a task in Todoist that hasn't been sent there yet.</comment>

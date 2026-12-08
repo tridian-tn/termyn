@@ -180,6 +180,14 @@
     <value>Move to…</value>
     <comment>Sends the task to another project or section, picked in a dialog.</comment>
   </data>
+  <data name="CommandShowInProject" xml:space="preserve">
+    <value>Show in {0}</value>
+    <comment>Opens the project the task is in and selects the task there. {0} is the project's name, or the Inbox's.</comment>
+  </data>
+  <data name="CommandShowInProjectNone" xml:space="preserve">
+    <value>Show in project</value>
+    <comment>The same entry, greyed, when there's no project to go to: the view is already one project, or several tasks are selected.</comment>
+  </data>
   <data name="CommandShowInTodoist" xml:space="preserve">
     <value>Show in Todoist</value>
     <comment>Opens the task's page on Todoist's website.</comment>

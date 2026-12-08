@@ -310,6 +310,35 @@ public class CommandsTests
         Assert.Equal("Show in Todoist", State(AppCommand.ShowInTodoist, unsynced).Label);
     }
 
+    [Fact]
+    public void Showing_a_task_in_its_project_names_the_project()
+    {
+        var somewhere = new CommandContext(Row(), ProjectToShow: "Work");
+        var nowhere = new CommandContext(Row());
+
+        Assert.Equal(new CommandState("Show in Work", true), State(AppCommand.ShowInProject, somewhere));
+        Assert.Equal(new CommandState("Show in project", false), State(AppCommand.ShowInProject, nowhere));
+    }
+
+    [Fact]
+    public void Several_tasks_are_not_offered_a_project_to_be_shown_in()
+    {
+        var several = new CommandContext(Tasks: [Row(), Row() with { Id = "i2" }], ProjectToShow: "Work");
+
+        Assert.False(State(AppCommand.ShowInProject, several).Enabled);
+        Assert.False(Commands.ActsOnSeveral(AppCommand.ShowInProject));
+    }
+
+    [Fact]
+    public void A_task_can_be_shown_in_its_project_while_the_token_is_turned_away()
+    {
+        // It only opens a view, so there's nothing for Todoist to refuse.
+        var waiting = new CommandContext(Row(), ProjectToShow: "Work", ReconnectNeeded: true);
+
+        Assert.True(State(AppCommand.ShowInProject, waiting).Enabled);
+        Assert.False(State(AppCommand.Rename, waiting).Enabled);
+    }
+
     [Theory]
     [InlineData(SidebarKind.Project, "Show project in Todoist")]
     [InlineData(SidebarKind.Filter, "Show filter in Todoist")]
