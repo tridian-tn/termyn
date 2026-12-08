@@ -147,6 +147,25 @@ public class RenamedViewTests
     }
 
     [Fact]
+    public async Task A_task_can_be_shown_in_its_project_before_its_new_name_is_published()
+    {
+        // The row on screen is still under the old name then, and it's the one the menu opens over.
+        var (presenter, api) = Seeded(out var engine);
+        await presenter.CaptureAsync("Plan #Work", TestContext.Current.CancellationToken);
+        presenter.Select(ViewSelection.Of(SmartView.All));
+        var task = presenter.Rows.Single().Id;
+
+        api.Next = NamingTasks(["i1"], Json.Change("items", "i1", """{"id":"i1","content":"Plan","project_id":"p1","child_order":1}"""));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("i1", presenter.CurrentIdOf(task));
+        Assert.Equal(task, presenter.Rows.Single().Id);
+
+        Assert.Equal("Work", presenter.ProjectToShow(task));
+        Assert.True(presenter.ShowInProject(task));
+        Assert.Equal(["i1"], presenter.Rows.Select(r => r.Id));
+    }
+
+    [Fact]
     public async Task A_new_task_just_ticked_off_keeps_its_moment_when_the_server_names_it()
     {
         var (presenter, api) = Seeded();

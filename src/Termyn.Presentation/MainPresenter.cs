@@ -2705,7 +2705,7 @@ public sealed class MainPresenter
         {
             if (_projectedFrom is not { } snapshot || ShowingOneProject) return null;
 
-            return HomeOf(snapshot, _engine.Resolve(id))?.Name;
+            return TaskIn(snapshot, id) is { } task ? HomeOf(snapshot, task)?.Name : null;
         }
     }
 
@@ -2737,23 +2737,41 @@ public sealed class MainPresenter
     public bool ShowInProject(string id)
     {
         var snapshot = _engine.Snapshot();
-        var task = _engine.Resolve(id);
 
-        if (HomeOf(snapshot, task) is not { } home) return false;
+        if (TaskIn(snapshot, id) is not { } task || HomeOf(snapshot, task) is not { } home) return false;
 
         bool flat;
         lock (_publishing)
             flat = _groupBy.ContainsKey(home.View.Key);
 
-        if (!flat) Unfold(Above(snapshot, task));
+        if (!flat) Unfold(Above(snapshot, task.Id));
 
         Open(home.View, home.View.Key);
         return true;
     }
 
+    /// <summary>
+    /// A task in a snapshot, by the name it was asked for under or the one it goes by now.
+    /// </summary>
+    /// <remarks>
+    /// A sync can rename a task made here after the snapshot was taken, and the snapshot still has it
+    /// under the old name. Looked up only by the name it has now, a task that's on screen would seem
+    /// to have gone.
+    /// </remarks>
+    /// <param name="snapshot">The account as it stood</param>
+    /// <param name="id">The task, by whatever name the outline holds it under</param>
+    /// <returns>The task, finished or not, or null when it's under neither name</returns>
+    private TaskItem? TaskIn(ModelSnapshot snapshot, string id)
+    {
+        return Named(id) ?? (_engine.Resolve(id) is var now && now != id ? Named(now) : null);
+
+        TaskItem? Named(string name)
+            => snapshot.Items.FirstOrDefault(i => i.Id == name) ?? snapshot.CompletedItems.FirstOrDefault(i => i.Id == name);
+    }
+
     /// <summary>Every task one is nested under, from its parent up.</summary>
     /// <param name="snapshot">The account as it stands</param>
-    /// <param name="id">The task, by the name it has now</param>
+    /// <param name="id">The task, by its name in the snapshot</param>
     /// <returns>Their ids, or none for a task at the top level</returns>
     private static string[] Above(ModelSnapshot snapshot, string id)
     {
@@ -2778,17 +2796,18 @@ public sealed class MainPresenter
     /// Forgets that tasks were folded, ahead of a publish that has to show what's under them.
     /// </summary>
     /// <remarks>
-    /// Compared by the names they have now. A task made here and folded is held under our own id
-    /// until the publish after the sync that renames it, so between the two its new name finds
-    /// nothing to remove, and the publish would fold it again.
+    /// Compared by the names they were given and the ones they have now. A task made here and folded
+    /// is held under our own id until the publish after the sync that renames it, so between the two
+    /// its new name finds nothing to remove, and the publish would fold it again. Both names, since
+    /// the sync can rename it between one side being looked up and the other.
     /// </remarks>
     /// <param name="ids">The tasks to unfold</param>
     private void Unfold(params string[] ids)
     {
-        var named = ids.Select(_engine.Resolve).ToHashSet(StringComparer.Ordinal);
+        var named = ids.Concat(ids.Select(_engine.Resolve)).ToHashSet(StringComparer.Ordinal);
 
         lock (_publishing)
-            _collapsed.RemoveWhere(id => named.Contains(_engine.Resolve(id)));
+            _collapsed.RemoveWhere(id => named.Contains(id) || named.Contains(_engine.Resolve(id)));
     }
 
     /// <summary>
@@ -2799,14 +2818,10 @@ public sealed class MainPresenter
     /// same name further down, since it also has the tasks with no project at all.
     /// </remarks>
     /// <param name="snapshot">The account as it stands</param>
-    /// <param name="id">The task, by the name it has now</param>
-    /// <returns>The view and its name, or null when the task isn't held or its project isn't shown</returns>
-    private static (ViewSelection View, string Name)? HomeOf(ModelSnapshot snapshot, string id)
+    /// <param name="task">The task, from the same snapshot</param>
+    /// <returns>The view and its name, or null when its project isn't shown</returns>
+    private static (ViewSelection View, string Name)? HomeOf(ModelSnapshot snapshot, TaskItem task)
     {
-        var task = snapshot.Items.FirstOrDefault(i => i.Id == id) ?? snapshot.CompletedItems.FirstOrDefault(i => i.Id == id);
-
-        if (task is null) return null;
-
         if (SmartViews.IsInbox(task, snapshot.InboxProjectId))
         {
             return (ViewSelection.Of(SmartView.Inbox), ViewPath.Named(SmartView.Inbox));

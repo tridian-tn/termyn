@@ -4411,7 +4411,7 @@ internal sealed class MainForm : Form
         _sidebarKey = _presenter.SelectedKey;
         Highlight();
 
-        _outline.SelectId(_presenter.CurrentIdOf(id));
+        _outline.SelectId(id);
         _outline.Focus();
     }
 
