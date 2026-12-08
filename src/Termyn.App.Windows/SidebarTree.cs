@@ -78,6 +78,12 @@ internal sealed class SidebarTree : BufferedTreeView
     /// <summary>Raised when a task from the outline is let go on a row that takes it.</summary>
     public event Action<string, SidebarNode>? TaskDropRequested;
 
+    /// <summary>
+    /// Raised when the tree is right-clicked where there's no row, with where on the screen the
+    /// menu should open.
+    /// </summary>
+    public event Action<Point>? SpaceMenuRequested;
+
     /// <summary>The row being dragged, or null when no drag out of this tree is under way.</summary>
     private SidebarNode? _dragging;
 
@@ -162,6 +168,7 @@ internal sealed class SidebarTree : BufferedTreeView
 
             // A menu asked for with the mouse, which the keyboard sends with lParam -1.
             case WmContextMenu when m.LParam != -1 && !SelectForMenu(PointToClient(PointOf(m.LParam))):
+                if (IsSpace(PointToClient(PointOf(m.LParam)))) SpaceMenuRequested?.Invoke(PointOf(m.LParam));
                 return;
 
             default:
@@ -201,8 +208,8 @@ internal sealed class SidebarTree : BufferedTreeView
     /// <remarks>
     /// The tree leaves its selection where it was on a right-click, and the sidebar's commands act
     /// on the selected row, so without this the menu would open over one project and rename
-    /// another. Selecting it opens its view, as a left click would. A click on a heading or below
-    /// the last row opens no menu, the same as one below the outline's last task.
+    /// another. Selecting it opens its view, as a left click would. There's nothing to do to a
+    /// heading, so a click on one opens no menu. One below the last row opens the tree's own.
     /// </remarks>
     /// <param name="client">Where the click was, in the tree's own coordinates</param>
     /// <returns>True when there was a row there to open the menu for</returns>
@@ -214,6 +221,12 @@ internal sealed class SidebarTree : BufferedTreeView
         SelectedNode = row;
         return true;
     }
+
+    /// <summary>Whether a point is in the tree with no row there.</summary>
+    /// <remarks>A scroll bar has no row under it either, but it's outside the client area.</remarks>
+    /// <param name="client">The point, in the tree's own coordinates</param>
+    /// <returns>True when it's empty space</returns>
+    private bool IsSpace(Point client) => ClientRectangle.Contains(client) && HitTest(client).Node is null;
 
     /// <summary>
     /// Folds or unfolds the row whose arrow a press landed on, if it landed on one.

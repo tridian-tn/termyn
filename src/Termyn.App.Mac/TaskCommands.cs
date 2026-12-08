@@ -20,8 +20,9 @@ namespace Termyn.App.Mac;
 internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<string> say)
 {
     /// <summary>
-    /// The task commands this window offers, which is all of <see cref="Menus.TaskContext"/>. One
-    /// added there stays out of the Mac's menus until it's listed here and <see cref="Run"/> answers it.
+    /// The task commands this window offers, which is all of <see cref="Menus.TaskContext"/> and
+    /// <see cref="Menus.TaskSpaceContext"/>. One added to either stays out of the Mac's menus until
+    /// it's listed here and <see cref="Run"/> answers it.
     /// </summary>
     public static readonly IReadOnlySet<AppCommand> Offered = new HashSet<AppCommand>
     {
@@ -48,6 +49,7 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         AppCommand.MoveTo,
         AppCommand.ShowInTodoist,
         AppCommand.Delete,
+        AppCommand.NewTask,
     };
 
     /// <summary>Opens the in-place editor on a task's name. Set by the task list.</summary>

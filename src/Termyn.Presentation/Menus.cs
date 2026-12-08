@@ -98,6 +98,9 @@ public static class Menus
     /// <summary>The right-click menu on a task.</summary>
     public static IReadOnlyList<MenuEntry> TaskContext => TaskEntries;
 
+    /// <summary>The right-click menu on the task list's empty space, where there's no task for it to be about.</summary>
+    public static IReadOnlyList<MenuEntry> TaskSpaceContext { get; } = [MenuEntry.Of(AppCommand.NewTask)];
+
     /// <summary>
     /// What can be done to a sidebar row. The Organise menu and the sidebar's right-click menu are
     /// this same list.
@@ -119,6 +122,9 @@ public static class Menus
 
     /// <summary>The right-click menu on a sidebar row.</summary>
     public static IReadOnlyList<MenuEntry> SidebarContext => SelectionEntries;
+
+    /// <summary>The right-click menu on the sidebar's empty space, below its last row.</summary>
+    public static IReadOnlyList<MenuEntry> SidebarSpaceContext { get; } = [MenuEntry.Of(AppCommand.NewProject)];
 
     /// <summary>
     /// Every column with a tick for the ones showing, then the way back to how they started. The

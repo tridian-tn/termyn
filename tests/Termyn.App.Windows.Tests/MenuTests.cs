@@ -780,7 +780,7 @@ public class MenuTests
     }
 
     [WinFormsFact]
-    public void A_right_click_below_the_last_row_opens_no_menu_and_moves_nothing()
+    public void A_right_click_below_the_sidebars_last_row_offers_a_new_project_and_moves_nothing()
     {
         var store = new Termyn.Core.Sync.InMemorySnapshotStore();
         store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
@@ -792,15 +792,134 @@ public class MenuTests
         var sidebar = TestWindow.Find<SidebarTree>(window);
         var before = sidebar.SelectedNode;
 
-        var menu = RightClick(sidebar, new Point(10, sidebar.ClientSize.Height - 2));
+        var rowMenu = RightClick(sidebar, new Point(10, sidebar.ClientSize.Height - 2));
         try
         {
-            Assert.False(menu.Visible);
+            Assert.False(rowMenu.Visible);
+            Assert.True(window.SpaceMenu.Visible);
+            var item = Assert.IsType<ToolStripMenuItem>(Assert.Single(window.SpaceMenu.Items.Cast<ToolStripItem>()));
+            Assert.Equal("New project", item.Text);
+            Assert.True(item.Enabled);
             Assert.Same(before, sidebar.SelectedNode);
         }
         finally
         {
-            menu.Close();
+            rowMenu.Close();
+            window.SpaceMenu.Close();
+        }
+    }
+
+    [WinFormsFact]
+    public void A_right_click_on_a_sidebar_heading_opens_no_menu()
+    {
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Work","child_order":1}""");
+
+        using var window = TestWindow.Build("termyn-sidebar-menu-on-heading.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        presenter.Select(ViewSelection.Of(SmartView.All));
+
+        var sidebar = TestWindow.Find<SidebarTree>(window);
+        var heading = Flatten(sidebar.Nodes).First(n => n.Tag is SidebarNode { Kind: SidebarKind.Header });
+
+        var rowMenu = RightClick(sidebar, new Point(heading.Bounds.Left + 5, heading.Bounds.Top + (heading.Bounds.Height / 2)));
+        try
+        {
+            Assert.False(rowMenu.Visible);
+            Assert.False(window.SpaceMenu.Visible);
+        }
+        finally
+        {
+            rowMenu.Close();
+            window.SpaceMenu.Close();
+        }
+    }
+
+    [WinFormsTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_right_click_below_the_last_task_offers_a_new_task_where_the_file_menu_does(bool inProject)
+    {
+        // Upcoming has nothing to start a new task with, so the File menu greys New task there.
+        using var window = HeaderGroupByTests.Window("termyn-outline-space-menu.json", out _);
+        var sidebar = TestWindow.Find<SidebarTree>(window);
+        sidebar.SelectedNode = Flatten(sidebar.Nodes).First(n => n.Tag is SidebarNode node
+            && (inProject ? node is { Kind: SidebarKind.Project, Id: "p1" } : MainPresenter.SelectionOf(node) == ViewSelection.Of(SmartView.Upcoming)));
+        Application.DoEvents();
+
+        var outline = TestWindow.Find<OutlineView>(window);
+        HeaderGroupByTests.RightClick(outline, outline.PointToScreen(new Point(40, outline.ClientSize.Height - 5)));
+        try
+        {
+            Assert.False(outline.ContextMenuStrip!.Visible);
+            Assert.True(window.SpaceMenu.Visible);
+            var item = Assert.IsType<ToolStripMenuItem>(Assert.Single(window.SpaceMenu.Items.Cast<ToolStripItem>()));
+            Assert.Equal("New task…", item.Text);
+            Assert.Equal(inProject, item.Enabled);
+        }
+        finally
+        {
+            outline.ContextMenuStrip!.Close();
+            window.SpaceMenu.Close();
+        }
+    }
+
+    [WinFormsTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_right_click_on_a_scroll_bar_opens_no_menu(bool onSidebar)
+    {
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        for (var i = 1; i <= 100; i++)
+        {
+            store.PutResource("projects", $"p{i}", $$"""{"id":"p{{i}}","name":"Project {{i}}","child_order":{{i}}}""");
+            store.PutResource("items", $"t{i}", $$"""{"id":"t{{i}}","content":"Task {{i}}","project_id":"p1","child_order":{{i}}}""");
+        }
+
+        using var window = TestWindow.Build("termyn-scroll-bar-menu.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        presenter.Select(ViewSelection.OfProject("p1"));
+        Application.DoEvents();
+
+        Control list = onSidebar ? TestWindow.Find<SidebarTree>(window) : TestWindow.Find<OutlineView>(window);
+        var bar = new Point(list.ClientSize.Width + (SystemInformation.VerticalScrollBarWidth / 2), list.ClientSize.Height / 2);
+        Assert.True(list.Width - list.ClientSize.Width >= SystemInformation.VerticalScrollBarWidth);
+
+        var screen = list.PointToScreen(bar);
+        SendMessage(list.Handle, WmContextMenu, list.Handle, (screen.Y << 16) | (screen.X & 0xFFFF));
+        try
+        {
+            Assert.False(window.SpaceMenu.Visible);
+            Assert.False(list.ContextMenuStrip!.Visible);
+        }
+        finally
+        {
+            window.SpaceMenu.Close();
+            list.ContextMenuStrip!.Close();
+        }
+    }
+
+    [WinFormsTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_keyboard_offers_a_new_task_only_with_no_task_selected(bool selected)
+    {
+        using var window = HeaderGroupByTests.Window("termyn-outline-menu-keys.json", out _);
+        var outline = TestWindow.Find<OutlineView>(window);
+        outline.SelectedIndices.Clear();
+        if (selected) outline.SelectedIndices.Add(0);
+
+        SendMessage(outline.Handle, WmContextMenu, outline.Handle, -1);
+        try
+        {
+            Assert.Equal(selected, outline.ContextMenuStrip!.Visible);
+            Assert.Equal(!selected, window.SpaceMenu.Visible);
+            if (!selected) Assert.Equal("New task…", Assert.Single(window.SpaceMenu.Items.Cast<ToolStripItem>()).Text);
+        }
+        finally
+        {
+            outline.ContextMenuStrip!.Close();
+            window.SpaceMenu.Close();
         }
     }
 

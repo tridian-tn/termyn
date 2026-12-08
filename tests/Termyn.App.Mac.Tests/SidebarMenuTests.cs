@@ -20,6 +20,18 @@ public class SidebarMenuTests
     }
 
     [AppKitFact]
+    public void The_empty_spaces_menu_is_new_project_sent_to_the_sidebar()
+    {
+        var target = new NSObject();
+
+        var item = Assert.Single(SidebarMenu.BuildForSpace(target).Items);
+
+        Assert.Equal(AppCommand.NewProject, SidebarMenu.CommandOf(item));
+        Assert.Equal(SidebarMenu.Action, item.Action?.Name);
+        Assert.Same(target, item.Target);
+    }
+
+    [AppKitFact]
     public void Every_item_goes_to_the_sidebar_whatever_has_the_focus()
     {
         var target = new NSObject();

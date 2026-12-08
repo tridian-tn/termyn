@@ -337,6 +337,12 @@ internal sealed class OutlineView : ListView
     /// </summary>
     public event Action<TaskColumn, Point>? HeaderMenuRequested;
 
+    /// <summary>
+    /// Raised when a menu is asked for with no task for it to be about: a right-click where there's
+    /// no row, or the keyboard with nothing selected. Says where on the screen it should open.
+    /// </summary>
+    public event Action<Point>? SpaceMenuRequested;
+
     private TaskSort _sort = TaskSort.Default;
 
     /// <summary>
@@ -1818,9 +1824,9 @@ internal sealed class OutlineView : ListView
 
         // A menu asked for with the keyboard is about the selected row, wherever that has got to on
         // screen. One asked for with the mouse is about the row under the pointer — and below the
-        // last task there is no row for it to be about, so the click gets nothing rather than a menu
-        // aimed at whichever row was selected somewhere else. The two are told apart by lParam,
-        // which the keyboard sends as -1.
+        // last task there is no row for it to be about, so the click gets a menu about the list
+        // rather than one aimed at whichever row was selected somewhere else. The two are told
+        // apart by lParam, which the keyboard sends as -1.
         //
         // Over a column's header, it's a menu about that column instead. The header sends its
         // right-click here, since it's a window of the list's own.
@@ -1830,8 +1836,22 @@ internal sealed class OutlineView : ListView
             return;
         }
 
+        // The scroll bars send theirs here as well, and they aren't empty space, so a right-click
+        // on one opens nothing.
         if (m.Msg == WmContextMenu && m.LParam != -1 && !PointsAtRow(m.LParam))
+        {
+            var at = ScreenPointOf(m.LParam);
+            if (ClientRectangle.Contains(PointToClient(at))) SpaceMenuRequested?.Invoke(at);
             return;
+        }
+
+        // The keyboard with nothing selected, in an empty list most likely. It opens in the middle,
+        // which is where WinForms opens a row's menu for the keyboard.
+        if (m.Msg == WmContextMenu && m.LParam == -1 && SelectedRows.Count == 0)
+        {
+            SpaceMenuRequested?.Invoke(PointToScreen(new Point(Width / 2, Height / 2)));
+            return;
+        }
 
         // A day's heading is not a task, so a click on one is dropped where it lands. Letting the
         // list select it and moving the selection off afterwards works, but the row it settles on
