@@ -195,4 +195,53 @@ public class ItemFieldsTests
 
         Assert.Equal("2026-11-02T09:00:00Z", moved["date"]!.ToString());
     }
+
+    [Theory]
+
+    // Nine in Auckland is the evening before in London, so it's the 3rd there.
+    [InlineData("Europe/London", "Pacific/Auckland", "2026-10-26T20:00:00Z", "2026-11-02T20:00:00Z")]
+
+    // The same nine, set before Auckland's clocks went forward.
+    [InlineData("Europe/London", "Pacific/Auckland", "2026-09-20T21:00:00Z", "2026-11-02T20:00:00Z")]
+
+    // Eight in the evening in Phoenix is the next morning in London, so it's the 1st there.
+    [InlineData("Europe/London", "America/Phoenix", "2026-10-28T03:00:00Z", "2026-11-02T03:00:00Z")]
+
+    // Eight in the evening in Los Angeles, whose clocks go back on the 1st.
+    [InlineData("Europe/London", "America/Los_Angeles", "2026-10-28T03:00:00Z", "2026-11-02T04:00:00Z")]
+
+    // Twenty-five hours apart, so half past midnight on the 4th is still the 2nd.
+    [InlineData("Pacific/Pago_Pago", "Pacific/Kiritimati", "2026-10-26T10:30:00Z", "2026-11-03T10:30:00Z")]
+    public void A_fixed_time_lands_on_the_day_chosen_as_the_account_sees_it(string account, string own, string due, string expected)
+    {
+        var moved = Rescheduled($$"""{"date":"{{due}}","timezone":"{{own}}","is_recurring":false}""", zone: account);
+
+        Assert.Equal(expected, moved["date"]!.ToString());
+        Assert.Equal(own, moved["timezone"]!.ToString());
+    }
+
+    [Fact]
+    public void A_repeat_at_a_fixed_time_lands_on_the_day_chosen_and_keeps_its_words()
+    {
+        var moved = Rescheduled(
+            """{"date":"2026-10-26T20:00:00Z","timezone":"Pacific/Auckland","string":"every day at 9am","lang":"en","is_recurring":true}""",
+            zone: "Europe/London");
+
+        Assert.Equal(
+            """{"date":"2026-11-02T20:00:00Z","timezone":"Pacific/Auckland","string":"every day at 9am","is_recurring":true,"lang":"en"}""",
+            moved.ToJsonString());
+    }
+
+    [Fact]
+    public void A_fixed_time_the_accounts_short_day_misses_is_moved_an_hour_to_be_on_it()
+    {
+        // London's clocks go forward on the 28th. Half past eight in Tokyo is half past eleven on
+        // the 27th in London, and the next one is half past midnight on the 29th.
+        var moved = ItemFields.Rescheduled(
+            JsonNode.Parse("""{"date":"2027-03-20T23:30:00Z","timezone":"Asia/Tokyo"}""")!.AsObject(),
+            new DateOnly(2027, 3, 28),
+            TimeZoneInfo.FindSystemTimeZoneById("Europe/London"));
+
+        Assert.Equal("2027-03-28T22:30:00Z", moved["date"]!.ToString());
+    }
 }
