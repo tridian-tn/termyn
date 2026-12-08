@@ -932,8 +932,7 @@ public sealed class MainPresenter
         var under = Named(parentId);
         var id = Add(parse, parent.ProjectId, parent.SectionId, parentId);
 
-        lock (_publishing)
-            _collapsed.Remove(parentId);
+        Unfold(parentId);
 
         History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryAddedUnder, parse.Content, under), $"subtask:{id}");
 
@@ -2686,6 +2685,23 @@ public sealed class MainPresenter
             ? Links.TodoistTask(serverId)
             : null;
 
+    /// <summary>
+    /// Forgets that tasks were folded, ahead of a publish that has to show what's under them.
+    /// </summary>
+    /// <remarks>
+    /// Compared by the names they have now. A task made here and folded is held under our own id
+    /// until the publish after the sync that renames it, so between the two its new name finds
+    /// nothing to remove, and the publish would fold it again.
+    /// </remarks>
+    /// <param name="ids">The tasks to unfold</param>
+    private void Unfold(params string[] ids)
+    {
+        var named = ids.Select(_engine.Resolve).ToHashSet(StringComparer.Ordinal);
+
+        lock (_publishing)
+            _collapsed.RemoveWhere(id => named.Contains(_engine.Resolve(id)));
+    }
+
     /// <summary>Moves a task one place up or down among its siblings.</summary>
     /// <returns>False when it was already at that end, so the caller can skip a needless sync.</returns>
     public bool Move(string id, int offset)
@@ -2718,8 +2734,7 @@ public sealed class MainPresenter
             var moved = _engine.Resolve(id);
             if (_engine.Snapshot().Items.FirstOrDefault(i => i.Id == moved)?.ParentId is { } parent)
             {
-                lock (_publishing)
-                    _collapsed.Remove(parent);
+                Unfold(parent);
             }
 
             History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryIndented, named), $"nest:{id}");
@@ -2898,11 +2913,7 @@ public sealed class MainPresenter
         if (!dropped)
             return false;
 
-        if (onto)
-        {
-            lock (_publishing)
-                _collapsed.Remove(target.Id);
-        }
+        if (onto) Unfold(target.Id);
 
         // A line of its own each time. Nudges by key run together because three presses are one
         // move, but each drop is a whole move made with one gesture.
