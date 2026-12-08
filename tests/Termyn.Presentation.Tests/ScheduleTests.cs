@@ -148,6 +148,22 @@ public class ScheduleTests
     }
 
     [Fact]
+    public void A_task_fixed_in_another_timezone_is_shown_on_the_day_it_was_moved_to()
+    {
+        // Nine in Auckland, which is the evening before in UTC.
+        var store = Store();
+        store.PutResource("items", "fixed", """{"id":"fixed","content":"Call","project_id":"p1","child_order":4,"due":{"date":"2026-10-29T20:00:00Z","timezone":"Pacific/Auckland","is_recurring":false}}""");
+        var (engine, presenter) = NewPresenter(store);
+
+        Assert.True(presenter.Reschedule("fixed", new DateOnly(2026, 11, 2)));
+        Assert.Equal(new DateOnly(2026, 11, 2), presenter.Rows.Single(r => r.Id == "fixed").DueOn);
+
+        // It's there already, so choosing the day again has nothing to write.
+        Assert.False(presenter.Reschedule("fixed", new DateOnly(2026, 11, 2)));
+        Assert.Single(engine.Outbox);
+    }
+
+    [Fact]
     public void Moving_a_repeat_keeps_it_repeating()
     {
         var (engine, presenter) = NewPresenter(Store());

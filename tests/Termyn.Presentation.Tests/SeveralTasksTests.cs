@@ -389,6 +389,21 @@ public class SeveralTasksTests
     }
 
     [Fact]
+    public void One_fixed_in_another_timezone_goes_to_the_same_day_as_the_rest()
+    {
+        // Nine in Auckland, which is the evening before in UTC.
+        var store = Dated();
+        store.PutResource("user", "user", """{"id":"u1","tz_info":{"timezone":"UTC"}}""");
+        store.PutResource("items", "fixed", """{"id":"fixed","content":"Fixed","project_id":"work","child_order":4,"due":{"date":"2026-08-02T21:00:00Z","timezone":"Pacific/Auckland","is_recurring":false}}""");
+        var presenter = NewPresenter(store, out var engine);
+
+        Assert.True(presenter.Reschedule(["timed", "fixed"], new DateOnly(2026, 8, 7)));
+
+        Assert.Equal("2026-08-07T16:30:00", Item(engine, "timed").DueDate);
+        Assert.Equal("2026-08-07T21:00:00Z", Item(engine, "fixed").DueDate);
+    }
+
+    [Fact]
     public void A_time_typed_with_the_day_goes_on_all_of_them_and_the_repeat_is_still_kept()
     {
         var presenter = NewPresenter(Dated(), out var engine);

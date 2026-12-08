@@ -7,6 +7,9 @@ namespace Termyn.Core.Capture;
 /// <summary>Builds the field sets Termyn sends when creating or editing a task.</summary>
 public static class ItemFields
 {
+    /// <summary>How Todoist writes a due with a fixed timezone: the moment, in UTC.</summary>
+    private const string InstantFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+
     /// <summary>
     /// Turns a locally parsed capture into <c>item_add</c> fields. The caller resolves the project
     /// and section ids first, so it can tell an unmatched name from an absent one and flag it;
@@ -84,12 +87,13 @@ public static class ItemFields
     /// </para>
     /// <para>
     /// A due with a fixed timezone is a UTC instant, and its time is the time in that zone rather
-    /// than in UTC, so it's moved there: in UTC the day can be one out either side of midnight.
+    /// than in UTC, so it's moved there and keeps that time when the clocks change. The day is still
+    /// the account's, and that can be the day before or after in the task's own zone.
     /// </para>
     /// </remarks>
     /// <param name="due">The task's <c>due</c> as it stands, or null when it has none</param>
     /// <param name="day">The day to move it to, in the account's timezone</param>
-    /// <param name="zone">The account's timezone, for a fixed one that can't be found</param>
+    /// <param name="zone">The account's timezone</param>
     /// <param name="time">The time to move it to as well, in the account's timezone, or null to keep the one it has</param>
     /// <returns>The <c>due</c> to send</returns>
     public static JsonObject Rescheduled(JsonObject? due, DateOnly day, TimeZoneInfo zone, TimeOnly? time = null)
@@ -97,7 +101,7 @@ public static class ItemFields
         var stamp = due?["date"] is JsonValue value && value.TryGetValue(out string? held) ? held : null;
         var moved = new JsonObject
         {
-            ["date"] = time is { } at ? StampAt(stamp, day, at, zone) : MovedStamp(stamp, day, Zone(due, zone)),
+            ["date"] = time is { } at ? StampAt(stamp, day, at, zone) : MovedStamp(stamp, day, Zone(due, zone), zone),
         };
 
         if (due?["timezone"] is JsonValue fixedZone && fixedZone.TryGetValue(out string? zoneName) && zoneName.Length > 0)
@@ -139,10 +143,11 @@ public static class ItemFields
 
     /// <summary>A due's date written for another day, keeping whatever time it had.</summary>
     /// <param name="stamp">The date as the server wrote it, or null when there isn't one</param>
-    /// <param name="day">The day to move it to</param>
+    /// <param name="day">The day to move it to, in the account's timezone</param>
     /// <param name="zone">The zone a fixed time is read in</param>
+    /// <param name="account">The account's timezone</param>
     /// <returns>The new date, in the form the old one was in</returns>
-    private static string MovedStamp(string? stamp, DateOnly day, TimeZoneInfo zone)
+    private static string MovedStamp(string? stamp, DateOnly day, TimeZoneInfo zone, TimeZoneInfo account)
     {
         var whole = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -154,7 +159,8 @@ public static class ItemFields
             if (!DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant))
                 return whole;
 
-            return Instant(day, TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime), zone);
+            var time = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime);
+            return MomentOn(day, time, zone, account).ToString(InstantFormat, CultureInfo.InvariantCulture);
         }
 
         return DateTime.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out var floating)
@@ -174,22 +180,45 @@ public static class ItemFields
     /// <returns>The new date, as an instant where the old one was and floating otherwise</returns>
     private static string StampAt(string? stamp, DateOnly day, TimeOnly time, TimeZoneInfo account)
         => stamp is not null && stamp.EndsWith('Z')
-            ? Instant(day, time, account)
+            ? Instant(day, time, account).ToString(InstantFormat, CultureInfo.InvariantCulture)
             : day.ToDateTime(time).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
 
-    /// <summary>A day and time in a zone, written as the UTC instant it is.</summary>
+    /// <summary>When a time in one zone comes round on a given day in the account's.</summary>
+    /// <param name="day">The day, in the account's timezone</param>
+    /// <param name="time">The time, in the zone it's kept in</param>
+    /// <param name="zone">The zone the time is kept in</param>
+    /// <param name="account">The account's timezone</param>
+    /// <returns>The moment, in UTC</returns>
+    private static DateTime MomentOn(DateOnly day, TimeOnly time, TimeZoneInfo zone, TimeZoneInfo account)
+    {
+        // Stepped a day at a time rather than worked out from the offsets, since either zone's can
+        // change on the way. It's two days at most, for zones more than 24 hours apart.
+        var own = day;
+        while (Seen(own) > day) own = own.AddDays(-1);
+        while (Seen(own) < day) own = own.AddDays(1);
+
+        // The day the clocks go forward is an hour short, and the time can fall just before it and
+        // again just after. An hour earlier than the one after is on the day.
+        var moment = Instant(own, time, zone);
+        return Seen(own) == day ? moment : moment.AddHours(-1);
+
+        DateOnly Seen(DateOnly date)
+            => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Instant(date, time, zone), account));
+    }
+
+    /// <summary>A day and time in a zone, as the UTC instant it is.</summary>
     /// <param name="day">The day</param>
     /// <param name="time">The time on it</param>
     /// <param name="zone">The zone they're read in</param>
-    /// <returns>The instant, as Todoist writes one</returns>
-    private static string Instant(DateOnly day, TimeOnly time, TimeZoneInfo zone)
+    /// <returns>The instant, in UTC</returns>
+    private static DateTime Instant(DateOnly day, TimeOnly time, TimeZoneInfo zone)
     {
         var local = DateTime.SpecifyKind(day.ToDateTime(time), DateTimeKind.Unspecified);
 
         // An hour the clocks skip on the new day doesn't exist to convert, so it's the hour after.
         if (zone.IsInvalidTime(local)) local = local.AddHours(1);
 
-        return TimeZoneInfo.ConvertTimeToUtc(local, zone).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        return TimeZoneInfo.ConvertTimeToUtc(local, zone);
     }
 
     /// <summary>The zone a due's time is kept in: its own fixed one if it has one, or the account's.</summary>
