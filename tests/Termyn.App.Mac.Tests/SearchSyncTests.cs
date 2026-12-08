@@ -25,7 +25,7 @@ public class SearchSyncTests
         Assert.True(search.Pending);
         Assert.Equal(string.Empty, presenter.SearchQuery);
 
-        Wait();
+        Until(() => !search.Pending);
 
         Assert.False(search.Pending);
         Assert.Equal("ship", presenter.SearchQuery);
@@ -43,7 +43,7 @@ public class SearchSyncTests
         editor.InsertText(new NSString("ship"), new NSRange(NSRange.NotFound, 0));
 
         Assert.True(search.Pending);
-        Wait();
+        Until(() => !search.Pending);
         Assert.Equal("ship", presenter.SearchQuery);
     }
 
@@ -218,7 +218,11 @@ public class SearchSyncTests
     // ---- Helpers -------------------------------------------------------------------------------
 
     /// <summary>Lets the run loop go round until something holds, or the time's up.</summary>
-    private static void Until(Func<bool> done, double seconds = 2)
+    /// <remarks>
+    /// The limit is long because a busy machine can be slow to fire a timer that's due. It's only
+    /// reached when what's waited for never happens.
+    /// </remarks>
+    private static void Until(Func<bool> done, double seconds = 10)
     {
         var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (!done() && DateTime.UtcNow < deadline)
@@ -240,7 +244,10 @@ public class SearchSyncTests
         search.Changed();
     }
 
-    /// <summary>Lets the run loop go round for longer than the typing's pause.</summary>
+    /// <summary>
+    /// Lets the run loop go round for longer than the typing's pause, to check that nothing is sent.
+    /// For a search that should be sent, use <see cref="Until"/>.
+    /// </summary>
     private static void Wait() => NSRunLoop.Current.RunUntil(NSDate.FromTimeIntervalSinceNow(0.4));
 
     /// <summary>The field in a window with the cursor in it, as it is while it's typed in.</summary>
