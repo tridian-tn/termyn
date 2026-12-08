@@ -4,12 +4,12 @@ using Termyn.Presentation;
 namespace Termyn.App.Mac;
 
 /// <summary>
-/// The right-click menu on a sidebar row, built from the same portable list as the Windows sidebar
-/// menu, so the two can't come to disagree about what sits where.
+/// The right-click menus on a sidebar row and on the sidebar's empty space, built from the same
+/// portable lists as the Windows ones, so the two can't come to disagree about what sits where.
 /// </summary>
 /// <remarks>
-/// New Section heads it, the way New Folder heads a Finder window's: it's what a right-click on a
-/// project is most often for, and it's greyed over anything else. Every item sends
+/// New Section heads a row's menu, the way New Folder heads a Finder window's: it's what a
+/// right-click on a project is most often for, and it's greyed over anything else. Every item sends
 /// <see cref="Action"/> with its command in the tag to the sidebar, which validates it before the
 /// menu shows. Commands the sidebar doesn't offer yet are left out, with any rule that strands.
 /// </remarks>
@@ -18,14 +18,20 @@ internal static class SidebarMenu
     /// <summary>The action every item sends. The sidebar answers it.</summary>
     public const string Action = "runSidebarCommand:";
 
-    /// <summary>Builds the menu, its items sent to <paramref name="target"/>.</summary>
+    /// <summary>Builds a row's menu, its items sent to <paramref name="target"/>.</summary>
     /// <param name="target">What answers the items: the sidebar, whichever view has the focus</param>
-    public static NSMenu Build(NSObject? target)
+    public static NSMenu Build(NSObject? target) => Build(Entries, target);
+
+    /// <summary>Builds the menu for the empty space below the last row.</summary>
+    /// <param name="target">What answers the items, as for a row's menu</param>
+    public static NSMenu BuildForSpace(NSObject? target) => Build(Menus.SidebarSpaceContext, target);
+
+    private static NSMenu Build(IEnumerable<MenuEntry> entries, NSObject? target)
     {
         var menu = new NSMenu(string.Empty) { AutoEnablesItems = true };
         var rule = false;
 
-        foreach (var entry in Entries)
+        foreach (var entry in entries)
         {
             rule |= entry.SeparatorBefore;
             if (!SidebarCommands.Offered.Contains(entry.Command))

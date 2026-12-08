@@ -39,6 +39,49 @@ public class SidebarControllerTests
         Assert.NotEqual(Project(presenter).Key, sidebar.SelectedNode?.Key);
     }
 
+    [AppKitFact]
+    public void A_right_click_below_the_last_row_offers_a_new_project()
+    {
+        var (sidebar, _, presenter) = Sidebar();
+        using var window = new NSWindow(new CGRect(0, 0, 300, 900), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false);
+        window.ContentView = sidebar.View;
+        sidebar.Render(presenter.Sidebar, presenter.SelectedKey);
+        sidebar.View.LayoutSubtreeIfNeeded();
+
+        var outline = (NSOutlineView)((NSScrollView)sidebar.View).DocumentView!;
+        var below = new CGPoint(20, outline.Bounds.Bottom - 2);
+        Assert.Equal(-1, (int)outline.GetRow(below));
+
+        var click = NSEvent.MouseEvent(
+            NSEventType.RightMouseDown, outline.ConvertPointToView(below, null), 0, 0, window.WindowNumber, null, 0, 1, 1);
+        var menu = outline.MenuForEvent(click);
+
+        Assert.Equal(AppCommand.NewProject, SidebarMenu.CommandOf(Assert.Single(menu!.Items)));
+    }
+
+    [AppKitFact]
+    public void A_right_click_on_a_heading_opens_no_menu()
+    {
+        var (sidebar, _, presenter) = Sidebar();
+        using var window = new NSWindow(new CGRect(0, 0, 300, 900), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false);
+        window.ContentView = sidebar.View;
+        sidebar.Render(presenter.Sidebar, presenter.SelectedKey);
+        sidebar.View.LayoutSubtreeIfNeeded();
+
+        var outline = (NSOutlineView)((NSScrollView)sidebar.View).DocumentView!;
+        var heading = presenter.Sidebar.ToList().FindIndex(n => n.Kind == SidebarKind.Header);
+        Assert.True(heading >= 0);
+
+        var bounds = outline.RectForRow(heading);
+        var on = new CGPoint(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2));
+        Assert.Equal(heading, (int)outline.GetRow(on));
+
+        var click = NSEvent.MouseEvent(
+            NSEventType.RightMouseDown, outline.ConvertPointToView(on, null), 0, 0, window.WindowNumber, null, 0, 1, 1);
+
+        Assert.Null(outline.MenuForEvent(click));
+    }
+
     private static (SidebarController Sidebar, SidebarCommands Edits, MainPresenter Presenter) Sidebar()
     {
         var presenter = FakeAccount.Presenter();

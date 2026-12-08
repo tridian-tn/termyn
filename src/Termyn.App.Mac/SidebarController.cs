@@ -68,6 +68,9 @@ internal sealed class SidebarController : NSViewController
     /// </remarks>
     private SidebarNode? _menuRow;
 
+    /// <summary>The menu for a right-click below the last row.</summary>
+    private NSMenu? _spaceMenu;
+
     /// <summary>
     /// The row a command from the right-click menu is for: the one it was opened over, which a
     /// source list rings without selecting, as Finder's sidebar does — or the selected one when the
@@ -128,6 +131,7 @@ internal sealed class SidebarController : NSViewController
         _outline.RegisterForDraggedTypes([TaskListController.TaskDragType, RowDragType]);
         _outline.SetDraggingSourceOperationMask(NSDragOperation.Move, isLocal: true);
         _outline.Menu = SidebarMenu.Build(this);
+        _spaceMenu = SidebarMenu.BuildForSpace(this);
 
         View = new NSScrollView
         {
@@ -628,15 +632,19 @@ internal sealed class SidebarController : NSViewController
         }
 
         /// <summary>
-        /// The menu only over a row, and not over a heading, which there's nothing to do to. The
-        /// row isn't selected, as Finder's sidebar doesn't select one: AppKit rings it instead, and
-        /// the menu acts on the ringed row.
+        /// A row's menu over a row, and the sidebar's own below the last one. There's none over a
+        /// heading, which there's nothing to do to. The row isn't selected, as Finder's sidebar
+        /// doesn't select one: AppKit rings it instead, and the menu acts on the ringed row.
         /// </summary>
         public override NSMenu? MenuForEvent(NSEvent theEvent)
         {
             var row = GetRow(ConvertPointFromView(theEvent.LocationInWindow, null));
-            if (row < 0 || ItemAtRow(row) is not Item { Node.Kind: not SidebarKind.Header } item)
+            if (row < 0) return owner._spaceMenu;
+
+            if (ItemAtRow(row) is not Item { Node.Kind: not SidebarKind.Header } item)
+            {
                 return null;
+            }
 
             owner._menuRow = item.Node;
             return base.MenuForEvent(theEvent);

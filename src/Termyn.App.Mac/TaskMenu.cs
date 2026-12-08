@@ -4,8 +4,8 @@ using Termyn.Presentation;
 namespace Termyn.App.Mac;
 
 /// <summary>
-/// The Task menu and the right-click menu on a task, built from the same portable list the Windows
-/// menus are, so the two can't come to disagree about what sits where.
+/// The Task menu and the right-click menus on a task and on the list's empty space, built from the
+/// same portable lists the Windows menus are, so the two can't come to disagree about what sits where.
 /// </summary>
 /// <remarks>
 /// Every item sends <see cref="Action"/> down the responder chain with its command in the tag, and
@@ -22,6 +22,14 @@ internal static class TaskMenu
     {
         var menu = new NSMenu(title);
         Fill(menu, Menus.TaskContext);
+        return menu;
+    }
+
+    /// <summary>Builds the right-click menu for the list's empty space, where there's no task to act on.</summary>
+    public static NSMenu BuildForSpace()
+    {
+        var menu = new NSMenu(string.Empty);
+        Fill(menu, Menus.TaskSpaceContext);
         return menu;
     }
 

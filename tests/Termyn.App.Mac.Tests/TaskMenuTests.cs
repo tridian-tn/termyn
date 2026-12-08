@@ -1,3 +1,5 @@
+using CoreGraphics;
+using Termyn.Core.Settings;
 using Termyn.Presentation;
 
 namespace Termyn.App.Mac.Tests;
@@ -16,6 +18,51 @@ public class TaskMenuTests
     [AppKitFact]
     public void The_items_and_rules_are_the_portable_lists_less_what_isnt_offered()
         => Assert.Equal(Expected(Menus.TaskContext), Shape(TaskMenu.Build("Task")));
+
+    [AppKitFact]
+    public void The_empty_spaces_menu_is_new_task()
+    {
+        var item = Assert.Single(TaskMenu.BuildForSpace().Items);
+
+        Assert.Equal(AppCommand.NewTask, TaskMenu.CommandOf(item));
+        Assert.Equal(TaskMenu.Action, item.Action?.Name);
+    }
+
+    [AppKitFact]
+    public void A_right_click_on_an_empty_list_or_its_message_offers_a_new_task()
+    {
+        var controller = new TaskListController(FakeAccount.Commands(FakeAccount.Presenter()));
+        using var window = new NSWindow(new CGRect(0, 0, 600, 400), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false);
+        window.ContentView = controller.View;
+        controller.Render([], new Dictionary<string, Rgb>(), null, new DateOnly(2026, 7, 31), TaskSort.Default);
+        controller.View.LayoutSubtreeIfNeeded();
+
+        var click = NSEvent.MouseEvent(NSEventType.RightMouseDown, new CGPoint(300, 100), 0, 0, window.WindowNumber, null, 0, 1, 1);
+        var views = Descendants(controller.View).ToList();
+        var tables = views.OfType<NSTableView>().ToList();
+        var message = views.OfType<NSTextField>().Single(f => f.StringValue == "No Tasks");
+
+        // The list and the table, whichever's showing.
+        Assert.Equal(2, tables.Count);
+        Assert.All(tables.Append<NSView>(message), view =>
+            Assert.Equal(AppCommand.NewTask, TaskMenu.CommandOf(Assert.Single(view.MenuForEvent(click)!.Items))));
+    }
+
+    [AppKitFact]
+    public void Only_an_unreadable_filters_message_can_be_selected()
+    {
+        var controller = new TaskListController(FakeAccount.Commands(FakeAccount.Presenter()));
+        var message = Descendants(controller.View).OfType<NSTextField>().ToList();
+
+        void Show(UnreadableFilter? unreadable)
+            => controller.Render([], new Dictionary<string, Rgb>(), unreadable, new DateOnly(2026, 7, 31), TaskSort.Default);
+
+        Show(new UnreadableFilter("shared & !assigned", "https://app.todoist.com/app/filter/1"));
+        Assert.True(message.Single(f => f.StringValue.Contains("shared & !assigned")).Selectable);
+
+        Show(null);
+        Assert.False(message.Single(f => f.StringValue == "No Tasks").Selectable);
+    }
 
     [AppKitFact]
     public void No_rule_is_stranded_at_an_end_or_doubled()
@@ -134,6 +181,9 @@ public class TaskMenuTests
             : item.HasSubmenu ? $"[{string.Join(" ", Shape(item.Submenu!))}]"
             : TaskMenu.CommandOf(item).ToString())
         .ToList();
+
+    private static IEnumerable<NSView> Descendants(NSView view)
+        => view.Subviews.SelectMany(child => Descendants(child).Prepend(child));
 
     private static IEnumerable<NSMenu> MenuAndSubmenus(NSMenu menu)
         => menu.Items.Where(i => i.HasSubmenu).SelectMany(i => MenuAndSubmenus(i.Submenu!)).Prepend(menu);

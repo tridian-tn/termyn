@@ -123,9 +123,13 @@ internal sealed class MainForm : Form
     private readonly ContextMenuStrip _taskMenu;
     private readonly ContextMenuStrip _sidebarMenu;
     private readonly ContextMenuStrip _headerMenu;
+    private readonly ContextMenuStrip _spaceMenu;
 
     /// <summary>The menu a right-click on a column's header opens, for a test to look inside.</summary>
     internal ContextMenuStrip HeaderMenu => _headerMenu;
+
+    /// <summary>The menu on the empty space of the outline or the sidebar, for a test to read and click.</summary>
+    internal ContextMenuStrip SpaceMenu => _spaceMenu;
 
     /// <summary>Splits the outline from the description panel under it.</summary>
     private readonly SplitContainer _detail;
@@ -453,6 +457,12 @@ internal sealed class MainForm : Form
             _headerMenu.Show(at);
         };
 
+        // The empty space in the outline and in the sidebar. They share a strip, since only one of
+        // them can be open at a time.
+        _spaceMenu = new ContextMenuStrip();
+        _outline.SpaceMenuRequested += at => OpenSpaceMenu(Menus.TaskSpaceContext, at);
+        _sidebar.SpaceMenuRequested += at => OpenSpaceMenu(Menus.SidebarSpaceContext, at);
+
         _unsupported = new LinkLabel
         {
             Dock = DockStyle.Top,
@@ -778,6 +788,7 @@ internal sealed class MainForm : Form
         _taskMenu.Dispose();
         _sidebarMenu.Dispose();
         _headerMenu.Dispose();
+        _spaceMenu.Dispose();
 
         // Here rather than on closing, which is also Windows asking whether it may shut down. Any
         // other app can still say no to that, and the window then carries on with its work.
@@ -3718,8 +3729,8 @@ internal sealed class MainForm : Form
     /// </summary>
     private void OnTaskMenuOpening(object? sender, CancelEventArgs e)
     {
-        // The outline turns away a right-click that missed every row, so what's left to catch here
-        // is the keyboard asking for a menu with nothing selected — an empty list, most likely.
+        // The outline asks for a different menu when there's no task for one to be about, so this
+        // only makes sure a task's menu never opens without a task.
         if (_outline.SelectedRows.Count == 0)
         {
             e.Cancel = true;
@@ -3750,8 +3761,8 @@ internal sealed class MainForm : Form
     private void OnSidebarMenuOpening(object? sender, CancelEventArgs e)
     {
         // The keyboard asking with nothing selected, or with a heading selected, which the arrow
-        // keys can land on. A right-click that missed every row never gets this far, since the
-        // tree turns it away.
+        // keys can land on. A right-click that missed every row never gets this far, since it
+        // gets a menu of its own.
         if (_sidebar.SelectedNode?.Tag is not SidebarNode { Kind: not SidebarKind.Header })
         {
             e.Cancel = true;
@@ -3760,6 +3771,15 @@ internal sealed class MainForm : Form
 
         Refill(_sidebarMenu.Items, Menus.SidebarContext);
         e.Cancel = _sidebarMenu.Items.Count == 0;
+    }
+
+    /// <summary>Opens the menu for the empty space of the outline or the sidebar.</summary>
+    /// <param name="entries">What it offers</param>
+    /// <param name="at">Where to open it, on the screen</param>
+    private void OpenSpaceMenu(IReadOnlyList<MenuEntry> entries, Point at)
+    {
+        Refill(_spaceMenu.Items, entries);
+        _spaceMenu.Show(at);
     }
 
     /// <summary>The menu bar, one top-level heading per group, each refilled as it opens.</summary>

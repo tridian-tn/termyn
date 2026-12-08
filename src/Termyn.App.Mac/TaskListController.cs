@@ -123,6 +123,7 @@ internal sealed class TaskListController : NSViewController
         _list.DataSource = new Source(this);
         _list.Delegate = new Delegate(this);
         _list.Menu = TaskMenu.Build(Strings.MenuTask);
+        _list.SpaceMenu = TaskMenu.BuildForSpace();
         _list.Target = this;
         _list.DoubleAction = new Selector("renameClicked:");
 
@@ -159,6 +160,11 @@ internal sealed class TaskListController : NSViewController
         _empty.TextColor = NSColor.SecondaryLabel;
         _empty.Font = NSFont.SystemFontOfSize(NSFont.SystemFontSize + 4)!;
         _empty.PreferredMaxLayoutWidth = 320;
+
+        // The message sits over an empty list, so a right-click on it is one on the list's empty
+        // space.
+        _empty.Menu = TaskMenu.BuildForSpace();
+        _emptyState.Menu = TaskMenu.BuildForSpace();
         _emptyState.Orientation = NSUserInterfaceLayoutOrientation.Vertical;
         _emptyState.Spacing = 10;
         _emptyState.TranslatesAutoresizingMaskIntoConstraints = false;
@@ -249,6 +255,7 @@ internal sealed class TaskListController : NSViewController
         _grid.DataSource = new Source(this);
         _grid.Delegate = new GridDelegate(this);
         _grid.Menu = TaskMenu.Build(Strings.MenuTask);
+        _grid.SpaceMenu = TaskMenu.BuildForSpace();
         _grid.HeaderView!.Menu = ViewMenus.HeaderMenu();
         _grid.Target = this;
         _grid.DoubleAction = new Selector("renameClicked:");
@@ -534,6 +541,10 @@ internal sealed class TaskListController : NSViewController
         _empty.StringValue = unreadable is null
             ? Strings.NoTasks
             : string.Format(CultureInfo.CurrentCulture, Strings.UnreadableFilter, unreadable.Query);
+
+        // A filter's query is worth copying. "No Tasks" isn't, and text that can be selected opens
+        // the system's own text menu on a right-click instead of the list's.
+        _empty.Selectable = unreadable is not null;
         _openFilter.Hidden = _filterLink is null;
         _emptyState.Hidden = rows.Count > 0;
     }
@@ -792,6 +803,9 @@ internal sealed class TaskListController : NSViewController
         private const string Left = "\uF702";
         private const string Right = "\uF703";
 
+        /// <summary>The menu for a right-click where there's no row.</summary>
+        public NSMenu? SpaceMenu { get; set; }
+
         public override void KeyDown(NSEvent theEvent)
         {
             var plain = (theEvent.ModifierFlags & (NSEventModifierMask.CommandKeyMask
@@ -821,14 +835,17 @@ internal sealed class TaskListController : NSViewController
             => (Window?.FirstResponder == this && MacShortcuts.CommandFor(theEvent) is { } command && explain(command))
                 || base.PerformKeyEquivalent(theEvent);
 
-        /// <summary>Selects the row under the pointer first, as Mail and Finder do.</summary>
+        /// <summary>
+        /// Selects the row under the pointer first, as Mail and Finder do. With no row there, it's
+        /// the menu for the list's empty space.
+        /// </summary>
         public override NSMenu? MenuForEvent(NSEvent theEvent)
         {
             var row = GetRow(ConvertPointFromView(theEvent.LocationInWindow, null));
             if (row >= 0 && !IsRowSelected(row))
                 SelectRow(row, byExtendingSelection: false);
 
-            return row >= 0 ? base.MenuForEvent(theEvent) : null;
+            return row >= 0 ? base.MenuForEvent(theEvent) : SpaceMenu;
         }
     }
 
