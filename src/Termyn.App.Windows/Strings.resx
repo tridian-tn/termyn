@@ -149,6 +149,10 @@
     <value>Show a tooltip on priority dots</value>
     <comment>Check box in settings: hovering over a task's coloured priority dot shows a tooltip naming the priority.</comment>
   </data>
+  <data name="SettingsPriorityNumbers" xml:space="preserve">
+    <value>Show the priority number next to the dot</value>
+    <comment>Check box in settings: a task's priority is also written as a number, 1 to 4, beside its coloured dot in the task list.</comment>
+  </data>
   <data name="SettingsShowAfterDownloading" xml:space="preserve">
     <value>Show attachments after downloading</value>
     <comment>Check box in settings: once an attachment has been saved to the Downloads folder, a File Explorer window opens there with the file selected.</comment>

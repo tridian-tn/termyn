@@ -139,6 +139,7 @@ public class SettingsStoreTests : IDisposable
         Assert.True(settings.CloseToTray);
         Assert.False(settings.LaunchAtLogin);
         Assert.True(settings.ShowPriorityTips);
+        Assert.False(settings.ShowPriorityNumbers);
         Assert.True(settings.ShowAfterDownloading);
     }
 
@@ -692,6 +693,7 @@ public class SettingsStoreTests : IDisposable
             LaunchAtLogin = true,
             CloseToTray = false,
             ShowPriorityTips = false,
+            ShowPriorityNumbers = true,
             ShowAfterDownloading = false,
             View = new ViewState
             {

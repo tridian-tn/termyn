@@ -76,6 +76,9 @@ public sealed record AppSettings
     /// <summary>Resting the pointer on a task's priority dot says which priority it is.</summary>
     public bool ShowPriorityTips { get; init; } = true;
 
+    /// <summary>A task's priority is written as a number, 1 to 4, next to its dot.</summary>
+    public bool ShowPriorityNumbers { get; init; }
+
     /// <summary>Once an attachment's been saved to Downloads, Explorer opens there with it selected.</summary>
     public bool ShowAfterDownloading { get; init; } = true;
 

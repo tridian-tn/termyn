@@ -44,6 +44,9 @@ internal sealed class OutlineView : ListView
     private const int DotAt96 = 8;
     private const int PriorityDotAt96 = 9;
 
+    /// <summary>The space between a priority's dot and its number.</summary>
+    private const int PriorityGapAt96 = 4;
+
     /// <summary>How thick the ring round a project's dot is on a selected row.</summary>
     private const int DotRingAt96 = 1;
 
@@ -425,6 +428,7 @@ internal sealed class OutlineView : ListView
         _heading?.Dispose();
         _heading = null;
         _labelWidths.Clear();
+        _priorityNumberWidth = null;
         base.OnFontChanged(e);
     }
 
@@ -1046,6 +1050,30 @@ internal sealed class OutlineView : ListView
         set => _tips.Enabled = value;
     }
 
+    /// <summary>
+    /// Whether each task's priority is written as a number next to its dot.
+    /// </summary>
+    /// <remarks>
+    /// Changing it drops the rows the control has been handed, since the number is in their text as
+    /// well as drawn.
+    /// </remarks>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool PriorityNumbers
+    {
+        get => _priorityNumbers;
+        set
+        {
+            if (_priorityNumbers == value) return;
+
+            _priorityNumbers = value;
+            Array.Clear(_cache);
+            Invalidate();
+        }
+    }
+
+    private bool _priorityNumbers;
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         _tips.PointerAt(e.Location);
@@ -1654,12 +1682,19 @@ internal sealed class OutlineView : ListView
     /// A row's cells in the order the columns stand, which is what the control is handed.
     /// </summary>
     /// <param name="row">The task to read across</param>
-    /// <returns>One string per column, empty for the ones drawn rather than written</returns>
+    /// <returns>One string per column, with the priority's empty unless <see cref="PriorityNumbers"/> is on</returns>
     internal string[] Cells(TaskRow row)
     {
         var cells = new string[Columns.Count];
         for (var i = 0; i < cells.Length; i++)
-            cells[i] = Columns[i].Tag is TaskColumn column ? OutlineCells.CellOf(row, column) : string.Empty;
+        {
+            cells[i] = Columns[i].Tag switch
+            {
+                TaskColumn.Priority when PriorityNumbers => OutlineCells.PriorityNumber(row),
+                TaskColumn column => OutlineCells.CellOf(row, column),
+                _ => string.Empty,
+            };
+        }
 
         return cells;
     }
@@ -2054,7 +2089,7 @@ internal sealed class OutlineView : ListView
         switch (OutlineCells.PaintOf(column))
         {
             case CellPaint.Priority:
-                DrawPriority(e.Graphics, e.Bounds, row.Priority, DeviceDpi);
+                DrawPriority(e.Graphics, e.Bounds, row, selected);
                 break;
 
             case CellPaint.Project:
@@ -2358,26 +2393,68 @@ internal sealed class OutlineView : ListView
         bounds.Width = Math.Max(0, bounds.Width - taken);
     }
 
-    private static void DrawPriority(Graphics g, Rectangle bounds, Priority priority, int dpi)
+    /// <summary>
+    /// Draws a row's priority: its dot, and its number after it when they're showing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The dot and the number are centred as a pair, and a task with no dot leaves the room for one,
+    /// so the numbers stand in line down the column. Too narrow for both, the pair starts at the
+    /// cell's edge, and it's the number that's cut short.
+    /// </para>
+    /// <para>
+    /// The number's in the dot's colour except on a selected row, where it's in the colour everything
+    /// else there is written in. The accent's nearly the same amber as a 2.
+    /// </para>
+    /// <para>
+    /// Internal so a test can draw one onto a bitmap, which the list itself won't be drawn into.
+    /// </para>
+    /// </remarks>
+    /// <param name="g">What to draw on</param>
+    /// <param name="bounds">The cell</param>
+    /// <param name="row">The task the cell belongs to</param>
+    /// <param name="selected">Whether the row is drawn selected</param>
+    internal void DrawPriority(Graphics g, Rectangle bounds, TaskRow row, bool selected)
     {
-        if (priority == Priority.P4)
-            return;
+        var size = Math.Min(AtScale(PriorityDotAt96), bounds.Height - AtScale(8));
+        if (size <= 0) return;
 
-        var colour = Theme.ForPriority(priority);
+        var colour = Theme.ForPriority(row.Priority);
+        var left = bounds.X + ((bounds.Width - size) / 2);
 
-        var size = Math.Min(StartupLayout.Scaled(PriorityDotAt96, dpi), bounds.Height - StartupLayout.Scaled(8, dpi));
-        if (size <= 0)
-            return;
+        if (PriorityNumbers)
+        {
+            var toNumber = size + AtScale(PriorityGapAt96);
+            var width = PriorityNumberWidth(g);
+            left = bounds.X + Math.Max(0, (bounds.Width - toNumber - width) / 2);
 
-        Dots.Fill(
-            g,
-            new Rectangle(
-                bounds.X + ((bounds.Width - size) / 2),
-                bounds.Y + ((bounds.Height - size) / 2),
-                size,
-                size),
-            colour);
+            var number = Rectangle.Intersect(bounds, new Rectangle(left + toNumber, bounds.Y, width, bounds.Height));
+            if (number.Width > 0)
+            {
+                TextRenderer.DrawText(g, OutlineCells.PriorityNumber(row), Font, number, selected ? Theme.OnAccent : colour, NumberFlags);
+            }
+        }
+
+        if (row.Priority != Priority.P4)
+        {
+            Dots.Fill(g, new Rectangle(left, bounds.Y + ((bounds.Height - size) / 2), size, size), colour);
+        }
     }
+
+    /// <summary>How wide a priority's number is, measured once in the list's font.</summary>
+    /// <remarks>The 4's width for all of them, so the dots stay in line whatever number follows.</remarks>
+    /// <param name="dc">What the number is drawn on</param>
+    /// <returns>The width in pixels</returns>
+    private int PriorityNumberWidth(IDeviceContext dc)
+        => _priorityNumberWidth ??= TextRenderer.MeasureText(dc, "4", Font, new Size(int.MaxValue, int.MaxValue), NumberFlags).Width;
+
+    private int? _priorityNumberWidth;
+
+    /// <summary>
+    /// How a priority's number is written: with no room left either side, so it sits by its dot.
+    /// </summary>
+    private static TextFormatFlags NumberFlags
+        => TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
     /// <summary>
     /// How a cell's words are written: on one line, centred top to bottom, cut short with an ellipsis.
