@@ -72,6 +72,13 @@ public sealed class SyncEngine
     private const string UndoMark = "termyn_undo";
 
     /// <summary>
+    /// Marks, in what it recorded before it, an edit made in one press with others, naming the
+    /// press. After a restart the undo stack is rebuilt from the queue, and edits made together go
+    /// back on it as one: a repeat's words and the date set after them, or a batch of tasks.
+    /// </summary>
+    private const string PressMark = "termyn_press";
+
+    /// <summary>
     /// Command argument fields that carry a resource id: a command's own target, plus every field
     /// that points at another resource. Derived from one list so a new reference field can't be
     /// added to the model and forgotten here, which leaves commands holding dead temporary ids.
@@ -125,8 +132,8 @@ public sealed class SyncEngine
     /// went. The stack itself still holds one entry per write, since everything that finds a write
     /// on it — a reopen looking for its close, a temporary id being promoted — asks per write.
     ///
-    /// Held in memory only. The stack is rebuilt from the outbox after a restart, and the outbox
-    /// doesn't say which writes went together, so a batch still queued then comes back one task per
+    /// Held in memory only. The stack is rebuilt from the outbox after a restart, where only edits
+    /// say which press they were made in, so other writes still queued then come back one task per
     /// Ctrl+Z.
     /// </remarks>
     private readonly Dictionary<string, string> _undoBatch = new(StringComparer.Ordinal);
@@ -506,7 +513,7 @@ public sealed class SyncEngine
 
             var unsendable = 0;
             var unread = new HashSet<string>(StringComparer.Ordinal);
-            OutboxCommand? before = null;
+            (string Press, string Batch)? chain = null;
 
             foreach (var c in snapshot.Outbox)
             {
@@ -523,18 +530,17 @@ public sealed class SyncEngine
 
                 if (c.State != OutboxState.Pending)
                 {
-                    before = null;
+                    chain = null;
                     continue;
                 }
 
                 if (c.Type == "item_update")
                 {
-                    RecallEdit(c, before, unread);
-                    before = c;
+                    chain = RecallEdit(c, chain, unread);
                     continue;
                 }
 
-                before = null;
+                chain = null;
 
                 // A queued close on a recurring task carries no prior, because it changed nothing.
                 // It still belongs on the stack: dropping it would let Ctrl+Z reach past and undo
@@ -902,10 +908,11 @@ public sealed class SyncEngine
         args["id"] = id;
 
         var prior = existing;
-        if (undoing)
+        if (undoing || _batch is not null)
         {
             prior = existing.DeepClone().AsObject();
-            prior[UndoMark] = true;
+            if (undoing) prior[UndoMark] = true;
+            else prior[PressMark] = _batch;
         }
 
         var cmd = Persist("item_update", args, null, prior.ToJsonString(), [new StoredResource(ResourceType.Items, id, updated.ToJsonString())], []);
@@ -4146,6 +4153,7 @@ public sealed class SyncEngine
                 : resource.DeepClone().AsObject();
 
             copy.Remove(UndoMark);
+            copy.Remove(PressMark);
 
             _store.PutResource(type, id, copy.ToJsonString());
             Model.Upsert(type, id, copy);
@@ -5549,19 +5557,23 @@ public sealed class SyncEngine
     /// Puts an edit still queued from before a restart back on the undo stack.
     /// </summary>
     /// <remarks>
-    /// A repeat's words and the date that follows them are one thing the user did, sent as two
-    /// writes, so they go back as one. Which other edits were made together isn't in the queue, and
-    /// those come back a task at a time.
+    /// Edits made in one press carry its <see cref="PressMark"/>, and one queued straight after
+    /// another from the same press goes back with it. Told apart by what they wrote, a move made
+    /// after a repeat's words looked just like the date that goes with them.
     /// </remarks>
     /// <param name="cmd">The edit</param>
-    /// <param name="before">The write queued just before it, if that was an edit too</param>
+    /// <param name="chain">
+    /// The press of the edits queued just before it, and the batch they went back on the stack as,
+    /// or null when what was queued before it wasn't an edit
+    /// </param>
     /// <param name="unread">
     /// The tasks whose due dates the queue has set from words so far, which this keeps up to date
     /// </param>
-    private void RecallEdit(OutboxCommand cmd, OutboxCommand? before, HashSet<string> unread)
+    /// <returns>The press and batch for the edit queued after it to carry on</returns>
+    private (string Press, string Batch)? RecallEdit(OutboxCommand cmd, (string Press, string Batch)? chain, HashSet<string> unread)
     {
         var args = ParseArgs(cmd);
-        if (args["id"]?.ToString() is not { } id) return;
+        if (args["id"]?.ToString() is not { } id) return null;
 
         var wasUnread = unread.Contains(id);
 
@@ -5571,10 +5583,12 @@ public sealed class SyncEngine
             else unread.Remove(id);
         }
 
-        if (cmd.PriorJson is null || TryParse(cmd.PriorJson) is not { } prior || prior.ContainsKey(UndoMark)) return;
+        if (cmd.PriorJson is null || TryParse(cmd.PriorJson) is not { } prior || prior.ContainsKey(UndoMark)) return null;
 
-        if (before is not null && _undoable.ContainsKey(before.Uuid) && FollowsWords(args, ParseArgs(before))) _batch = BatchOf(before.Uuid);
+        var press = prior[PressMark]?.ToString();
+        if (press is null || chain?.Press != press) chain = null;
 
+        _batch = chain?.Batch;
         try
         {
             RecordEdit(cmd, id, prior, wasUnread);
@@ -5583,24 +5597,11 @@ public sealed class SyncEngine
         {
             _batch = null;
         }
-    }
 
-    /// <summary>Whether an edit is the date that goes after a repeat's words, rather than a change of its own.</summary>
-    /// <remarks>
-    /// Told apart from a move of the repeat by what it carries: <see cref="ItemFields.RepeatFrom"/>
-    /// writes a date, the words and the flag, and a move also writes whatever language and
-    /// timezone the task already had.
-    /// </remarks>
-    /// <param name="args">The edit</param>
-    /// <param name="before">The edit queued just before it</param>
-    private static bool FollowsWords(JsonObject args, JsonObject before)
-        => args["id"]?.ToString() == before["id"]?.ToString()
-           && EditedFields.IsUnread(before["due"])
-           && args["due"] is JsonObject dated
-           && !EditedFields.IsUnread(dated)
-           && !dated.ContainsKey("lang")
-           && !dated.ContainsKey("timezone")
-           && dated["string"]?.ToString() == before["due"]!["string"]?.ToString();
+        if (!_undoable.ContainsKey(cmd.Uuid)) return chain;
+
+        return press is null ? null : chain ?? (press, BatchOf(cmd.Uuid));
+    }
 
     /// <summary>Marks a destructive write that <see cref="Undo"/> cannot reverse.</summary>
     private void RecordUndoBarrier(OutboxCommand cmd)

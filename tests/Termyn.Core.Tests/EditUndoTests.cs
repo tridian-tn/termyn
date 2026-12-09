@@ -690,6 +690,48 @@ public class EditUndoTests
     }
 
     [Fact]
+    public void A_date_set_in_a_press_after_the_words_is_a_second_undo_after_a_restart()
+    {
+        // The date written here looks just like the one a repeat with a start is set with, so
+        // after a restart it was taken for part of the repeat, and one Ctrl+Z took both.
+        var store = Bill();
+        var first = NewEngine(store);
+        first.SetItemDueString("bill", "every day until 2026-11-20", recurring: true);
+        first.UpdateItem("bill", new JsonObject { ["due"] = ItemFields.RepeatFrom("every day until 2026-11-20", new DateOnly(2026, 11, 10), null) });
+
+        var engine = NewEngine(store);
+
+        Assert.True(engine.Undo());
+        Assert.Equal([Sent("bill", "due", """{"string":"every day until 2026-11-20"}""")], Updates(engine));
+        Assert.True(engine.Undo());
+        Assert.Empty(engine.Outbox);
+    }
+
+    [Fact]
+    public void Tasks_edited_together_are_still_one_undo_after_a_restart()
+    {
+        var store = Bill();
+        var first = NewEngine(store);
+        first.Together(() =>
+        {
+            first.UpdateItem("bill", Change("priority", "4"));
+            first.UpdateItem("repeat", Change("priority", "4"));
+        });
+        first.UpdateItem("other", Change("priority", "4"));
+
+        var engine = NewEngine(store);
+
+        Assert.True(engine.Undo());
+        Assert.Equal(Priority.P4, Item(engine, "other").Priority);
+        Assert.Equal(Priority.P1, Item(engine, "bill").Priority);
+
+        Assert.True(engine.Undo());
+        Assert.Equal(Priority.P3, Item(engine, "bill").Priority);
+        Assert.Equal(Priority.P4, Item(engine, "repeat").Priority);
+        Assert.Empty(engine.Outbox);
+    }
+
+    [Fact]
     public void A_repeat_set_with_two_writes_is_still_one_undo_after_a_restart()
     {
         var store = Bill();
