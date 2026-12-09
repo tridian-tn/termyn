@@ -180,6 +180,13 @@ transaction they take **28–31 ms** and **27–30 ms** (Debug, the SQLite cache
 reference account). The undo was 53–74 ms until the queue was indexed by uuid: each command taken
 off it was found by reading the whole queue.
 
+**Undoing edits drops every queued one before putting any back.** Ctrl+Z on a repeat set on all
+five thousand tasks, with Todoist holding the words and the dates still queued, took **69 s**. Each
+task's restore was queued before the next task's date was dropped, and dropping one read every write
+queued after it. Dropped first, with the queued edits looked up once per press and the later writes
+read back only as far as the one being dropped, it takes **0.3–0.6 s** (Release and Debug, in
+memory).
+
 Then the start itself (#161), described under cold start above: the cache loads on a thread of its
 own, the first sync waits for the first paint, the paint goes ahead of what was posted from `Shown`,
 and the view is worked out once rather than twice. That's 70–105 ms off the median at five thousand

@@ -111,12 +111,13 @@ internal static class EditedFields
     /// <param name="now">The labels it has</param>
     /// <param name="from">The labels on the side of the change being left</param>
     /// <param name="to">The labels on the side being gone to</param>
+    /// <param name="gone">Whether a label is no longer the account's, so isn't to be put back on</param>
     /// <returns>The labels it should have</returns>
-    public static JsonArray Labels(JsonNode? now, JsonNode? from, JsonNode? to)
+    public static JsonArray Labels(JsonNode? now, JsonNode? from, JsonNode? to, Func<string, bool> gone)
     {
         var held = Names(now);
         var left = Names(from);
-        var wanted = Names(to);
+        var wanted = Names(to).Where(l => Has(held, l) || !gone(l)).ToList();
 
         // Untouched since, so it goes back as it was, in the order it was in.
         if (held.SequenceEqual(left, StringComparer.OrdinalIgnoreCase)) return Array(wanted);

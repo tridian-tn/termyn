@@ -167,7 +167,7 @@ public class BatchUndoTests
         // Past the limit the oldest undo is dropped, and a batch is one undo: it goes all at once
         // rather than leaving part of it to be brought back by itself.
         var batch = new[] { "b1", "b2" };
-        var singles = Enumerable.Range(1, 50).Select(n => $"s{n}").ToArray();
+        var singles = Enumerable.Range(1, 100).Select(n => $"s{n}").ToArray();
         var engine = NewEngine(Tasks([.. batch, .. singles]));
 
         engine.CompleteItems(batch);

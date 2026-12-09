@@ -425,6 +425,17 @@ public class EditUndoTests
     }
 
     [Fact]
+    public void Blank_words_arent_sent()
+    {
+        var engine = NewEngine(Bill());
+
+        Assert.False(engine.SetItemDueString("bill", "  ", recurring: false));
+
+        Assert.Empty(engine.Outbox);
+        Assert.False(engine.CanUndo);
+    }
+
+    [Fact]
     public void A_description_is_left_to_its_own_editor()
     {
         var engine = NewEngine(Bill());
@@ -492,6 +503,113 @@ public class EditUndoTests
         Assert.False(engine.CanUndo);
     }
 
+    [Fact]
+    public async Task An_edit_refused_for_now_is_still_undone_when_the_same_change_landed_after_it()
+    {
+        // The second changed nothing here, so undo doesn't know of it, and when it lands the first
+        // is given what it left. Dropping the first then puts back that, and changes nothing.
+        var (engine, api) = WithApi(Bill());
+        engine.UpdateItem("bill", Change("priority", "4"));
+        engine.UpdateItem("bill", Change("priority", "4"));
+
+        api.Next = sent => new SyncResponse
+        {
+            SyncToken = "s2",
+            SyncStatus = new Dictionary<string, CommandResult>
+            {
+                [sent[0].Uuid] = new(false, "NO", "Refused", 400),
+                [sent[1].Uuid] = new(true, null, null),
+            },
+        };
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(engine.Undo());
+
+        Assert.Equal(Priority.P3, Item(engine, "bill").Priority);
+        Assert.Equal([Sent("bill", "priority", "2")], Updates(engine));
+    }
+
+    // ---- Labels renamed or deleted since -------------------------------------------------------
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_label_renamed_since_goes_back_under_its_new_name(bool elsewhere)
+    {
+        var (engine, api) = WithApi(Labelled());
+        engine.SetItemLabels("bill", ["home"]);
+        await Flush(engine, api);
+
+        if (elsewhere)
+        {
+            api.Next = _ => new SyncResponse
+            {
+                SyncToken = "s3",
+                Changes =
+                [
+                    new ResourceChange("labels", "l-errand", false, JsonNode.Parse("""{"id":"l-errand","name":"chores"}""")!.AsObject()),
+                    ServerCopy("""{"id":"bill","content":"Pay the gas bill","labels":["home"]}"""),
+                ],
+            };
+            await engine.SyncAsync(TestContext.Current.CancellationToken);
+        }
+        else
+        {
+            engine.RenameLabel("l-errand", "chores");
+            await Flush(engine, api);
+        }
+
+        Assert.True(engine.Undo());
+        Assert.Equal(["home", "chores"], Item(engine, "bill").Labels);
+        Assert.Equal([Sent("bill", "labels", """["home","chores"]""")], Updates(engine));
+        await Flush(engine, api);
+
+        Assert.True(engine.Redo());
+        Assert.Equal(["home"], Item(engine, "bill").Labels);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_label_deleted_since_isnt_put_back(bool elsewhere)
+    {
+        var (engine, api) = WithApi(Labelled());
+        engine.UpdateItem("bill", Change("priority", "4"));
+        engine.SetItemLabels("bill", ["home"]);
+        await Flush(engine, api);
+
+        if (elsewhere)
+        {
+            await Remove(engine, api, "l-errand", "labels");
+        }
+        else
+        {
+            engine.DeleteLabel("l-errand");
+            await Flush(engine, api);
+            Assert.False(engine.Undo());
+        }
+
+        // The press the labels were taken off in brings nothing back, so it's passed over.
+        Assert.True(engine.Undo());
+
+        Assert.Equal(["home"], Item(engine, "bill").Labels);
+        Assert.Equal([Sent("bill", "priority", "2")], Updates(engine));
+    }
+
+    [Fact]
+    public async Task A_label_whose_delete_was_taken_back_is_put_back()
+    {
+        var (engine, api) = WithApi(Labelled());
+        engine.SetItemLabels("bill", ["home"]);
+        await Flush(engine, api);
+        engine.DeleteLabel("l-errand");
+        Assert.True(engine.Undo());
+
+        Assert.True(engine.Undo());
+
+        Assert.Equal(["home", "errand"], Item(engine, "bill").Labels);
+    }
+
     // ---- A task made again ---------------------------------------------------------------------
 
     [Fact]
@@ -553,6 +671,22 @@ public class EditUndoTests
         Assert.Equal(Priority.P3, Item(engine, "bill").Priority);
         Assert.Equal([Sent("bill", "description", "\"Typed\"")], Updates(engine));
         Assert.False(engine.CanUndo);
+    }
+
+    [Fact]
+    public void A_repeat_moved_after_its_words_is_a_second_undo_after_a_restart()
+    {
+        var store = Bill();
+        var first = NewEngine(store);
+        first.SetItemDueString("bill", "every day", recurring: true);
+        first.RescheduleItem("bill", new DateOnly(2026, 8, 5));
+
+        var engine = NewEngine(store);
+
+        Assert.True(engine.Undo());
+        Assert.Equal([Sent("bill", "due", """{"string":"every day"}""")], Updates(engine));
+        Assert.True(engine.Undo());
+        Assert.Empty(engine.Outbox);
     }
 
     [Fact]
@@ -649,9 +783,9 @@ public class EditUndoTests
         return engine.SyncAsync(TestContext.Current.CancellationToken);
     }
 
-    private static Task Remove(SyncEngine engine, FakeApi api, string id)
+    private static Task Remove(SyncEngine engine, FakeApi api, string id, string type = "items")
     {
-        api.Next = _ => new SyncResponse { SyncToken = "s3", Changes = [new ResourceChange("items", id, true, new JsonObject { ["id"] = id })] };
+        api.Next = _ => new SyncResponse { SyncToken = "s3", Changes = [new ResourceChange(type, id, true, new JsonObject { ["id"] = id })] };
         return engine.SyncAsync(TestContext.Current.CancellationToken);
     }
 
@@ -663,6 +797,15 @@ public class EditUndoTests
         var engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, _clock, attempts);
         engine.Load();
         return (engine, api);
+    }
+
+    /// <summary><see cref="Bill"/>, with the two labels its task has held as the account's own.</summary>
+    private static InMemorySnapshotStore Labelled()
+    {
+        var store = Bill();
+        store.PutResource("labels", "l-home", """{"id":"l-home","name":"home"}""");
+        store.PutResource("labels", "l-errand", """{"id":"l-errand","name":"errand"}""");
+        return store;
     }
 
     /// <summary>
