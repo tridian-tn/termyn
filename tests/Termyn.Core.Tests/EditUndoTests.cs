@@ -610,6 +610,86 @@ public class EditUndoTests
         Assert.Equal(["home", "errand"], Item(engine, "bill").Labels);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_label_renamed_while_the_edit_waits_goes_back_under_its_new_name(bool restarted)
+    {
+        // Dropping the edit put back the labels it recorded, under the old name, and the write that
+        // followed sent that name, which Todoist would make a label of.
+        var store = Labelled();
+        var engine = NewEngine(store);
+        engine.SetItemLabels("bill", ["home"]);
+        engine.RenameLabel("l-errand", "chores");
+
+        if (restarted) engine = NewEngine(store);
+
+        Assert.True(engine.Undo());
+        Assert.Equal(["home", "chores"], Item(engine, "bill").Labels);
+        Assert.DoesNotContain(Updates(engine), args => args.Contains("errand", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_label_deleted_while_the_edit_waits_isnt_put_back_after_a_restart()
+    {
+        // Todoist says to try the edit again later, and takes the delete.
+        var store = Labelled();
+        var (first, api) = WithApi(store);
+        first.SetItemLabels("bill", ["home"]);
+        first.DeleteLabel("l-errand");
+        api.Next = sent => new SyncResponse
+        {
+            SyncToken = "s2",
+            SyncStatus = sent.ToDictionary(c => c.Uuid, c => c.Type == "item_update" ? new CommandResult(false, "BUSY", "Later", 503) : new CommandResult(true, null, null)),
+        };
+        await first.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([Sent("bill", "labels", """["home"]""")], Updates(first));
+
+        var engine = NewEngine(store);
+
+        Assert.True(engine.Undo());
+        Assert.Equal(["home"], Item(engine, "bill").Labels);
+        Assert.DoesNotContain(Updates(engine), args => args.Contains("errand", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_label_made_again_under_its_name_since_it_was_deleted_is_put_back()
+    {
+        var (engine, api) = WithApi(Labelled());
+        engine.SetItemLabels("bill", ["home"]);
+        await Flush(engine, api);
+        engine.DeleteLabel("l-errand");
+        await Flush(engine, api);
+        engine.AddLabel("errand");
+
+        // The delete was sent, so it can't be taken back, and the press is passed over.
+        Assert.False(engine.Undo());
+        Assert.True(engine.Undo());
+
+        Assert.Equal(["home", "errand"], Item(engine, "bill").Labels);
+    }
+
+    [Fact]
+    public async Task Labels_the_server_sends_while_the_edit_waits_go_back_under_their_new_names()
+    {
+        // Todoist says to try the edit again later, and sends the task as it has it.
+        var (engine, api) = WithApi(Labelled());
+        engine.SetItemLabels("bill", ["home"]);
+        api.Next = sent => new SyncResponse
+        {
+            SyncToken = "s2",
+            SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(false, "BUSY", "Later", 503)),
+            Changes = [ServerCopy("""{"id":"bill","content":"Pay the gas bill","project_id":"p","child_order":1,"priority":2,"labels":["errand","home"]}""")],
+        };
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        engine.RenameLabel("l-errand", "chores");
+
+        Assert.True(engine.Undo());
+
+        Assert.Equal(["chores", "home"], Item(engine, "bill").Labels);
+        Assert.DoesNotContain(Updates(engine), args => args.Contains("errand", StringComparison.Ordinal));
+    }
+
     // ---- A task made again ---------------------------------------------------------------------
 
     [Fact]

@@ -79,6 +79,13 @@ public sealed class SyncEngine
     private const string PressMark = "termyn_press";
 
     /// <summary>
+    /// Holds, in what an edit that wrote labels recorded before it, the id of each label it named
+    /// that was the account's own. The label can be renamed or deleted while the edit waits, and
+    /// the id is what tells undo which it was after a restart.
+    /// </summary>
+    private const string LabelIdsMark = "termyn_label_ids";
+
+    /// <summary>
     /// Command argument fields that carry a resource id: a command's own target, plus every field
     /// that points at another resource. Derived from one list so a new reference field can't be
     /// added to the model and forgotten here, which leaves commands holding dead temporary ids.
@@ -156,17 +163,6 @@ public sealed class SyncEngine
     /// empty <see cref="_redoStack"/> the way a write the user makes does.
     /// </summary>
     private bool _keepingRedo;
-
-    /// <summary>
-    /// The names of labels deleted or renamed since this started, here or elsewhere, so undo doesn't
-    /// put one back on a task.
-    /// </summary>
-    /// <remarks>
-    /// A task names its labels, and Todoist makes a label for a name it doesn't know, so putting a
-    /// gone one back would make it again. One that's been made again since is held, and goes back.
-    /// Held in memory only, as the undo stack's batches are.
-    /// </remarks>
-    private readonly HashSet<string> _goneLabels = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Bumped whenever the cache is wiped, so an in-flight response can't repopulate it.</summary>
     private int _generation;
@@ -907,12 +903,15 @@ public sealed class SyncEngine
         var args = sent.DeepClone().AsObject();
         args["id"] = id;
 
+        var labelIds = sent.ContainsKey("labels") ? LabelIds(existing["labels"], sent["labels"]) : null;
+
         var prior = existing;
-        if (undoing || _batch is not null)
+        if (undoing || _batch is not null || labelIds is not null)
         {
             prior = existing.DeepClone().AsObject();
             if (undoing) prior[UndoMark] = true;
-            else prior[PressMark] = _batch;
+            else if (_batch is not null) prior[PressMark] = _batch;
+            if (labelIds is not null) prior[LabelIdsMark] = labelIds;
         }
 
         var cmd = Persist("item_update", args, null, prior.ToJsonString(), [new StoredResource(ResourceType.Items, id, updated.ToJsonString())], []);
@@ -920,7 +919,7 @@ public sealed class SyncEngine
 
         if (sent.TryGetPropertyValue("due", out var due)) NoteUnread(id, EditedFields.IsUnread(due));
 
-        if (!undoing) RecordEdit(cmd, id, existing, unread);
+        if (!undoing) RecordEdit(cmd, id, existing, unread, labelIds);
     }
 
     /// <summary>Completes a task via <c>item_close</c>, which advances a recurring task instead.</summary>
@@ -3189,82 +3188,99 @@ public sealed class SyncEngine
     /// showing labels that don't exist on the account.
     /// </summary>
     public void RenameLabel(string id, string name)
+        => UpdateResource(ResourceType.Labels, "label_update", id, new JsonObject { ["name"] = name });
+
+    /// <summary>The ids of the account's own labels among some lists of label names.</summary>
+    /// <param name="lists">The lists</param>
+    /// <returns>Each name held as a label, with its id, or null when there are none</returns>
+    private JsonObject? LabelIds(params JsonNode?[] lists)
     {
-        lock (_gate)
+        JsonObject? ids = null;
+
+        foreach (var name in lists.OfType<JsonArray>().SelectMany(l => l.OfType<JsonValue>()).Select(v => v.ToString()))
         {
-            var was = Model.Get(ResourceType.Labels, Promoted(id)) is { } label ? Projections.ToLabel(label).Name : null;
-
-            UpdateResource(ResourceType.Labels, "label_update", id, new JsonObject { ["name"] = name });
-
-            if (was is not null) LabelRenamed(was, name);
+            if (ids?.ContainsKey(name) != true && HeldLabelId(name) is { } id) (ids ??= [])[name] = id;
         }
+
+        return ids;
     }
 
-    /// <summary>
-    /// Gives the edits undo and redo can still make a label's new name in place of its old one.
-    /// </summary>
+    /// <summary>The id of the account's own label of a name.</summary>
+    /// <param name="name">The name</param>
+    /// <returns>The id, or null when no label of the account's has it</returns>
+    private string? HeldLabelId(string name)
+    {
+        foreach (var raw in Model.All(ResourceType.Labels))
+        {
+            var label = Projections.ToLabel(raw);
+            if (string.Equals(label.Name, name, StringComparison.OrdinalIgnoreCase)) return label.Id;
+        }
+
+        return null;
+    }
+
+    /// <summary>A task's labels as undo keeps them: each of the account's own with its id.</summary>
     /// <remarks>
-    /// Todoist renames it on every task that has it, so an edit that put the old name on or took it
-    /// off was about the label that's now called the new one.
+    /// A task names its labels, and a name can change after an edit: the label renamed, here or
+    /// elsewhere, or deleted. Todoist makes a label for a name it doesn't know, so an undo that put
+    /// back the old name would make the label again under it.
     /// </remarks>
-    /// <param name="was">The old name</param>
-    /// <param name="now">The new name</param>
-    private void LabelRenamed(string was, string now)
+    /// <param name="labels">The names, or labels already kept this way</param>
+    /// <param name="idOf">Finds the id of a label by its name</param>
+    /// <returns>The labels, each one the account's own as its name and id, the rest as names</returns>
+    private static JsonNode? Identified(JsonNode? labels, Func<string, string?> idOf)
     {
-        if (string.Equals(was, now, StringComparison.Ordinal)) return;
+        if (labels is not JsonArray names) return labels?.DeepClone();
 
-        _goneLabels.Add(was);
-        _goneLabels.Remove(now);
-
-        foreach (var (uuid, write) in _undoable.ToList())
+        var kept = new JsonArray();
+        foreach (var entry in names)
         {
-            if (write.WrittenJson is null) continue;
-
-            _undoable[uuid] = write with { PriorJson = Relabelled(write.PriorJson!, was, now), WrittenJson = Relabelled(write.WrittenJson, was, now) };
+            kept.Add(entry is JsonValue value && idOf(value.ToString()) is { } id
+                ? new JsonObject { ["name"] = value.ToString(), ["id"] = id }
+                : entry?.DeepClone());
         }
 
-        for (var i = 0; i < _redoStack.Count; i++)
-        {
-            _redoStack[i] = _redoStack[i]
-                .Select(step => step is { FromJson: { } from, ToJson: { } to } ? step with { FromJson = Relabelled(from, was, now), ToJson = Relabelled(to, was, now) } : step)
-                .ToList();
-        }
+        return kept;
     }
 
-    /// <summary>Some recorded fields with one label's name changed in them.</summary>
-    /// <param name="json">The fields</param>
-    /// <param name="was">The label's old name</param>
-    /// <param name="now">Its new name</param>
-    /// <returns>The fields, with the name changed where there's a list of labels holding it</returns>
-    private static string Relabelled(string json, string was, string now)
+    /// <summary>Some fields for undo to keep, with their labels kept as <see cref="Identified"/> keeps them.</summary>
+    /// <param name="fields">The fields, which this changes</param>
+    /// <returns>The same fields</returns>
+    private JsonObject Identify(JsonObject fields)
     {
-        if (!json.Contains("labels", StringComparison.Ordinal) || TryParse(json) is not { } fields || fields["labels"] is not JsonArray labels)
-        {
-            return json;
-        }
-
-        for (var i = 0; i < labels.Count; i++)
-        {
-            if (labels[i] is JsonValue name && string.Equals(name.ToString(), was, StringComparison.OrdinalIgnoreCase)) labels[i] = now;
-        }
-
-        return fields.ToJsonString();
+        if (fields.TryGetPropertyValue("labels", out var labels)) fields["labels"] = Identified(labels, HeldLabelId);
+        return fields;
     }
 
-    /// <summary>Notes the name of a label that's going, before it's taken out of the model.</summary>
-    /// <param name="type">The type of what's going</param>
-    /// <param name="id">Its id</param>
-    private void NoteLabelGoing(string type, string id)
+    /// <summary>Labels undo kept, as they're called now.</summary>
+    /// <param name="labels">The labels, as <see cref="Identified"/> keeps them</param>
+    /// <returns>
+    /// Their names now. One whose label has gone is left out, unless a label of its name has been
+    /// made since
+    /// </returns>
+    private JsonNode? CurrentLabels(JsonNode? labels)
     {
-        if (type == ResourceType.Labels && Model.Get(type, id) is { } label) _goneLabels.Add(Projections.ToLabel(label).Name);
-    }
+        if (labels is not JsonArray kept) return labels?.DeepClone();
 
-    /// <summary>Whether undo should leave a label off a task rather than make the label again.</summary>
-    /// <param name="name">The label's name</param>
-    /// <returns>True when it was deleted or renamed since, and nothing of that name is held now</returns>
-    private bool LabelGone(string name)
-        => _goneLabels.Contains(name)
-           && !Model.All(ResourceType.Labels).Any(l => string.Equals(Projections.ToLabel(l).Name, name, StringComparison.OrdinalIgnoreCase));
+        var names = new JsonArray();
+        foreach (var entry in kept)
+        {
+            if (entry is not JsonObject label)
+            {
+                names.Add(entry?.DeepClone());
+            }
+            else if (label["id"]?.ToString() is { } id && Model.Get(ResourceType.Labels, Promoted(id)) is { } held)
+            {
+                names.Add(Projections.ToLabel(held).Name);
+            }
+            else if (label["name"]?.ToString() is { } name && HeldLabelId(name) is not null)
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
 
     public void SetLabelFavorite(string id, bool favorite)
         => UpdateResource(ResourceType.Labels, "label_update", id, new JsonObject { ["is_favorite"] = favorite });
@@ -3284,8 +3300,6 @@ public sealed class SyncEngine
                 return;
 
             var name = Projections.ToLabel(label).Name;
-            _goneLabels.Add(name);
-
             var priors = new JsonArray
             {
                 new JsonObject { ["type"] = ResourceType.Labels, ["resource"] = label.DeepClone() },
@@ -3794,7 +3808,7 @@ public sealed class SyncEngine
         }
 
         var fields = to.Select(f => f.Key).ToList();
-        var was = EditedFields.Take(found, fields, fields.Contains("due") && DueIsUnread(id));
+        var was = Identify(EditedFields.Take(found, fields, fields.Contains("due") && DueIsUnread(id)));
 
         var dropped = new HashSet<OutboxCommand>();
         foreach (var (uuid, _) in edits)
@@ -3836,7 +3850,7 @@ public sealed class SyncEngine
         if (!undone || Model.Get(ResourceType.Items, taken.Id) is not { } left) return false;
 
         var fields = taken.To.Select(f => f.Key);
-        steps.Add(new RedoStep("item_update", taken.Id, EditedFields.Take(left, fields, unread: false).ToJsonString(), taken.Was.ToJsonString()));
+        steps.Add(new RedoStep("item_update", taken.Id, Identify(EditedFields.Take(left, fields, unread: false)).ToJsonString(), taken.Was.ToJsonString()));
         return true;
     }
 
@@ -3929,7 +3943,7 @@ public sealed class SyncEngine
 
         foreach (var (field, value) in to)
         {
-            var goal = field == "labels" ? EditedFields.Labels(now[field], from[field], value, LabelGone) : value;
+            var goal = field == "labels" ? EditedFields.Labels(now[field], CurrentLabels(from[field]), CurrentLabels(value)) : value;
             if (EditedFields.Same(field, now[field], goal)) continue;
 
             sent[field] = EditedFields.ToSend(field, goal);
@@ -4129,6 +4143,15 @@ public sealed class SyncEngine
                 continue;
 
             var id = idValue.ToString();
+
+            // What a label's called may have changed since an edit that wrote labels was made.
+            if (resource[LabelIdsMark] is JsonObject labelIds)
+            {
+                var named = resource["labels"];
+                resource = resource.DeepClone().AsObject();
+                resource.Remove(LabelIdsMark);
+                if (named is JsonArray) resource["labels"] = CurrentLabels(Identified(named, name => labelIds[name]?.ToString()));
+            }
 
             // A label delete records each task wearing the label whole, but all it does to one is
             // take the label off, so that's all that goes back. The label itself was removed, so it
@@ -4933,19 +4956,11 @@ public sealed class SyncEngine
             if (change.IsDeleted)
             {
                 Forget(change.ResourceType, change.Id);
-                NoteLabelGoing(change.ResourceType, change.Id);
                 if (Model.Remove(change.ResourceType, change.Id))
                     deletes.Add(new ResourceKey(change.ResourceType, change.Id));
             }
             else
             {
-                // A label renamed on another device is renamed on its tasks there too.
-                if (change.ResourceType == ResourceType.Labels && Model.Get(change.ResourceType, change.Id) is { } known
-                    && Projections.ToLabel(known).Name is { Length: > 0 } was && Projections.ToLabel(change.Json).Name is { Length: > 0 } now)
-                {
-                    LabelRenamed(was, now);
-                }
-
                 var clone = change.Json.DeepClone().AsObject();
                 Model.Upsert(change.ResourceType, change.Id, clone);
                 upserts.Add(new StoredResource(change.ResourceType, change.Id, clone.ToJsonString()));
@@ -4972,7 +4987,6 @@ public sealed class SyncEngine
                     if (live.Contains(stale) || pendingKeys.Contains(stale) || reorderedKeys.ContainsKey(stale))
                         continue;
 
-                    NoteLabelGoing(type, id);
                     if (Model.Remove(type, id))
                         deletes.Add(stale);
                 }
@@ -4986,7 +5000,6 @@ public sealed class SyncEngine
                 continue;
             _deferredDeletes.RemoveAt(i);
             Forget(deferred.Type, deferred.Id);
-            NoteLabelGoing(deferred.Type, deferred.Id);
             if (Model.Remove(deferred.Type, deferred.Id))
                 deletes.Add(deferred);
         }
@@ -5156,7 +5169,7 @@ public sealed class SyncEngine
         var was = Fields(undo.PriorJson);
         foreach (var field in was.Select(f => f.Key).Where(f => !writtenBefore.Contains(f)).ToList())
         {
-            was[field] = server[field]?.DeepClone();
+            was[field] = field == "labels" ? Identified(server[field], HeldLabelId) : server[field]?.DeepClone();
         }
 
         _undoable[cmd.Uuid] = undo with { PriorJson = was.ToJsonString() };
@@ -5467,7 +5480,6 @@ public sealed class SyncEngine
         _undoBatch.Clear();
         _redoStack.Clear();
         _completed.Clear();
-        _goneLabels.Clear();
         _store.Purge();
 
         // A prior account's files must not linger any more than its tasks do.
@@ -5533,7 +5545,11 @@ public sealed class SyncEngine
     /// <param name="id">The task</param>
     /// <param name="before">The task as it was before the edit</param>
     /// <param name="unread">Whether its due date was then words Todoist had yet to read</param>
-    private void RecordEdit(OutboxCommand cmd, string id, JsonObject before, bool unread)
+    /// <param name="labelIds">
+    /// The ids the labels it named had when it was made, or null when it named none of the
+    /// account's own
+    /// </param>
+    private void RecordEdit(OutboxCommand cmd, string id, JsonObject before, bool unread, JsonObject? labelIds)
     {
         var args = ParseArgs(cmd);
         var fields = args.Select(a => a.Key).Where(EditedFields.IsUndoable).ToList();
@@ -5549,6 +5565,11 @@ public sealed class SyncEngine
         }
 
         if (written.Count == 0) return;
+
+        foreach (var side in (JsonObject[])[was, written])
+        {
+            if (side.TryGetPropertyValue("labels", out var labels)) side["labels"] = Identified(labels, name => labelIds?[name]?.ToString());
+        }
 
         Remember(cmd.Uuid, new UndoableWrite(cmd.Type, id, was.ToJsonString(), written.ToJsonString()));
     }
@@ -5591,7 +5612,7 @@ public sealed class SyncEngine
         _batch = chain?.Batch;
         try
         {
-            RecordEdit(cmd, id, prior, wasUnread);
+            RecordEdit(cmd, id, prior, wasUnread, prior[LabelIdsMark] as JsonObject);
         }
         finally
         {
