@@ -474,9 +474,9 @@ public class PerformanceBudgetTests : IDisposable
         //
         // Warmed on a small batch first, since getting a large one there takes seconds and is done
         // once, and a first undo is partly the compiler's time.
-        Assert.True((await HalfSentRepeats(200)).Undo());
+        Assert.True((await HalfSentRepeats(200)).Engine.Undo());
 
-        var engine = await HalfSentRepeats(ReferenceAccount.Tasks);
+        var (engine, _, _) = await HalfSentRepeats(ReferenceAccount.Tasks);
         Collected();
 
         var watch = Stopwatch.StartNew();
@@ -487,18 +487,35 @@ public class PerformanceBudgetTests : IDisposable
         Assert.True(watch.Elapsed < WholeAccountCeiling, $"undoing repeats on {ReferenceAccount.Tasks:N0} tasks half sent took {watch.Elapsed.TotalMilliseconds:N0} ms");
     }
 
+    [Fact]
+    public async Task Writes_landing_with_earlier_ones_waiting_read_only_their_own_tasks()
+    {
+        // Each task's words land and its date, queued after them, is refused for now, so every
+        // write that lands has the dates of the tasks before it still waiting. Finding what it
+        // left for them read every write in the queue, both ways, for each one that landed: about
+        // three seconds a round with the window locked, and five minutes to send them all.
+        //
+        // Each round still reads the whole queue once or twice, to find what's due among other
+        // things, so it's the round that's held to the ceiling and not the whole send.
+        await HalfSentRepeats(200);
+        Collected();
+
+        var (_, synced, rounds) = await HalfSentRepeats(ReferenceAccount.Tasks);
+        var round = synced / rounds;
+
+        Assert.True(round < InteractiveCeiling, $"sending repeats on {ReferenceAccount.Tasks:N0} tasks with the dates refused took {round.TotalMilliseconds:N0} ms a round over {rounds} rounds");
+    }
+
     /// <summary>
     /// The reference account with a repeat with a start set on some of its tasks together, the
     /// words taken by Todoist and the dates refused for now.
     /// </summary>
     /// <remarks>
-    /// All the words are queued ahead of all the dates, rather than task by task as the window
-    /// queues them. A write that lands with an earlier one waiting reads the whole queue, so getting
-    /// there the other way took minutes.
+    /// Queued task by task, the words and then the date, as the window queues them.
     /// </remarks>
     /// <param name="tasks">How many tasks</param>
-    /// <returns>The engine, with the dates still queued</returns>
-    private static async Task<SyncEngine> HalfSentRepeats(int tasks)
+    /// <returns>The engine, with the dates still queued, how long sending took, and in how many rounds</returns>
+    private static async Task<(SyncEngine Engine, TimeSpan Synced, int Rounds)> HalfSentRepeats(int tasks)
     {
         var store = new InMemorySnapshotStore();
         ReferenceAccount.Seed(store, tasks);
@@ -521,19 +538,21 @@ public class PerformanceBudgetTests : IDisposable
             foreach (var id in ids)
             {
                 engine.SetItemDueString(id, "every day until 2026-12-31", recurring: true);
-            }
-
-            foreach (var id in ids)
-            {
                 engine.UpdateItem(id, new() { ["due"] = ItemFields.RepeatFrom("every day until 2026-12-31", ReferenceAccount.Today.AddDays(3), null) });
             }
         });
 
+        var rounds = 0;
+        var watch = Stopwatch.StartNew();
         while (engine.WritesDue)
+        {
             await engine.SyncAsync(TestContext.Current.CancellationToken);
+            rounds++;
+        }
+        watch.Stop();
 
         Assert.Equal(ids.Count, engine.PendingCount);
-        return engine;
+        return (engine, watch.Elapsed, rounds);
     }
 
     [Fact]
