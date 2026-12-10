@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Termyn.Core.Api;
@@ -110,6 +111,21 @@ public sealed class SyncEngine
     private readonly IClock _clock;
     private readonly int _attemptCeiling;
     private readonly List<OutboxCommand> _outbox = [];
+
+    /// <summary>
+    /// The writes waiting on each resource, oldest first, with the fields each wrote, while a round
+    /// of results is settled.
+    /// </summary>
+    /// <remarks>
+    /// Built the first time in a round that a write lands with an earlier one still waiting, so
+    /// each that lands reads only the writes to what it wrote rather than the whole queue. Dropped
+    /// when the round's done and whenever a write's queued, which it wouldn't hold. One settled
+    /// since it was built stays in it and is passed over where it's read.
+    /// </remarks>
+    private Dictionary<ResourceKey, List<(OutboxCommand Write, IReadOnlyList<string> Fields)>>? _writesTo;
+
+    /// <summary>What each queued write wrote, as <see cref="WrittenTo"/> last read it.</summary>
+    private readonly ConditionalWeakTable<OutboxCommand, WrittenRead> _written = new();
 
     /// <summary>
     /// Deletions the server reported while the resource still had an un-acked local write. Tombstones
@@ -4184,7 +4200,7 @@ public sealed class SyncEngine
             // An edit queued after this one to the same field recorded what this one put there,
             // which the server never took, so it's given what this one found instead.
             if (WritesNamedFields(cmd))
-                PassOn(new ResourceKey(type, id), resource, ParseArgs(cmd).Select(a => a.Key), NearestWrites(cmd, after: true));
+                PassOn(new ResourceKey(type, id), resource, ParseArgs(cmd).Select(a => a.Key), NearestLaterWrites(cmd));
         }
     }
 
@@ -4210,7 +4226,7 @@ public sealed class SyncEngine
     /// <param name="cmd">The move or reorder</param>
     private void PutBackWritten(OutboxCommand cmd)
     {
-        var later = NearestWrites(cmd, after: true);
+        var later = NearestLaterWrites(cmd);
 
         foreach (var (key, prior, fields) in WrittenFields(cmd))
         {
@@ -4304,27 +4320,22 @@ public sealed class SyncEngine
     }
 
     /// <summary>
-    /// The queued writes to one side of a command, by each resource and field they'd put back if
-    /// they were rolled back.
+    /// The queued writes after a command, by each resource and field they'd put back if they were
+    /// rolled back.
     /// </summary>
     /// <remarks>
     /// By the order the store gave them rather than by place in the outbox, so it still holds for
     /// a command that has already been taken out of it.
     /// </remarks>
     /// <param name="cmd">The command they're counted from</param>
-    /// <param name="after">True for the writes queued after it, false for the ones before</param>
-    /// <returns>For each resource and field, the nearest queued write on that side to write it</returns>
-    private Dictionary<(ResourceKey Key, string Field), OutboxCommand> NearestWrites(OutboxCommand cmd, bool after)
+    /// <returns>For each resource and field, the nearest queued write after it to write it</returns>
+    private Dictionary<(ResourceKey Key, string Field), OutboxCommand> NearestLaterWrites(OutboxCommand cmd)
     {
         var nearest = new Dictionary<(ResourceKey Key, string Field), OutboxCommand>();
 
         // Farthest first, so what's left against each field is the nearest.
-        IEnumerable<OutboxCommand> queued = after
-            ? Later(cmd)
-            : _outbox.Where(c => c.State == OutboxState.Pending && c.Seq < cmd.Seq).OrderBy(c => c.Seq);
-
-        foreach (var write in queued)
-            foreach (var (key, _, fields) in WrittenFields(write))
+        foreach (var write in Later(cmd))
+            foreach (var (key, fields) in WrittenTo(write))
                 foreach (var field in fields)
                     nearest[(key, field)] = write;
 
@@ -4376,7 +4387,7 @@ public sealed class SyncEngine
     /// <param name="key">The resource</param>
     /// <param name="values">The resource with the values to give, a field left off it meaning the field wasn't there</param>
     /// <param name="fields">The fields to give</param>
-    /// <param name="takers">The queued write taking each field, from <see cref="NearestWrites"/></param>
+    /// <param name="takers">The queued write taking each field, from <see cref="NearestLaterWrites"/> or <see cref="NearestWritesTo"/></param>
     private void PassOn(ResourceKey key, JsonObject values, IEnumerable<string> fields, Dictionary<(ResourceKey Key, string Field), OutboxCommand> takers)
     {
         var byWrite = fields
@@ -4419,15 +4430,23 @@ public sealed class SyncEngine
     private void PassBack(OutboxCommand landed)
     {
         // Writes are sent in order, so nearly always everything before this one has been ruled on
-        // and there's nothing waiting to give anything to.
-        if (!_outbox.Any(c => c.State == OutboxState.Pending && c.Seq < landed.Seq))
+        // and there's nothing waiting to give anything to. The queue's in order too, so only the
+        // part of it before this one is read.
+        if (!_outbox.TakeWhile(c => c.Seq < landed.Seq).Any(c => c.State == OutboxState.Pending))
             return;
 
-        var earlier = NearestWrites(landed, after: false);
-        var later = NearestWrites(landed, after: true);
+        _writesTo ??= WritesByResource();
 
-        foreach (var (key, _, fields) in WrittenFields(landed))
+        foreach (var (key, fields) in WrittenTo(landed))
         {
+            if (!_writesTo.TryGetValue(key, out var writes))
+                continue;
+
+            var earlier = NearestWritesTo(landed, key, writes, after: false);
+            if (earlier.Count == 0)
+                continue;
+
+            var later = NearestWritesTo(landed, key, writes, after: true);
             var left = new JsonObject();
             var known = new List<string>();
 
@@ -4446,6 +4465,93 @@ public sealed class SyncEngine
             PassOn(key, left, known, earlier);
         }
     }
+
+    /// <summary>The queued writes still waiting, by each resource they wrote, oldest first.</summary>
+    private Dictionary<ResourceKey, List<(OutboxCommand Write, IReadOnlyList<string> Fields)>> WritesByResource()
+    {
+        var writes = new Dictionary<ResourceKey, List<(OutboxCommand Write, IReadOnlyList<string> Fields)>>();
+
+        foreach (var write in _outbox)
+        {
+            if (write.State != OutboxState.Pending)
+                continue;
+
+            foreach (var (key, fields) in WrittenTo(write))
+            {
+                if (!writes.TryGetValue(key, out var onKey)) writes[key] = onKey = [];
+                onKey.Add((write, fields));
+            }
+        }
+
+        return writes;
+    }
+
+    /// <summary>The resources a queued write wrote and the fields it wrote on each, as <see cref="WrittenFields"/> reads them.</summary>
+    /// <remarks>
+    /// Read once and kept until its prior or its arguments change. The whole queue is indexed again
+    /// in each round where a write lands behind one that's waiting, and most of it hasn't changed.
+    /// </remarks>
+    /// <param name="cmd">The queued write</param>
+    private IReadOnlyList<(ResourceKey Key, IReadOnlyList<string> Fields)> WrittenTo(OutboxCommand cmd)
+    {
+        if (_written.TryGetValue(cmd, out var read) && ReferenceEquals(read.Prior, cmd.PriorJson) && ReferenceEquals(read.Args, cmd.ArgsJson))
+            return read.Writes;
+
+        var writes = WrittenFields(cmd).Select(w => (w.Key, w.Fields)).ToList();
+        _written.AddOrUpdate(cmd, new WrittenRead(cmd.PriorJson, cmd.ArgsJson, writes));
+        return writes;
+    }
+
+    /// <summary>What <see cref="WrittenTo"/> read of a queued write, and the text it read it from.</summary>
+    /// <param name="Prior">The write's prior when it was read</param>
+    /// <param name="Args">The write's arguments when it was read</param>
+    /// <param name="Writes">Each resource it wrote, with the fields</param>
+    private sealed record WrittenRead(string? Prior, string Args, IReadOnlyList<(ResourceKey Key, IReadOnlyList<string> Fields)> Writes);
+
+    /// <summary>
+    /// The queued writes to one side of a command that wrote one resource, by each field they'd put
+    /// back if they were rolled back.
+    /// </summary>
+    /// <remarks>
+    /// Read from the writes to that resource alone rather than the whole queue. Only those still
+    /// waiting and still queued count, since the list can be older than the round's latest
+    /// verdicts.
+    /// </remarks>
+    /// <param name="cmd">The command they're counted from</param>
+    /// <param name="key">The resource</param>
+    /// <param name="writes">The writes to it, oldest first, from <see cref="WritesByResource"/></param>
+    /// <param name="after">True for the writes queued after it, false for the ones before</param>
+    /// <returns>For each of the resource's fields, the nearest queued write on that side to write it</returns>
+    private Dictionary<(ResourceKey Key, string Field), OutboxCommand> NearestWritesTo(
+        OutboxCommand cmd, ResourceKey key, List<(OutboxCommand Write, IReadOnlyList<string> Fields)> writes, bool after)
+    {
+        var nearest = new Dictionary<(ResourceKey Key, string Field), OutboxCommand>();
+
+        // Farthest first, so what's left against each field is the nearest.
+        for (var i = 0; i < writes.Count; i++)
+        {
+            var (write, fields) = writes[after ? writes.Count - 1 - i : i];
+
+            if (after ? write.Seq <= cmd.Seq : write.Seq >= cmd.Seq)
+                break;
+
+            if (write.State != OutboxState.Pending || !IsQueued(write))
+                continue;
+
+            foreach (var field in fields)
+                nearest[(key, field)] = write;
+        }
+
+        return nearest;
+    }
+
+    /// <summary>Orders queued writes as the store numbered them.</summary>
+    private static readonly Comparer<OutboxCommand> BySeq = Comparer<OutboxCommand>.Create((a, b) => a.Seq.CompareTo(b.Seq));
+
+    /// <summary>Whether a command is still in the outbox, found by its number since the queue's in that order.</summary>
+    /// <param name="cmd">The command</param>
+    private bool IsQueued(OutboxCommand cmd)
+        => _outbox.BinarySearch(cmd, BySeq) is var at and >= 0 && ReferenceEquals(_outbox[at], cmd);
 
     /// <summary>What a queued command recorded of one resource before it changed anything.</summary>
     /// <param name="cmd">The queued command</param>
@@ -4699,7 +4805,25 @@ public sealed class SyncEngine
         }
     }
 
+    /// <summary>Settles each write sent in a round, and drops what was worked out for the round once it's done.</summary>
+    /// <param name="syncStatus">The server's verdict on each, by uuid</param>
+    /// <param name="sent">The writes sent, in the order they went</param>
     private void ProcessCommandResults(IReadOnlyDictionary<string, CommandResult> syncStatus, List<OutboxCommand> sent)
+    {
+        try
+        {
+            SettleCommands(syncStatus, sent);
+        }
+        finally
+        {
+            _writesTo = null;
+        }
+    }
+
+    /// <summary>Settles each write sent in a round on what the server said of it.</summary>
+    /// <param name="syncStatus">The server's verdict on each, by uuid</param>
+    /// <param name="sent">The writes sent, in the order they went</param>
+    private void SettleCommands(IReadOnlyDictionary<string, CommandResult> syncStatus, List<OutboxCommand> sent)
     {
         // Task reorders that landed, and tasks whose moves were turned away and kept to try again,
         // so a reorder that has lost its move can be sent again behind it.
@@ -5943,6 +6067,7 @@ public sealed class SyncEngine
 
         _store.ApplyLocalWrite(cmd, upserts, deletes);
         _outbox.Add(cmd);
+        _writesTo = null;
 
         // Only once it's stored, so a write the store refuses leaves redo as it found it.
         ForgetRedo();
