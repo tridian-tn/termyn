@@ -54,10 +54,36 @@ public sealed record ModelSnapshot(
 public sealed class SyncEngine
 {
     private const int MaxCommandsPerSync = 100;
-    private const int MaxUndoDepth = 50;
+    /// <summary>How many presses of Ctrl+Z the undo stack holds.</summary>
+    /// <remarks>
+    /// A hundred, from fifty, once edits went on it as well. Each is a few hundred bytes, and a
+    /// morning of setting dates shouldn't push the undo of a delete off the bottom.
+    /// </remarks>
+    private const int MaxUndoDepth = 100;
 
     /// <summary>Marker for a destructive write that cannot be reversed.</summary>
     private const string UndoBarrier = "__barrier";
+
+    /// <summary>
+    /// Marks, in what it recorded before it, an edit an undo made. After a restart the undo stack is
+    /// rebuilt from the queue, and without this an undo waiting there would look like any other edit
+    /// and Ctrl+Z would take it back.
+    /// </summary>
+    private const string UndoMark = "termyn_undo";
+
+    /// <summary>
+    /// Marks, in what it recorded before it, an edit made in one press with others, naming the
+    /// press. After a restart the undo stack is rebuilt from the queue, and edits made together go
+    /// back on it as one: a repeat's words and the date set after them, or a batch of tasks.
+    /// </summary>
+    private const string PressMark = "termyn_press";
+
+    /// <summary>
+    /// Holds, in what an edit that wrote labels recorded before it, the id of each label it named
+    /// that was the account's own. The label can be renamed or deleted while the edit waits, and
+    /// the id is what tells undo which it was after a restart.
+    /// </summary>
+    private const string LabelIdsMark = "termyn_label_ids";
 
     /// <summary>
     /// Command argument fields that carry a resource id: a command's own target, plus every field
@@ -98,7 +124,7 @@ public sealed class SyncEngine
     /// </summary>
     private readonly Dictionary<string, JsonObject> _completed = new(StringComparer.Ordinal);
 
-    /// <summary>Uuids of destructive writes, most recent last, that <see cref="Undo"/> can reverse.</summary>
+    /// <summary>Uuids of the writes <see cref="Undo"/> can reverse, most recent last.</summary>
     private readonly List<string> _undoStack = [];
 
     /// <summary>What each undoable write did, so it can still be reversed after the server acks it.</summary>
@@ -113,8 +139,8 @@ public sealed class SyncEngine
     /// went. The stack itself still holds one entry per write, since everything that finds a write
     /// on it — a reopen looking for its close, a temporary id being promoted — asks per write.
     ///
-    /// Held in memory only. The stack is rebuilt from the outbox after a restart, and the outbox
-    /// doesn't say which writes went together, so a batch still queued then comes back one task per
+    /// Held in memory only. The stack is rebuilt from the outbox after a restart, where only edits
+    /// say which press they were made in, so other writes still queued then come back one task per
     /// Ctrl+Z.
     /// </remarks>
     private readonly Dictionary<string, string> _undoBatch = new(StringComparer.Ordinal);
@@ -144,12 +170,22 @@ public sealed class SyncEngine
     /// <summary>See <see cref="AwaitingToken"/>.</summary>
     private bool _awaitingToken;
 
-    private sealed record UndoableWrite(string Type, string Id, string? PriorJson);
+    /// <summary>What one write on the undo stack did.</summary>
+    /// <param name="Type">The command, or <see cref="UndoBarrier"/></param>
+    /// <param name="Id">What it acted on</param>
+    /// <param name="PriorJson">
+    /// What it acted on as it was before. For an edit, only the fields it changed, as
+    /// <see cref="EditedFields.Take"/> takes them
+    /// </param>
+    /// <param name="WrittenJson">For an edit, the fields it changed and what it set them to. Null for anything else</param>
+    private sealed record UndoableWrite(string Type, string Id, string? PriorJson, string? WrittenJson = null);
 
     /// <summary>One write an undo took back, to be made again: the command it was and what it named.</summary>
     /// <param name="Type">The command, such as <c>item_close</c> or <c>project_delete</c></param>
     /// <param name="Id">What it acted on, under the id it has after the undo</param>
-    private sealed record RedoStep(string Type, string Id);
+    /// <param name="FromJson">For an edit, its fields as the undo left them</param>
+    /// <param name="ToJson">For an edit, its fields as the undo found them, which is what a redo goes back to</param>
+    private sealed record RedoStep(string Type, string Id, string? FromJson = null, string? ToJson = null);
 
     /// <param name="log">
     /// Where to write down what went wrong, or null to write nothing down. Ids and counts only —
@@ -472,6 +508,9 @@ public sealed class SyncEngine
             ResyncIfResourcesAreMissing();
 
             var unsendable = 0;
+            var unread = new HashSet<string>(StringComparer.Ordinal);
+            (string Press, string Batch)? chain = null;
+
             foreach (var c in snapshot.Outbox)
             {
                 if (TryParse(c.ArgsJson) is null)
@@ -486,7 +525,18 @@ public sealed class SyncEngine
                 _outbox.Add(c);
 
                 if (c.State != OutboxState.Pending)
+                {
+                    chain = null;
                     continue;
+                }
+
+                if (c.Type == "item_update")
+                {
+                    chain = RecallEdit(c, chain, unread);
+                    continue;
+                }
+
+                chain = null;
 
                 // A queued close on a recurring task carries no prior, because it changed nothing.
                 // It still belongs on the stack: dropping it would let Ctrl+Z reach past and undo
@@ -822,18 +872,54 @@ public sealed class SyncEngine
             if (Model.Get(ResourceType.Items, id) is not { } existing)
                 return false;
 
-            var prior = existing.ToJsonString();
-            var updated = existing.DeepClone().AsObject();
-            foreach (var kv in changes)
-                updated[kv.Key] = kv.Value?.DeepClone();
-
-            var args = changes.DeepClone().AsObject();
-            args["id"] = id;
-
-            Persist("item_update", args, null, prior, [new StoredResource(ResourceType.Items, id, updated.ToJsonString())], []);
-            Model.Upsert(ResourceType.Items, id, updated);
+            Edit(id, existing, changes, changes);
             return true;
         }
+    }
+
+    /// <summary>
+    /// Changes some of a task's fields here, queues the <c>item_update</c> that changes them in
+    /// Todoist, and remembers it for <see cref="Undo"/>.
+    /// </summary>
+    /// <remarks>Call it holding the gate.</remarks>
+    /// <param name="id">The task, already promoted</param>
+    /// <param name="existing">The task as it stands</param>
+    /// <param name="sent">The fields to send</param>
+    /// <param name="shown">
+    /// The same fields as the local copy takes them, which for a due date can hold more than is sent
+    /// </param>
+    /// <param name="undoing">Whether this is an undo putting the fields back, which isn't itself undone</param>
+    private void Edit(string id, JsonObject existing, JsonObject sent, JsonObject shown, bool undoing = false)
+    {
+        // Asked before the write, which would be found in the queue and answer for itself.
+        var unread = sent.ContainsKey("due") && DueIsUnread(id);
+
+        var updated = existing.DeepClone().AsObject();
+        foreach (var (field, value) in shown)
+        {
+            updated[field] = value?.DeepClone();
+        }
+
+        var args = sent.DeepClone().AsObject();
+        args["id"] = id;
+
+        var labelIds = sent.ContainsKey("labels") ? LabelIds(existing["labels"], sent["labels"]) : null;
+
+        var prior = existing;
+        if (undoing || _batch is not null || labelIds is not null)
+        {
+            prior = existing.DeepClone().AsObject();
+            if (undoing) prior[UndoMark] = true;
+            else if (_batch is not null) prior[PressMark] = _batch;
+            if (labelIds is not null) prior[LabelIdsMark] = labelIds;
+        }
+
+        var cmd = Persist("item_update", args, null, prior.ToJsonString(), [new StoredResource(ResourceType.Items, id, updated.ToJsonString())], []);
+        Model.Upsert(ResourceType.Items, id, updated);
+
+        if (sent.TryGetPropertyValue("due", out var due)) NoteUnread(id, EditedFields.IsUnread(due));
+
+        if (!undoing) RecordEdit(cmd, id, existing, unread, labelIds);
     }
 
     /// <summary>Completes a task via <c>item_close</c>, which advances a recurring task instead.</summary>
@@ -1002,12 +1088,59 @@ public sealed class SyncEngine
                 if (!args.ContainsKey("due") || args["id"]?.ToString() is not { } id) continue;
 
                 // The newest is the one that counts, and a date sent after the words settles it.
-                if (args["due"] is JsonObject due && due["date"] is null) waiting.Add(id);
+                if (EditedFields.IsUnread(args["due"])) waiting.Add(id);
                 else waiting.Remove(id);
             }
 
             return waiting;
         }
+    }
+
+    /// <summary>
+    /// <see cref="DueAwaitingTodoist"/> as it stands in the batch being made, or null until
+    /// something in it asks.
+    /// </summary>
+    private HashSet<string>? _unreadInBatch;
+
+    /// <summary>Whether one task is among <see cref="DueAwaitingTodoist"/>.</summary>
+    /// <remarks>
+    /// Call it holding the gate. In a batch the whole set is worked out once and kept up to date:
+    /// looked for in the queue each time, changing thousands of tasks would read the changes to all
+    /// the others for every one of them.
+    /// </remarks>
+    /// <param name="id">The task, already promoted</param>
+    /// <returns>True when the date held for it is out of date</returns>
+    private bool DueIsUnread(string id)
+    {
+        if (_allOrNothing) return (_unreadInBatch ??= [.. DueAwaitingTodoist()]).Contains(id);
+
+        return QueuedUnread(id);
+    }
+
+    /// <summary>Whether the newest due date queued for a task is words, found by searching the queue.</summary>
+    /// <param name="id">The task, already promoted</param>
+    /// <returns>True when it is, false when it isn't or none is queued</returns>
+    private bool QueuedUnread(string id)
+    {
+        for (var i = _outbox.Count - 1; i >= 0; i--)
+        {
+            // Looked for as text first, since most of the queue is about other tasks.
+            if (_outbox[i] is not { State: OutboxState.Pending, Type: "item_update" } c || !c.ArgsJson.Contains(id, StringComparison.Ordinal)) continue;
+
+            var args = ParseArgs(c);
+            if (args["id"]?.ToString() == id && args.TryGetPropertyValue("due", out var due)) return EditedFields.IsUnread(due);
+        }
+
+        return false;
+    }
+
+    /// <summary>Keeps <see cref="_unreadInBatch"/> up to date with a change to one task's due date.</summary>
+    /// <param name="id">The task</param>
+    /// <param name="unread">Whether its due date is now words Todoist has yet to read</param>
+    private void NoteUnread(string id, bool unread)
+    {
+        if (unread) _unreadInBatch?.Add(id);
+        else _unreadInBatch?.Remove(id);
     }
 
     /// <summary>
@@ -1050,7 +1183,7 @@ public sealed class SyncEngine
     /// say, but until it answers this is what the next close goes on — a task just made repeating
     /// would otherwise be ticked off, and one just taken off a repeat would be advanced.
     /// </param>
-    /// <returns>False when the task isn't held here, so nothing was queued</returns>
+    /// <returns>False when the task isn't held here or there are no words, so nothing was queued</returns>
     public bool SetItemDueString(string id, string text, bool recurring)
     {
         lock (_gate)
@@ -1060,24 +1193,34 @@ public sealed class SyncEngine
             if (Model.Get(ResourceType.Items, id) is not { } existing)
                 return false;
 
+            // Nothing for Todoist to read. Sent anyway, it'd be taken as clearing the due date,
+            // while this copy kept the date it had.
             var trimmed = text.Trim();
-            var prior = existing.ToJsonString();
-            var updated = existing.DeepClone().AsObject();
+            if (trimmed.Length == 0) return false;
 
-            // Set either way rather than only when true: a task moved off a repeat and onto a plain
-            // schedule has stopped repeating, and leaving the old flag standing would have the next
-            // close advance a task the server is about to finish.
-            var due = existing["due"] is JsonObject held ? held.DeepClone().AsObject() : [];
-            due["string"] = trimmed;
-            due["is_recurring"] = recurring;
-            updated["due"] = due;
-
-            var args = new JsonObject { ["id"] = id, ["due"] = ItemFields.DueString(trimmed) };
-
-            Persist("item_update", args, null, prior, [new StoredResource(ResourceType.Items, id, updated.ToJsonString())], []);
-            Model.Upsert(ResourceType.Items, id, updated);
+            Edit(
+                id,
+                existing,
+                new JsonObject { ["due"] = ItemFields.DueString(trimmed) },
+                new JsonObject { ["due"] = DueInWords(existing, trimmed, recurring) });
             return true;
         }
+    }
+
+    /// <summary>A task's due date as it's held while Todoist has yet to read the words it was set from.</summary>
+    /// <param name="task">The task as it stands, whose date is kept until then</param>
+    /// <param name="words">The words</param>
+    /// <param name="recurring">Whether they describe a repeat</param>
+    /// <returns>The <c>due</c> to hold</returns>
+    private static JsonObject DueInWords(JsonObject task, string words, bool recurring)
+    {
+        // Set either way rather than only when true: a task moved off a repeat and onto a plain
+        // schedule has stopped repeating, and leaving the old flag standing would have the next
+        // close advance a task the server is about to finish.
+        var due = task["due"] is JsonObject held ? held.DeepClone().AsObject() : [];
+        due["string"] = words;
+        due["is_recurring"] = recurring;
+        return due;
     }
 
     /// <summary>Reopens a completed task and queues an <c>item_uncomplete</c>.</summary>
@@ -3047,6 +3190,98 @@ public sealed class SyncEngine
     public void RenameLabel(string id, string name)
         => UpdateResource(ResourceType.Labels, "label_update", id, new JsonObject { ["name"] = name });
 
+    /// <summary>The ids of the account's own labels among some lists of label names.</summary>
+    /// <param name="lists">The lists</param>
+    /// <returns>Each name held as a label, with its id, or null when there are none</returns>
+    private JsonObject? LabelIds(params JsonNode?[] lists)
+    {
+        JsonObject? ids = null;
+
+        foreach (var name in lists.OfType<JsonArray>().SelectMany(l => l.OfType<JsonValue>()).Select(v => v.ToString()))
+        {
+            if (ids?.ContainsKey(name) != true && HeldLabelId(name) is { } id) (ids ??= [])[name] = id;
+        }
+
+        return ids;
+    }
+
+    /// <summary>The id of the account's own label of a name.</summary>
+    /// <param name="name">The name</param>
+    /// <returns>The id, or null when no label of the account's has it</returns>
+    private string? HeldLabelId(string name)
+    {
+        foreach (var raw in Model.All(ResourceType.Labels))
+        {
+            var label = Projections.ToLabel(raw);
+            if (string.Equals(label.Name, name, StringComparison.OrdinalIgnoreCase)) return label.Id;
+        }
+
+        return null;
+    }
+
+    /// <summary>A task's labels as undo keeps them: each of the account's own with its id.</summary>
+    /// <remarks>
+    /// A task names its labels, and a name can change after an edit: the label renamed, here or
+    /// elsewhere, or deleted. Todoist makes a label for a name it doesn't know, so an undo that put
+    /// back the old name would make the label again under it.
+    /// </remarks>
+    /// <param name="labels">The names, or labels already kept this way</param>
+    /// <param name="idOf">Finds the id of a label by its name</param>
+    /// <returns>The labels, each one the account's own as its name and id, the rest as names</returns>
+    private static JsonNode? Identified(JsonNode? labels, Func<string, string?> idOf)
+    {
+        if (labels is not JsonArray names) return labels?.DeepClone();
+
+        var kept = new JsonArray();
+        foreach (var entry in names)
+        {
+            kept.Add(entry is JsonValue value && idOf(value.ToString()) is { } id
+                ? new JsonObject { ["name"] = value.ToString(), ["id"] = id }
+                : entry?.DeepClone());
+        }
+
+        return kept;
+    }
+
+    /// <summary>Some fields for undo to keep, with their labels kept as <see cref="Identified"/> keeps them.</summary>
+    /// <param name="fields">The fields, which this changes</param>
+    /// <returns>The same fields</returns>
+    private JsonObject Identify(JsonObject fields)
+    {
+        if (fields.TryGetPropertyValue("labels", out var labels)) fields["labels"] = Identified(labels, HeldLabelId);
+        return fields;
+    }
+
+    /// <summary>Labels undo kept, as they're called now.</summary>
+    /// <param name="labels">The labels, as <see cref="Identified"/> keeps them</param>
+    /// <returns>
+    /// Their names now. One whose label has gone is left out, unless a label of its name has been
+    /// made since
+    /// </returns>
+    private JsonNode? CurrentLabels(JsonNode? labels)
+    {
+        if (labels is not JsonArray kept) return labels?.DeepClone();
+
+        var names = new JsonArray();
+        foreach (var entry in kept)
+        {
+            if (entry is not JsonObject label)
+            {
+                names.Add(entry?.DeepClone());
+            }
+            else if (label["id"]?.ToString() is { } id && Model.Get(ResourceType.Labels, Promoted(id)) is { } held)
+            {
+                names.Add(Projections.ToLabel(held).Name);
+            }
+            else if (label["name"]?.ToString() is { } name && HeldLabelId(name) is not null)
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
     public void SetLabelFavorite(string id, bool favorite)
         => UpdateResource(ResourceType.Labels, "label_update", id, new JsonObject { ["is_favorite"] = favorite });
 
@@ -3195,10 +3430,13 @@ public sealed class SyncEngine
     }
 
     /// <summary>
-    /// Reverses the most recent completion or deletion. If its command hasn't been sent it is simply
-    /// dropped and the resource restored; if it has, the opposite command is issued.
+    /// Reverses the most recent completion, deletion or edit. If its command hasn't been sent it is
+    /// simply dropped and the resource restored; if it has, the opposite command is issued.
     /// </summary>
     /// <remarks>
+    /// An edit is one to a task's name, priority, due date, deadline or labels, and only what it
+    /// changed goes back: anything else done to the task since stays.
+    ///
     /// Writes made together, such as several tasks ticked off at once, are taken back together.
     /// Within a batch, whatever can be reversed is, and the rest is consumed with it. What was taken
     /// back can be done again with <see cref="Redo"/>, until the next write.
@@ -3220,8 +3458,8 @@ public sealed class SyncEngine
     }
 
     /// <summary>
-    /// Does again what the most recent <see cref="Undo"/> took back: ticks off what it reopened and
-    /// deletes what it brought back, all of a batch at once.
+    /// Does again what the most recent <see cref="Undo"/> took back: ticks off what it reopened,
+    /// deletes what it brought back and makes again the edits it reversed, all of a batch at once.
     /// </summary>
     /// <remarks>
     /// Made as the writes they were in the first place, so they go on the undo stack again, as one
@@ -3240,7 +3478,7 @@ public sealed class SyncEngine
     /// </summary>
     /// <param name="ticked">
     /// The sub-tasks ticked off along with each task the redo ticked off here, by its id, as
-    /// <see cref="CompleteItems"/> gives them. Empty for a redo that only deleted
+    /// <see cref="CompleteItems"/> gives them. Empty for a redo that ticked nothing off
     /// </param>
     /// <returns><c>false</c> when there is nothing left to redo</returns>
     /// <seealso cref="Redo()"/>
@@ -3309,6 +3547,10 @@ public sealed class SyncEngine
                         DeleteLabel(id);
                         redone = true;
                         break;
+
+                    case "item_update" when step is { FromJson: { } from, ToJson: { } to }:
+                        redone |= PutFields(id, Fields(from), Fields(to), undoing: false);
+                        break;
                 }
             }
 
@@ -3371,6 +3613,8 @@ public sealed class SyncEngine
             var undone = false;
             var barred = false;
             var steps = new List<RedoStep>();
+            var made = new Dictionary<string, string>(StringComparer.Ordinal);
+            var edits = new List<(string Uuid, UndoableWrite Write)>();
 
             // Newest first, the order the same writes made one at a time would be undone in.
             while (_undoStack.Count > 0 && BatchOf(_undoStack[^1]) == batch)
@@ -3383,7 +3627,15 @@ public sealed class SyncEngine
                 _undoable.Remove(uuid, out var record);
                 _undoBatch.Remove(uuid);
 
-                switch (UndoOne(uuid, record, steps))
+                // Kept until they're all off the stack. A batch can have written to a task twice,
+                // and the two are taken back as one.
+                if (record?.WrittenJson is not null)
+                {
+                    edits.Add((uuid, record));
+                    continue;
+                }
+
+                switch (UndoOne(uuid, record, steps, made))
                 {
                     case Reversal.Undone:
                         undone = true;
@@ -3393,6 +3645,19 @@ public sealed class SyncEngine
                         barred = true;
                         break;
                 }
+            }
+
+            FollowRemade(made);
+
+            // Every task's queued edits are dropped before any is put back. Dropping one reads the
+            // writes queued after it, and putting back queues more, so a task at a time read
+            // every one queued for the tasks before it: over a minute for five thousand.
+            var queued = edits.Count > 0 ? QueuedEdits.Of(_outbox) : null;
+            var dropping = edits.GroupBy(e => Promoted(e.Write.Id)).Select(task => DropEdits(task.Key, task.ToList(), queued!)).OfType<EditsTaken>().ToList();
+
+            foreach (var taken in dropping)
+            {
+                undone |= PutBackEdits(taken, steps);
             }
 
             if (undone)
@@ -3430,8 +3695,9 @@ public sealed class SyncEngine
     /// <param name="uuid">The write's command</param>
     /// <param name="record">What the write recorded, or null when nothing was remembered of it</param>
     /// <param name="steps">Where to note what a redo would do again, when it's taken back</param>
+    /// <param name="made">Where to note the new id of each task made again, by its old one</param>
     /// <returns>What came of it</returns>
-    private Reversal UndoOne(string uuid, UndoableWrite? record, List<RedoStep> steps)
+    private Reversal UndoOne(string uuid, UndoableWrite? record, List<RedoStep> steps, Dictionary<string, string> made)
     {
         // Its undo entry has already been taken off the stack, so the close itself is all that's
         // left to deal with.
@@ -3466,10 +3732,7 @@ public sealed class SyncEngine
             if (fields["content"] is null) return Reversal.Gone;
 
             var copy = AddItem(fields);
-            var made = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [JsonRead.String(prior, "id") ?? record.Id] = copy,
-            };
+            made[JsonRead.String(prior, "id") ?? record.Id] = copy;
 
             Remake(entries.Skip(1).Select(e => e["resource"] as JsonObject).OfType<JsonObject>(), made);
 
@@ -3480,6 +3743,229 @@ public sealed class SyncEngine
 
         return Reversal.Gone;
     }
+
+    /// <summary>
+    /// Points the edits still on the undo stack at the copies of the tasks they were made to.
+    /// </summary>
+    /// <remarks>
+    /// A task brought back from a delete the server has is a new one with a new id. Left on the old
+    /// id, an edit made before the delete would be passed over as made to a task that's gone.
+    /// </remarks>
+    /// <param name="made">The new id of each task made again, by its old one</param>
+    private void FollowRemade(Dictionary<string, string> made)
+    {
+        if (made.Count == 0) return;
+
+        foreach (var (uuid, write) in _undoable.ToList())
+        {
+            if (write.WrittenJson is null || !made.TryGetValue(Promoted(write.Id), out var copy)) continue;
+
+            _undoable[uuid] = write with { Id = copy };
+        }
+    }
+
+    /// <summary>What taking back one press's edits to one task has to put back, once the queued ones are dropped.</summary>
+    /// <param name="Id">The task</param>
+    /// <param name="From">The fields as the edits left them, which labels are worked out from</param>
+    /// <param name="To">The fields as they were before the oldest of the edits</param>
+    /// <param name="Was">The fields as they were before the undo, which a redo goes back to</param>
+    /// <param name="Dropped">Whether any of the edits was dropped from the queue</param>
+    private sealed record EditsTaken(string Id, JsonObject From, JsonObject To, JsonObject Was, bool Dropped);
+
+    /// <summary>
+    /// Starts taking back the edits one press of undo reaches on one task, by dropping those that
+    /// haven't gone from the queue, which puts back what they wrote.
+    /// </summary>
+    /// <remarks>
+    /// The rest are with the server, and <see cref="PutBackEdits"/> queues an edit that sets their
+    /// fields to what they were before the oldest of them. One for the lot, rather than one each: a
+    /// repeat with a start is set by two writes, and putting back what the second found would have
+    /// Todoist read the first one's words again on the way.
+    /// </remarks>
+    /// <param name="id">The task, already promoted</param>
+    /// <param name="edits">The edits, newest first, already off the undo stack</param>
+    /// <param name="queued">The edits in the queue as the press found it</param>
+    /// <returns>What's left to put back, or null when the task isn't held any more</returns>
+    private EditsTaken? DropEdits(string id, List<(string Uuid, UndoableWrite Write)> edits, QueuedEdits queued)
+    {
+        if (Model.Get(ResourceType.Items, id) is not { } found) return null;
+
+        var from = new JsonObject();
+        var to = new JsonObject();
+
+        foreach (var (_, write) in edits)
+        {
+            foreach (var (field, value) in Fields(write.WrittenJson!))
+            {
+                if (!from.ContainsKey(field)) from[field] = value?.DeepClone();
+            }
+
+            // Older ones over newer, so what's left is what each field was before any of them.
+            foreach (var (field, value) in Fields(write.PriorJson!))
+            {
+                to[field] = value?.DeepClone();
+            }
+        }
+
+        var fields = to.Select(f => f.Key).ToList();
+        var was = Identify(EditedFields.Take(found, fields, fields.Contains("due") && DueIsUnread(id)));
+
+        var dropped = new HashSet<OutboxCommand>();
+        foreach (var (uuid, _) in edits)
+        {
+            if (!queued.ByUuid.TryGetValue(uuid, out var cmd) || !CanDrop(cmd, id)) continue;
+
+            RevertLocked(cmd);
+            dropped.Add(cmd);
+        }
+
+        if (dropped.Count > 0 && to.TryGetPropertyValue("due", out var due))
+        {
+            // Dropping them all leaves the due date as it was before the oldest. Dropping some and
+            // not others leaves it as the newest still queued wrote it, or as Todoist has it.
+            NoteUnread(
+                id,
+                dropped.Count == edits.Count
+                    ? EditedFields.IsUnread(due)
+                    : queued.DueByTask.GetValueOrDefault(id)?.LastOrDefault(d => !dropped.Contains(d.Command)).Unread ?? false);
+        }
+
+        return new EditsTaken(id, from, to, was, dropped.Count > 0);
+    }
+
+    /// <summary>
+    /// Finishes taking back one press's edits to one task, by queuing an edit for whatever dropping
+    /// them didn't put back.
+    /// </summary>
+    /// <param name="taken">What <see cref="DropEdits"/> left</param>
+    /// <param name="steps">Where to note what a redo would do again</param>
+    /// <returns>False when there was nothing to take back: it was already as it was</returns>
+    private bool PutBackEdits(EditsTaken taken, List<RedoStep> steps)
+    {
+        // Still asked when everything was dropped. What dropping puts back is what the queue held
+        // as the server's, and that can be a later write's value if it landed while one of these
+        // was refused for now.
+        var undone = PutFields(taken.Id, taken.From, taken.To, undoing: true) || taken.Dropped;
+
+        if (!undone || Model.Get(ResourceType.Items, taken.Id) is not { } left) return false;
+
+        var fields = taken.To.Select(f => f.Key);
+        steps.Add(new RedoStep("item_update", taken.Id, Identify(EditedFields.Take(left, fields, unread: false)).ToJsonString(), taken.Was.ToJsonString()));
+        return true;
+    }
+
+    /// <summary>The task edits waiting in the queue, found once for a press of undo.</summary>
+    /// <remarks>
+    /// Each task's edits are looked up here rather than in the queue. Taking back a large batch half
+    /// on its way, searching the queue for each of them read it thousands of times.
+    /// </remarks>
+    private sealed class QueuedEdits
+    {
+        /// <summary>Each one, by its command's uuid.</summary>
+        public Dictionary<string, OutboxCommand> ByUuid { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Those that write a due date, by the task, oldest first, each with whether it's words
+        /// Todoist has yet to read.
+        /// </summary>
+        public Dictionary<string, List<(OutboxCommand Command, bool Unread)>> DueByTask { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Finds them.</summary>
+        /// <param name="outbox">The queue</param>
+        /// <returns>The edits in it that haven't been ruled on</returns>
+        public static QueuedEdits Of(IEnumerable<OutboxCommand> outbox)
+        {
+            var queued = new QueuedEdits();
+
+            foreach (var cmd in outbox)
+            {
+                if (cmd is not { State: OutboxState.Pending, Type: "item_update" }) continue;
+
+                queued.ByUuid[cmd.Uuid] = cmd;
+
+                var args = ParseArgs(cmd);
+                if (args["id"]?.ToString() is not { } id || !args.TryGetPropertyValue("due", out var due)) continue;
+
+                if (!queued.DueByTask.TryGetValue(id, out var dues)) queued.DueByTask[id] = dues = [];
+                dues.Add((cmd, EditedFields.IsUnread(due)));
+            }
+
+            return queued;
+        }
+    }
+
+    /// <summary>
+    /// Whether undo can take an edit back by dropping it from the queue.
+    /// </summary>
+    /// <remarks>
+    /// Not once it's on the wire. Nor with a later one queued that writes the same field, which
+    /// would go on to set it however the task looks here: one that changed nothing at the time, so
+    /// undo never knew of it, or an earlier undo's. Nor when it wrote something undo doesn't put
+    /// back, which would go with it.
+    /// </remarks>
+    /// <param name="cmd">The edit</param>
+    /// <param name="id">The task it's to</param>
+    private bool CanDrop(OutboxCommand cmd, string id)
+    {
+        if (cmd.InFlight || cmd.State != OutboxState.Pending) return false;
+
+        var fields = ParseArgs(cmd).Select(a => a.Key).Where(k => k != "id").ToList();
+        if (!fields.All(EditedFields.IsUndoable)) return false;
+
+        for (var i = _outbox.Count - 1; i >= 0 && _outbox[i] != cmd; i--)
+        {
+            if (_outbox[i] is not { State: OutboxState.Pending, Type: "item_update" } later || !later.ArgsJson.Contains(id, StringComparison.Ordinal)) continue;
+
+            var args = ParseArgs(later);
+            if (args["id"]?.ToString() == id && fields.Any(args.ContainsKey)) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Queues whatever edit takes some of a task's fields from one side of a change to the other,
+    /// for an undo or a redo of it.
+    /// </summary>
+    /// <remarks>Call it holding the gate.</remarks>
+    /// <param name="id">The task, already promoted</param>
+    /// <param name="from">The fields on the side being left, which only labels are worked out from</param>
+    /// <param name="to">The fields on the side being gone to</param>
+    /// <param name="undoing">Whether it's an undo, rather than a redo that can be undone in turn</param>
+    /// <returns>False when the task isn't held, or has those values already</returns>
+    private bool PutFields(string id, JsonObject from, JsonObject to, bool undoing)
+    {
+        if (Model.Get(ResourceType.Items, id) is not { } task) return false;
+
+        var now = EditedFields.Take(task, to.Select(f => f.Key), to.ContainsKey("due") && DueIsUnread(id));
+        var sent = new JsonObject();
+        var shown = new JsonObject();
+
+        foreach (var (field, value) in to)
+        {
+            var goal = field == "labels" ? EditedFields.Labels(now[field], CurrentLabels(from[field]), CurrentLabels(value)) : value;
+            if (EditedFields.Same(field, now[field], goal)) continue;
+
+            sent[field] = EditedFields.ToSend(field, goal);
+            shown[field] = field == "due" && goal is JsonObject due && EditedFields.IsUnread(due)
+                ? DueInWords(task, due["string"]!.ToString(), JsonRead.Bool(due, "is_recurring"))
+                : goal?.DeepClone();
+        }
+
+        if (sent.Count == 0) return false;
+
+        if (sent.ContainsKey("due") && EditedFields.WordsFirst(now["due"], to["due"]) is { } words)
+        {
+            Edit(id, task, new JsonObject { ["due"] = words }, new JsonObject { ["due"] = shown["due"]?.DeepClone() }, undoing);
+            task = Model.Get(ResourceType.Items, id)!;
+        }
+
+        Edit(id, task, sent, shown, undoing);
+        return true;
+    }
+
+    /// <summary>The fields an undo or redo record holds.</summary>
+    private static JsonObject Fields(string json) => TryParse(json) ?? [];
 
     /// <summary>
     /// Makes again the sub-tasks a delete the server has took with their parent, each under the
@@ -3658,6 +4144,15 @@ public sealed class SyncEngine
 
             var id = idValue.ToString();
 
+            // What a label's called may have changed since an edit that wrote labels was made.
+            if (resource[LabelIdsMark] is JsonObject labelIds)
+            {
+                var named = resource["labels"];
+                resource = resource.DeepClone().AsObject();
+                resource.Remove(LabelIdsMark);
+                if (named is JsonArray) resource["labels"] = CurrentLabels(Identified(named, name => labelIds[name]?.ToString()));
+            }
+
             // A label delete records each task wearing the label whole, but all it does to one is
             // take the label off, so that's all that goes back. The label itself was removed, so it
             // still goes back whole below.
@@ -3679,6 +4174,9 @@ public sealed class SyncEngine
             var copy = WritesNamedFields(cmd) && Model.Get(type, id) is { } current
                 ? Rewound(current, resource, ParseArgs(cmd).Select(a => a.Key))
                 : resource.DeepClone().AsObject();
+
+            copy.Remove(UndoMark);
+            copy.Remove(PressMark);
 
             _store.PutResource(type, id, copy.ToJsonString());
             Model.Upsert(type, id, copy);
@@ -3819,15 +4317,38 @@ public sealed class SyncEngine
     private Dictionary<(ResourceKey Key, string Field), OutboxCommand> NearestWrites(OutboxCommand cmd, bool after)
     {
         var nearest = new Dictionary<(ResourceKey Key, string Field), OutboxCommand>();
-        var queued = _outbox.Where(c => c.State == OutboxState.Pending && (after ? c.Seq > cmd.Seq : c.Seq < cmd.Seq));
 
         // Farthest first, so what's left against each field is the nearest.
-        foreach (var write in after ? queued.OrderByDescending(c => c.Seq) : queued.OrderBy(c => c.Seq))
+        IEnumerable<OutboxCommand> queued = after
+            ? Later(cmd)
+            : _outbox.Where(c => c.State == OutboxState.Pending && c.Seq < cmd.Seq).OrderBy(c => c.Seq);
+
+        foreach (var write in queued)
             foreach (var (key, _, fields) in WrittenFields(write))
                 foreach (var field in fields)
                     nearest[(key, field)] = write;
 
         return nearest;
+    }
+
+    /// <summary>The queued writes made after a command, newest first.</summary>
+    /// <remarks>
+    /// Read back from the newest end of the queue only as far as the command. The queue is in the
+    /// order the store numbered its writes, so nothing before that point is later. Read whole, an
+    /// undo dropping thousands of queued edits read the whole queue for each one.
+    /// </remarks>
+    /// <param name="cmd">The command, which may already have been taken out of the queue</param>
+    /// <returns>The writes, pending and later than it</returns>
+    private List<OutboxCommand> Later(OutboxCommand cmd)
+    {
+        var later = new List<OutboxCommand>();
+
+        for (var i = _outbox.Count - 1; i >= 0 && _outbox[i].Seq > cmd.Seq; i--)
+        {
+            if (_outbox[i].State == OutboxState.Pending) later.Add(_outbox[i]);
+        }
+
+        return later;
     }
 
     /// <summary>
@@ -4634,10 +5155,24 @@ public sealed class SyncEngine
         cmd.PriorJson = node.ToJsonString();
         _store.UpdateCommand(cmd);
 
+        if (!_undoable.TryGetValue(cmd.Uuid, out var undo) || undo.PriorJson is null) return;
+
         // A delete that's landed is undone by making the task again from what was recorded, and
-        // that should be the task as the server last had it too.
-        if (_undoable.TryGetValue(cmd.Uuid, out var undo) && undo.PriorJson is not null)
+        // that should be the task as the server last had it too. An edit is undone by putting back
+        // the fields it changed, so it takes the server's values for those.
+        if (undo.WrittenJson is null)
+        {
             _undoable[cmd.Uuid] = undo with { PriorJson = cmd.PriorJson };
+            return;
+        }
+
+        var was = Fields(undo.PriorJson);
+        foreach (var field in was.Select(f => f.Key).Where(f => !writtenBefore.Contains(f)).ToList())
+        {
+            was[field] = field == "labels" ? Identified(server[field], HeldLabelId) : server[field]?.DeepClone();
+        }
+
+        _undoable[cmd.Uuid] = undo with { PriorJson = was.ToJsonString() };
     }
 
     private void CascadeCancel(OutboxCommand createCommand)
@@ -4999,6 +5534,96 @@ public sealed class SyncEngine
     private void RecordUndoable(OutboxCommand cmd, string id, string? prior)
         => Remember(cmd.Uuid, new UndoableWrite(cmd.Type, id, prior));
 
+    /// <summary>
+    /// Remembers an edit to a task so <see cref="Undo"/> can put back what it changed.
+    /// </summary>
+    /// <remarks>
+    /// Only the fields it did change, and nothing at all when there are none. A due date set to the
+    /// day it was already on would otherwise be a press of Ctrl+Z that does nothing.
+    /// </remarks>
+    /// <param name="cmd">The edit's command</param>
+    /// <param name="id">The task</param>
+    /// <param name="before">The task as it was before the edit</param>
+    /// <param name="unread">Whether its due date was then words Todoist had yet to read</param>
+    /// <param name="labelIds">
+    /// The ids the labels it named had when it was made, or null when it named none of the
+    /// account's own
+    /// </param>
+    private void RecordEdit(OutboxCommand cmd, string id, JsonObject before, bool unread, JsonObject? labelIds)
+    {
+        var args = ParseArgs(cmd);
+        var fields = args.Select(a => a.Key).Where(EditedFields.IsUndoable).ToList();
+        if (fields.Count == 0) return;
+
+        var was = EditedFields.Take(before, fields, unread);
+        var written = EditedFields.Take(args, fields, unread: false);
+
+        foreach (var field in fields.Where(f => EditedFields.Same(f, was[f], written[f])))
+        {
+            was.Remove(field);
+            written.Remove(field);
+        }
+
+        if (written.Count == 0) return;
+
+        foreach (var side in (JsonObject[])[was, written])
+        {
+            if (side.TryGetPropertyValue("labels", out var labels)) side["labels"] = Identified(labels, name => labelIds?[name]?.ToString());
+        }
+
+        Remember(cmd.Uuid, new UndoableWrite(cmd.Type, id, was.ToJsonString(), written.ToJsonString()));
+    }
+
+    /// <summary>
+    /// Puts an edit still queued from before a restart back on the undo stack.
+    /// </summary>
+    /// <remarks>
+    /// Edits made in one press carry its <see cref="PressMark"/>, and one queued straight after
+    /// another from the same press goes back with it. Told apart by what they wrote, a move made
+    /// after a repeat's words looked just like the date that goes with them.
+    /// </remarks>
+    /// <param name="cmd">The edit</param>
+    /// <param name="chain">
+    /// The press of the edits queued just before it, and the batch they went back on the stack as,
+    /// or null when what was queued before it wasn't an edit
+    /// </param>
+    /// <param name="unread">
+    /// The tasks whose due dates the queue has set from words so far, which this keeps up to date
+    /// </param>
+    /// <returns>The press and batch for the edit queued after it to carry on</returns>
+    private (string Press, string Batch)? RecallEdit(OutboxCommand cmd, (string Press, string Batch)? chain, HashSet<string> unread)
+    {
+        var args = ParseArgs(cmd);
+        if (args["id"]?.ToString() is not { } id) return null;
+
+        var wasUnread = unread.Contains(id);
+
+        if (args.TryGetPropertyValue("due", out var due))
+        {
+            if (EditedFields.IsUnread(due)) unread.Add(id);
+            else unread.Remove(id);
+        }
+
+        if (cmd.PriorJson is null || TryParse(cmd.PriorJson) is not { } prior || prior.ContainsKey(UndoMark)) return null;
+
+        var press = prior[PressMark]?.ToString();
+        if (press is null || chain?.Press != press) chain = null;
+
+        _batch = chain?.Batch;
+        try
+        {
+            RecordEdit(cmd, id, prior, wasUnread, prior[LabelIdsMark] as JsonObject);
+        }
+        finally
+        {
+            _batch = null;
+        }
+
+        if (!_undoable.ContainsKey(cmd.Uuid)) return chain;
+
+        return press is null ? null : chain ?? (press, BatchOf(cmd.Uuid));
+    }
+
     /// <summary>Marks a destructive write that <see cref="Undo"/> cannot reverse.</summary>
     private void RecordUndoBarrier(OutboxCommand cmd)
         => Remember(cmd.Uuid, new UndoableWrite(UndoBarrier, cmd.Uuid, null));
@@ -5081,15 +5706,40 @@ public sealed class SyncEngine
     /// kept in step. Most calls are for writes that never went on the stack, or have already come
     /// off: an undo takes each write off before reversing it, and the reversal forgets it again.
     /// Each of those walked the whole stack and found nothing.
+    ///
+    /// An edit forgotten this way was refused or let go, so it never happened. The next edit to the
+    /// same field found what this one had put there, and undoing that one would bring it back, so
+    /// it's given what this one found instead.
     /// </remarks>
     /// <param name="uuid">The write's command</param>
     private void ForgetUndoable(string uuid)
     {
-        if (!_undoable.Remove(uuid)) return;
-
-        if (_undoStack.LastIndexOf(uuid) is var at and >= 0) _undoStack.RemoveAt(at);
+        if (!_undoable.Remove(uuid, out var write)) return;
 
         _undoBatch.Remove(uuid);
+
+        if (_undoStack.LastIndexOf(uuid) is not (var at and >= 0)) return;
+
+        _undoStack.RemoveAt(at);
+
+        if (write.WrittenJson is null) return;
+
+        var found = Fields(write.PriorJson!);
+
+        for (var i = at; i < _undoStack.Count && found.Count > 0; i++)
+        {
+            if (_undoable.GetValueOrDefault(_undoStack[i]) is not { WrittenJson: not null } later || later.Id != write.Id) continue;
+
+            var was = Fields(later.PriorJson!);
+            var shared = found.Select(f => f.Key).Where(was.ContainsKey).ToList();
+            foreach (var field in shared)
+            {
+                was[field] = found[field]?.DeepClone();
+                found.Remove(field);
+            }
+
+            _undoable[_undoStack[i]] = later with { PriorJson = was.ToJsonString() };
+        }
     }
 
     /// <summary>
@@ -5173,6 +5823,7 @@ public sealed class SyncEngine
         bool queued;
         _allOrNothing = true;
         _queuedInBatch = false;
+        _unreadInBatch = null;
         Model.BeginJournal();
         try
         {
@@ -5207,6 +5858,7 @@ public sealed class SyncEngine
             _allOrNothing = false;
             queued = _queuedInBatch;
             _queuedInBatch = false;
+            _unreadInBatch = null;
         }
 
         if (queued) SayQueued();

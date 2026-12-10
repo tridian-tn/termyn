@@ -597,6 +597,58 @@ public class SeveralTasksTests
         Assert.Equal(DayBoxText.ForDue(DayReading.On(Today)), DayBoxText.ForDueOfSeveral(DayReading.On(Today), shared: true, repeats: false, english: true));
     }
 
+    // ---- Taking it back ------------------------------------------------------------------------
+
+    public static TheoryData<string, Func<MainPresenter, IReadOnlyList<string>, bool>> Edits() => new()
+    {
+        { "priority", (presenter, ids) => presenter.SetPriority(ids, Priority.P1) },
+        { "day", (presenter, ids) => presenter.Reschedule(ids, new DateOnly(2026, 8, 20)) },
+        { "no due date", (presenter, ids) => presenter.ClearDue(ids) },
+        { "repeat", (presenter, ids) => presenter.SetDueFromText(ids, "every day") },
+        { "repeat with a start and an end", (presenter, ids) => presenter.SetDueFromText(ids, "every day starting 2026-11-10 until 2026-11-20") },
+        { "deadline", (presenter, ids) => presenter.SetDeadline(ids, new DateOnly(2026, 8, 30)) },
+    };
+
+    [Theory]
+    [MemberData(nameof(Edits))]
+    public void Several_edited_together_are_one_undo_and_one_redo(string edit, Func<MainPresenter, IReadOnlyList<string>, bool> make)
+    {
+        _ = edit;
+        var presenter = NewPresenter(Dated(), out var engine);
+        string[] ids = ["plain", "timed", "repeat"];
+        var before = Raw(engine, ids);
+        Assert.True(make(presenter, ids));
+        var after = Raw(engine, ids);
+        Assert.NotEqual(before, after);
+
+        Assert.True(presenter.Undo());
+        Assert.Equal(before, Raw(engine, ids));
+        Assert.Equal(0, engine.PendingCount);
+        Assert.False(presenter.CanUndo);
+
+        Assert.True(presenter.Redo());
+        Assert.Equal(after, Raw(engine, ids));
+        Assert.False(presenter.CanRedo);
+    }
+
+    [Theory]
+    [InlineData("every day starting 2026-11-10 until 2026-11-20")]
+
+    // Starting when it's already due, so the date that follows the words is the one held beside them.
+    [InlineData("every day at 16:30 starting 2026-08-03 until 2026-08-20")]
+    public void One_tasks_repeat_with_a_start_and_an_end_is_one_undo_too(string words)
+    {
+        var presenter = NewPresenter(Dated(), out var engine);
+        var before = Raw(engine, ["timed"]);
+        presenter.SetDueFromText("timed", words);
+        Assert.Equal(2, engine.PendingCount);
+
+        Assert.True(presenter.Undo());
+
+        Assert.Equal(before, Raw(engine, ["timed"]));
+        Assert.Equal(0, engine.PendingCount);
+    }
+
     // ---- Moving --------------------------------------------------------------------------------
 
     [Fact]
@@ -699,6 +751,10 @@ public class SeveralTasksTests
             .Where(c => c.Type == type)
             .Select(c => JsonNode.Parse(c.ArgsJson)!["id"]!.ToString())
             .ToList();
+
+    /// <summary>Some tasks as the engine holds them, with nothing left out.</summary>
+    private static List<string> Raw(SyncEngine engine, IReadOnlyList<string> ids)
+        => ids.Select(id => engine.RawResource("items", id)!.ToJsonString()).ToList();
 
     private static TaskItem Item(SyncEngine engine, string id) => engine.Snapshot().Items.Single(i => i.Id == id);
 

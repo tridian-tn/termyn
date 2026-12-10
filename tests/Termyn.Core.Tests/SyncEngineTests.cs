@@ -588,19 +588,19 @@ public class SyncEngineTests
     public void The_undo_history_is_bounded()
     {
         var store = new InMemorySnapshotStore();
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < 110; i++)
             store.PutResource("items", $"i{i}", $$"""{"id":"i{{i}}","content":"T{{i}}"}""");
         var engine = new SyncEngine(new FakeApi(), store, new FakeSecrets { Stored = "tok" });
         engine.Load();
 
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < 110; i++)
             engine.CompleteItem($"i{i}");
 
         var undone = 0;
         while (engine.Undo())
             undone++;
 
-        Assert.Equal(50, undone);
+        Assert.Equal(100, undone);
         Assert.False(engine.CanUndo);
     }
 

@@ -4943,8 +4943,8 @@ internal sealed class MainForm : Form
     /// Takes the due date off several tasks, asking first when any of them repeats.
     /// </summary>
     /// <remarks>
-    /// A repeat is part of the due date and goes with it, and Ctrl+Z doesn't bring a due date back.
-    /// In a selection, the one that repeats is easy to miss.
+    /// A repeat is part of the due date and goes with it. In a selection, the one that repeats is
+    /// easy to miss, and Ctrl+Z is only any use to somebody who saw it go.
     /// </remarks>
     /// <param name="ids">The tasks</param>
     /// <returns>False when nothing was changed</returns>

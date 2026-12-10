@@ -2156,7 +2156,9 @@ public sealed class MainPresenter
         }
 
         var named = Named(id);
-        WriteDueWords(id, text, reading);
+
+        // Together, since a repeat can take two writes and undo has to take both back at once.
+        _engine.Together(() => WriteDueWords(id, text, reading));
         NoteDueWords(id, named, text);
         Publish();
     }

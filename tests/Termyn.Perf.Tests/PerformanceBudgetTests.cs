@@ -465,6 +465,78 @@ public class PerformanceBudgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Undoing_repeats_set_on_every_task_and_half_sent_takes_one_pass()
+    {
+        // Each repeat is its words and then its date. With the words taken and the dates refused
+        // for now, undo drops every date and has the words to take back. Finding out what each
+        // task's due date then showed read the whole queue again for every task, and so did
+        // dropping each date once the tasks before it had been put back: over a minute.
+        //
+        // Warmed on a small batch first, since getting a large one there takes seconds and is done
+        // once, and a first undo is partly the compiler's time.
+        Assert.True((await HalfSentRepeats(200)).Undo());
+
+        var engine = await HalfSentRepeats(ReferenceAccount.Tasks);
+        Collected();
+
+        var watch = Stopwatch.StartNew();
+        Assert.True(engine.Undo());
+        watch.Stop();
+
+        Assert.DoesNotContain(engine.Outbox, c => c.ArgsJson.Contains("until", StringComparison.Ordinal));
+        Assert.True(watch.Elapsed < WholeAccountCeiling, $"undoing repeats on {ReferenceAccount.Tasks:N0} tasks half sent took {watch.Elapsed.TotalMilliseconds:N0} ms");
+    }
+
+    /// <summary>
+    /// The reference account with a repeat with a start set on some of its tasks together, the
+    /// words taken by Todoist and the dates refused for now.
+    /// </summary>
+    /// <remarks>
+    /// All the words are queued ahead of all the dates, rather than task by task as the window
+    /// queues them. A write that lands with an earlier one waiting reads the whole queue, so getting
+    /// there the other way took minutes.
+    /// </remarks>
+    /// <param name="tasks">How many tasks</param>
+    /// <returns>The engine, with the dates still queued</returns>
+    private static async Task<SyncEngine> HalfSentRepeats(int tasks)
+    {
+        var store = new InMemorySnapshotStore();
+        ReferenceAccount.Seed(store, tasks);
+        var api = new FakeApi
+        {
+            Next = sent => new SyncResponse
+            {
+                SyncToken = "s",
+                SyncStatus = sent.ToDictionary(
+                    c => c.Uuid,
+                    c => c.Args["due"]?["date"] is null ? new CommandResult(true, null, null) : new CommandResult(false, "BUSY", "Later", 503)),
+            },
+        };
+        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(ReferenceAccount.Today));
+        engine.Load();
+        var ids = engine.Snapshot().Items.Select(i => i.Id).ToList();
+
+        engine.Together(() =>
+        {
+            foreach (var id in ids)
+            {
+                engine.SetItemDueString(id, "every day until 2026-12-31", recurring: true);
+            }
+
+            foreach (var id in ids)
+            {
+                engine.UpdateItem(id, new() { ["due"] = ItemFields.RepeatFrom("every day until 2026-12-31", ReferenceAccount.Today.AddDays(3), null) });
+            }
+        });
+
+        while (engine.WritesDue)
+            await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(ids.Count, engine.PendingCount);
+        return engine;
+    }
+
+    [Fact]
     public void Switching_view_reprojects_within_a_frame()
     {
         using var store = new SqliteSnapshotStore(Seeded());
