@@ -66,7 +66,72 @@ public class StoreBatchTests
         Assert.Equal(2, store.Commits);
     }
 
+    [Fact]
+    public async Task A_round_of_sending_is_saved_in_one_commit()
+    {
+        // Every write that landed was deleted from the queue in a commit of its own, and every one
+        // refused was saved in another. On disk that was most of what a round cost, with the
+        // window locked.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            engine.UpdateItem(id, new JsonObject { ["content"] = id.ToUpperInvariant() });
+        }
+
+        var refused = engine.Outbox[2].Uuid;
+        api.Next = sent => new SyncResponse
+        {
+            SyncToken = "s1",
+            SyncStatus = sent.ToDictionary(
+                c => c.Uuid,
+                c => c.Uuid == refused ? new CommandResult(false, "BUSY", "Later", 503) : new CommandResult(true, null, null)),
+            Changes = [Json.Change("items", "d", """{"id":"d","content":"D2","project_id":"p1","child_order":4}""")],
+        };
+        var commits = store.Commits;
+        var loose = store.LooseWrites;
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(commits + 1, store.Commits);
+        Assert.Equal(loose, store.LooseWrites);
+
+        var saved = inner.Load();
+        Assert.Equal([refused], saved.Outbox.Select(c => c.Uuid));
+        Assert.Equal(1, saved.Outbox.Single().Attempts);
+        Assert.Equal("s1", saved.SyncToken);
+    }
+
     // ---- A store that gives out ----------------------------------------------------------------
+
+    [Fact]
+    public async Task A_round_the_store_gives_out_partway_through_still_saves_what_was_settled_before()
+    {
+        // The writes settled before it are gone from the queue in memory, so they have to go from
+        // the store as well. Thrown away with the rest of the round's commit, they'd be sent
+        // again after a restart.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi
+        {
+            Next = sent => new SyncResponse
+            {
+                SyncToken = "s1",
+                SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)),
+            },
+        };
+        var engine = NewEngine(store, api);
+        engine.UpdateItem("a", new JsonObject { ["content"] = "A" });
+        engine.UpdateItem("b", new JsonObject { ["content"] = "B" });
+        var second = engine.Outbox[1].Uuid;
+        store.WritesLeft = 1;
+
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal([second], inner.Load().Outbox.Select(c => c.Uuid));
+    }
 
     [Fact]
     public void A_batch_the_store_gives_out_partway_through_leaves_nothing_changed()

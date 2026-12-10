@@ -340,9 +340,9 @@ public class PerformanceBudgetTests : IDisposable
     /// </summary>
     /// <remarks>
     /// A count rather than a time, like <see cref="DeleteAllAllocationCeiling"/>. Measured at
-    /// 4.88 MB in Debug and 4.75 MB in Release on Windows on 10 Dec 2026, so this is about 10% above
-    /// the larger, and it held in CI's Linux, macOS and Windows jobs. It was 31 MB while every
-    /// round parsed each queued write's arguments again.
+    /// 4.94 MB in Debug and 4.81 MB in Release on Windows on 10 Dec 2026, with each round saved in
+    /// one batch, so this is about 10% above the larger. It held in CI's Linux, macOS and Windows
+    /// jobs. It was 31 MB while every round parsed each queued write's arguments again.
     /// </remarks>
     private const long SendRoundAllocationCeiling = 5_400_000;
 
