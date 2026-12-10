@@ -3467,6 +3467,12 @@ internal sealed class MainForm : Form
             SaveDescription();
         }
 
+        // Asked before the panel goes, since collapsing it doesn't reliably move the keyboard. The
+        // markdown and the rendering keep it while hidden, and the comment box hands it to the split.
+        // Asked of the window's active control rather than the focus, so it still counts while
+        // another window has the keyboard, the command palette's say, and is about to give it back.
+        var keyboardInPanel = !shown && KeyboardAt() is { } keyboard && _detail.Panel2.Contains(keyboard);
+
         _adjustingPanels = true;
         try
         {
@@ -3491,6 +3497,15 @@ internal sealed class MainForm : Form
             // whatever it was left mid-edit. Set through the same path as every other mode change,
             // since a flag moved on its own would disagree with which pane is actually on top.
             SetDescriptionMode(writing: false, focus: false);
+
+            // Left there, typing would go into a description or a comment nobody can see. Without
+            // the keyboard, the outline's made the control the window gives it to when it comes
+            // back, rather than taking it from whichever window has it.
+            if (keyboardInPanel && ContainsFocus)
+                _outline.Focus();
+            else if (keyboardInPanel)
+                ActiveControl = _outline;
+
             return;
         }
 
