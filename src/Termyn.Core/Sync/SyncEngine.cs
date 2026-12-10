@@ -655,10 +655,50 @@ public sealed class SyncEngine
             if (generation != _generation)
                 return;
 
+            Settle(response, pending);
+        }
+    }
+
+    /// <summary>Takes in what the server said of a round: its new ids, its verdicts, and its changes.</summary>
+    /// <remarks>
+    /// <para>
+    /// Saved in one commit. Left to themselves, the store's writes each make their own, one for
+    /// every write that lands and every one refused, and each waits on the disk. With a hundred
+    /// sent, that was about 95 ms of a 125 ms round, with the gate held.
+    /// </para>
+    /// <para>
+    /// Still committed when something throws partway. What's been settled by then is in memory
+    /// already, and the store keeps up with it, as it did when each write was committed on its
+    /// own. If the commit fails as well, it's the first failure that's passed on.
+    /// </para>
+    /// </remarks>
+    /// <param name="response">The server's answer</param>
+    /// <param name="sent">The writes sent, in the order they went</param>
+    private void Settle(SyncResponse response, List<OutboxCommand> sent)
+    {
+        using var batch = _store.BeginBatch();
+
+        try
+        {
             ApplyTempIds(response.TempIdMapping);
-            ProcessCommandResults(response.SyncStatus, pending);
+            ProcessCommandResults(response.SyncStatus, sent);
             ApplyServerChanges(response);
         }
+        catch
+        {
+            try
+            {
+                batch.Commit();
+            }
+            catch
+            {
+                // Most likely the store giving out again, which is what threw in the first place.
+            }
+
+            throw;
+        }
+
+        batch.Commit();
     }
 
     /// <summary>
