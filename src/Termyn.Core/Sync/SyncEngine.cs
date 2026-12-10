@@ -127,6 +127,9 @@ public sealed class SyncEngine
     /// <summary>What each queued write wrote, as <see cref="WrittenTo"/> last read it.</summary>
     private readonly ConditionalWeakTable<OutboxCommand, WrittenRead> _written = new();
 
+    /// <summary>The ids each queued write's arguments name, as <see cref="IdsIn"/> last read them.</summary>
+    private readonly ConditionalWeakTable<OutboxCommand, ArgsIds> _argsIds = new();
+
     /// <summary>
     /// Deletions the server reported while the resource still had an un-acked local write. Tombstones
     /// arrive once, so they are held here and applied as soon as the blocking command clears.
@@ -425,7 +428,7 @@ public sealed class SyncEngine
             if (c.State != OutboxState.Pending)
                 continue;
 
-            if ((c.RetryAt is { } at && at > now) || ReferencesAny(c, held))
+            if ((c.RetryAt is { } at && at > now) || (held.Count > 0 && ReferencesAny(c, held)))
             {
                 held.UnionWith(Writes(c));
                 continue;
@@ -438,17 +441,18 @@ public sealed class SyncEngine
     }
 
     /// <summary>The resources a queued write changes or creates, by id.</summary>
-    private static IEnumerable<string> Writes(OutboxCommand cmd)
+    private IEnumerable<string> Writes(OutboxCommand cmd)
     {
         if (cmd.TempId is { } temp)
             yield return temp;
 
-        var args = ParseArgs(cmd);
-        if (args["id"] is JsonValue id)
-            yield return id.ToString();
+        var read = IdsIn(cmd);
+        if (read.Id is { } id) yield return id;
 
-        foreach (var nested in NestedIds(args))
-            yield return nested;
+        foreach (var (_, placed) in read.Placed)
+        {
+            yield return placed;
+        }
     }
 
     public IReadOnlyList<OutboxCommand> Outbox
@@ -5406,10 +5410,9 @@ public sealed class SyncEngine
             // Only a command that actually mutated a local copy has something to protect. A command
             // aimed at a resource we never held must not shadow the server's version of it, which
             // would be dropped for good once the sync token advances past that change.
-            if (c.PriorJson is null || ParseArgs(c)["id"] is not JsonValue v)
-                continue;
+            if (c.PriorJson is null || IdsIn(c).Id is not { } id) continue;
 
-            keys.Add(new ResourceKey(ResourceTypeFor(c), v.ToString()));
+            keys.Add(new ResourceKey(ResourceTypeFor(c), id));
 
             // A move carries the sub-tasks with it, and they're in its priors because it changed
             // them. Left unowned, the server's word on one arrives before it has moved them and
@@ -5443,16 +5446,9 @@ public sealed class SyncEngine
 
         foreach (var c in _outbox.Where(c => c.State == OutboxState.Pending))
         {
-            var args = ParseArgs(c);
-
-            foreach (var kind in Reorder.All)
+            foreach (var (order, id) in IdsIn(c).Placed)
             {
-                if (args[kind.Field] is not JsonArray placed)
-                    continue;
-
-                foreach (var entry in placed)
-                    if (entry is JsonObject o && o["id"] is JsonValue id)
-                        held[new ResourceKey(ResourceTypeFor(c), id.ToString())] = kind.Order;
+                held[new ResourceKey(ResourceTypeFor(c), id)] = order;
             }
         }
 
@@ -6102,16 +6098,69 @@ public sealed class SyncEngine
         }
     }
 
-    private static bool ReferencesAny(OutboxCommand cmd, HashSet<string> ids)
+    private bool ReferencesAny(OutboxCommand cmd, HashSet<string> ids)
     {
-        var args = ParseArgs(cmd);
-        foreach (var key in IdKeys)
-            if (args.TryGetPropertyValue(key, out var n) && n is JsonValue v && ids.Contains(v.ToString()))
-                return true;
+        var read = IdsIn(cmd);
+        foreach (var named in read.Named)
+        {
+            if (ids.Contains(named)) return true;
+        }
 
         // Including a reorder's nested ids, so a doomed create takes its reorder with it.
-        return NestedIds(args).Any(ids.Contains);
+        foreach (var (_, placed) in read.Placed)
+        {
+            if (ids.Contains(placed)) return true;
+        }
+
+        return false;
     }
+
+    /// <summary>The ids a queued write's arguments name, read once and kept until they change.</summary>
+    /// <remarks>
+    /// Every round asks this of every pending write, twice to find what's due and again to find
+    /// what the server mustn't overwrite, and nearly all of them are as they were last round.
+    /// Parsing the arguments each time was half of what a round cost with a long queue. The parsed
+    /// arguments themselves aren't kept, since callers change the object <see cref="ParseArgs"/>
+    /// hands back.
+    /// </remarks>
+    /// <param name="cmd">The queued write</param>
+    /// <returns>What its arguments name</returns>
+    private ArgsIds IdsIn(OutboxCommand cmd)
+    {
+        if (_argsIds.TryGetValue(cmd, out var read) && ReferenceEquals(read.Args, cmd.ArgsJson))
+        {
+            return read;
+        }
+
+        var args = ParseArgs(cmd);
+        var named = new List<string>();
+        foreach (var key in IdKeys)
+        {
+            if (args.TryGetPropertyValue(key, out var n) && n is JsonValue v) named.Add(v.ToString());
+        }
+
+        var placed = new List<(string, string)>();
+        foreach (var kind in Reorder.All)
+        {
+            if (args[kind.Field] is not JsonArray entries) continue;
+
+            foreach (var entry in entries)
+            {
+                if (entry is JsonObject o && o["id"] is JsonValue id) placed.Add((kind.Order, id.ToString()));
+            }
+        }
+
+        read = new ArgsIds(cmd.ArgsJson, args["id"] is JsonValue own ? own.ToString() : null, named, placed);
+        _argsIds.AddOrUpdate(cmd, read);
+        return read;
+    }
+
+    /// <summary>What <see cref="IdsIn"/> read of a queued write's arguments, and the text it read them from.</summary>
+    /// <param name="Args">The write's arguments when they were read</param>
+    /// <param name="Id">Its <c>id</c>, or null when it has none</param>
+    /// <param name="Named">Each id it names under one of the reference keys, its own included</param>
+    /// <param name="Placed">Each id a reorder places, with the field that holds its position</param>
+    private sealed record ArgsIds(string Args, string? Id, IReadOnlyList<string> Named, IReadOnlyList<(string Order, string Id)> Placed);
 
     private static JsonObject ParseArgs(OutboxCommand cmd) => TryParse(cmd.ArgsJson) ?? new JsonObject();
 

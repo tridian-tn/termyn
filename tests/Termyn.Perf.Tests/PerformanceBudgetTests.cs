@@ -335,6 +335,18 @@ public class PerformanceBudgetTests : IDisposable
     private const long DeleteAllAllocationCeiling = 19_500_000;
 
     /// <summary>
+    /// What a round of sending may allocate, in bytes, with the reference account's dates waiting
+    /// behind words that land.
+    /// </summary>
+    /// <remarks>
+    /// A count rather than a time, like <see cref="DeleteAllAllocationCeiling"/>. Measured at
+    /// 4.88 MB in Debug and 4.75 MB in Release on Windows on 10 Dec 2026, so this is about 10% above
+    /// the larger, and it held in CI's Linux, macOS and Windows jobs. It was 31 MB while every
+    /// round parsed each queued write's arguments again.
+    /// </remarks>
+    private const long SendRoundAllocationCeiling = 5_400_000;
+
+    /// <summary>
     /// What deleting <see cref="DiskBatch"/> tasks together on disk may allocate, in bytes.
     /// </summary>
     /// <remarks>
@@ -476,7 +488,7 @@ public class PerformanceBudgetTests : IDisposable
         // once, and a first undo is partly the compiler's time.
         Assert.True((await HalfSentRepeats(200)).Engine.Undo());
 
-        var (engine, _, _) = await HalfSentRepeats(ReferenceAccount.Tasks);
+        var (engine, _, _, _) = await HalfSentRepeats(ReferenceAccount.Tasks);
         Collected();
 
         var watch = Stopwatch.StartNew();
@@ -495,15 +507,20 @@ public class PerformanceBudgetTests : IDisposable
         // left for them read every write in the queue, both ways, for each one that landed: about
         // three seconds a round with the window locked, and five minutes to send them all.
         //
-        // Each round still reads the whole queue once or twice, to find what's due among other
-        // things, so it's the round that's held to the ceiling and not the whole send.
+        // Each round still goes through the whole queue once or twice, to find what's due among
+        // other things, so it's the round that's held to the ceiling and not the whole send. Those
+        // passes parsed every write's arguments again each time, which was half of what a round
+        // cost. The allocations would catch that coming back, where this time limit never would.
         await HalfSentRepeats(200);
         Collected();
 
-        var (_, synced, rounds) = await HalfSentRepeats(ReferenceAccount.Tasks);
+        var (_, synced, rounds, allocated) = await HalfSentRepeats(ReferenceAccount.Tasks);
         var round = synced / rounds;
 
         Assert.True(round < InteractiveCeiling, $"sending repeats on {ReferenceAccount.Tasks:N0} tasks with the dates refused took {round.TotalMilliseconds:N0} ms a round over {rounds} rounds");
+        Assert.True(
+            allocated / rounds < SendRoundAllocationCeiling,
+            $"sending repeats on {ReferenceAccount.Tasks:N0} tasks with the dates refused allocated {allocated / rounds / 1_000_000.0:N2} MB a round over {rounds} rounds");
     }
 
     /// <summary>
@@ -514,8 +531,8 @@ public class PerformanceBudgetTests : IDisposable
     /// Queued task by task, the words and then the date, as the window queues them.
     /// </remarks>
     /// <param name="tasks">How many tasks</param>
-    /// <returns>The engine, with the dates still queued, how long sending took, and in how many rounds</returns>
-    private static async Task<(SyncEngine Engine, TimeSpan Synced, int Rounds)> HalfSentRepeats(int tasks)
+    /// <returns>The engine, with the dates still queued, how long sending took, in how many rounds, and what it allocated</returns>
+    private static async Task<(SyncEngine Engine, TimeSpan Synced, int Rounds, long Allocated)> HalfSentRepeats(int tasks)
     {
         var store = new InMemorySnapshotStore();
         ReferenceAccount.Seed(store, tasks);
@@ -542,17 +559,24 @@ public class PerformanceBudgetTests : IDisposable
             }
         });
 
+        // The fake answers straight away, so the whole send stays on this thread to be counted. A
+        // round that came back unfinished would carry on somewhere else, out of the count, and the
+        // allocation gate would pass whatever it cost, so that fails here instead.
         var rounds = 0;
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         var watch = Stopwatch.StartNew();
         while (engine.WritesDue)
         {
-            await engine.SyncAsync(TestContext.Current.CancellationToken);
+            var round = engine.SyncAsync(TestContext.Current.CancellationToken);
+            Assert.True(round.IsCompleted, "a round of sending didn't finish on the thread counting what it allocated");
+            await round;
             rounds++;
         }
         watch.Stop();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
 
         Assert.Equal(ids.Count, engine.PendingCount);
-        return (engine, watch.Elapsed, rounds);
+        return (engine, watch.Elapsed, rounds, allocated);
     }
 
     [Fact]
