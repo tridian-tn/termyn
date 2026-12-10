@@ -340,8 +340,9 @@ public class PerformanceBudgetTests : IDisposable
     /// </summary>
     /// <remarks>
     /// A count rather than a time, like <see cref="DeleteAllAllocationCeiling"/>. Measured at
-    /// 4.88 MB in Debug and 4.75 MB in Release on 10 Dec 2026, so this is about 10% above the
-    /// larger. It was 31 MB while every round parsed each queued write's arguments again.
+    /// 4.88 MB in Debug and 4.75 MB in Release on Windows on 10 Dec 2026, so this is about 10% above
+    /// the larger, and it held in CI's Linux, macOS and Windows jobs. It was 31 MB while every
+    /// round parsed each queued write's arguments again.
     /// </remarks>
     private const long SendRoundAllocationCeiling = 5_400_000;
 
@@ -558,13 +559,17 @@ public class PerformanceBudgetTests : IDisposable
             }
         });
 
-        // The fake answers straight away, so the whole send stays on this thread to be counted.
+        // The fake answers straight away, so the whole send stays on this thread to be counted. A
+        // round that came back unfinished would carry on somewhere else, out of the count, and the
+        // allocation gate would pass whatever it cost, so that fails here instead.
         var rounds = 0;
         var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         var watch = Stopwatch.StartNew();
         while (engine.WritesDue)
         {
-            await engine.SyncAsync(TestContext.Current.CancellationToken);
+            var round = engine.SyncAsync(TestContext.Current.CancellationToken);
+            Assert.True(round.IsCompleted, "a round of sending didn't finish on the thread counting what it allocated");
+            await round;
             rounds++;
         }
         watch.Stop();

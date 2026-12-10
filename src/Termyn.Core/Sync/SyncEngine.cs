@@ -447,11 +447,12 @@ public sealed class SyncEngine
             yield return temp;
 
         var read = IdsIn(cmd);
-        if (read.Id is { } id)
-            yield return id;
+        if (read.Id is { } id) yield return id;
 
         foreach (var (_, placed) in read.Placed)
+        {
             yield return placed;
+        }
     }
 
     public IReadOnlyList<OutboxCommand> Outbox
@@ -5409,8 +5410,7 @@ public sealed class SyncEngine
             // Only a command that actually mutated a local copy has something to protect. A command
             // aimed at a resource we never held must not shadow the server's version of it, which
             // would be dropped for good once the sync token advances past that change.
-            if (c.PriorJson is null || IdsIn(c).Id is not { } id)
-                continue;
+            if (c.PriorJson is null || IdsIn(c).Id is not { } id) continue;
 
             keys.Add(new ResourceKey(ResourceTypeFor(c), id));
 
@@ -5445,8 +5445,12 @@ public sealed class SyncEngine
         var held = new Dictionary<ResourceKey, string>();
 
         foreach (var c in _outbox.Where(c => c.State == OutboxState.Pending))
+        {
             foreach (var (order, id) in IdsIn(c).Placed)
+            {
                 held[new ResourceKey(ResourceTypeFor(c), id)] = order;
+            }
+        }
 
         return held;
     }
@@ -6098,13 +6102,15 @@ public sealed class SyncEngine
     {
         var read = IdsIn(cmd);
         foreach (var named in read.Named)
-            if (ids.Contains(named))
-                return true;
+        {
+            if (ids.Contains(named)) return true;
+        }
 
         // Including a reorder's nested ids, so a doomed create takes its reorder with it.
         foreach (var (_, placed) in read.Placed)
-            if (ids.Contains(placed))
-                return true;
+        {
+            if (ids.Contains(placed)) return true;
+        }
 
         return false;
     }
@@ -6122,23 +6128,26 @@ public sealed class SyncEngine
     private ArgsIds IdsIn(OutboxCommand cmd)
     {
         if (_argsIds.TryGetValue(cmd, out var read) && ReferenceEquals(read.Args, cmd.ArgsJson))
+        {
             return read;
+        }
 
         var args = ParseArgs(cmd);
         var named = new List<string>();
         foreach (var key in IdKeys)
-            if (args.TryGetPropertyValue(key, out var n) && n is JsonValue v)
-                named.Add(v.ToString());
+        {
+            if (args.TryGetPropertyValue(key, out var n) && n is JsonValue v) named.Add(v.ToString());
+        }
 
         var placed = new List<(string, string)>();
         foreach (var kind in Reorder.All)
         {
-            if (args[kind.Field] is not JsonArray entries)
-                continue;
+            if (args[kind.Field] is not JsonArray entries) continue;
 
             foreach (var entry in entries)
-                if (entry is JsonObject o && o["id"] is JsonValue id)
-                    placed.Add((kind.Order, id.ToString()));
+            {
+                if (entry is JsonObject o && o["id"] is JsonValue id) placed.Add((kind.Order, id.ToString()));
+            }
         }
 
         read = new ArgsIds(cmd.ArgsJson, args["id"] is JsonValue own ? own.ToString() : null, named, placed);
