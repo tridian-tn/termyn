@@ -265,35 +265,85 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     /// <summary>How many more writes it takes before it fails, counting command deletes as writes.</summary>
     public int WritesLeft { get; set; } = int.MaxValue;
 
+    /// <summary>Whether reading the store fails, as it would from a disk that's given out.</summary>
+    public bool LoadFails { get; set; }
+
+    /// <summary>Whether saving what a sync brought fails, as it would on a full disk.</summary>
+    public bool SyncSaveFails { get; set; }
+
+    /// <summary>How many more batches it commits before a commit fails and the batch is lost, as SQLite loses one.</summary>
+    public int CommitsLeft { get; set; } = int.MaxValue;
+
     /// <summary>How many batches have been committed.</summary>
     public int Commits { get; private set; }
 
-    public StoredSnapshot Load() => inner.Load();
-    public void SaveSync(IReadOnlyList<StoredResource> upserts, IReadOnlyList<ResourceKey> deletes, string syncToken, IReadOnlyList<ResourceKey>? deferredDeletes = null) => inner.SaveSync(upserts, deletes, syncToken, deferredDeletes);
-    public void PutResource(string type, string id, string json) => inner.PutResource(type, id, json);
-    public void DeleteResource(string type, string id) => inner.DeleteResource(type, id);
-    public void RenameResource(string type, string oldId, string newId) => inner.RenameResource(type, oldId, newId);
-    public void UpdateCommand(OutboxCommand command) => inner.UpdateCommand(command);
+    /// <summary>How many writes were made with no batch open, each of which a disk would commit by itself.</summary>
+    public int LooseWrites { get; private set; }
+
+    /// <summary>The batch open now, or null when there's none.</summary>
+    private Counted? _open;
+
+    public StoredSnapshot Load() => LoadFails ? throw new IOException("unreadable") : inner.Load();
     public void Purge() => inner.Purge();
     public void Dispose() => inner.Dispose();
 
+    public void SaveSync(IReadOnlyList<StoredResource> upserts, IReadOnlyList<ResourceKey> deletes, string syncToken, IReadOnlyList<ResourceKey>? deferredDeletes = null)
+    {
+        Note();
+        if (SyncSaveFails) throw new IOException("disk full");
+
+        inner.SaveSync(upserts, deletes, syncToken, deferredDeletes);
+    }
+
+    public void PutResource(string type, string id, string json)
+    {
+        Note();
+        inner.PutResource(type, id, json);
+    }
+
+    public void DeleteResource(string type, string id)
+    {
+        Note();
+        inner.DeleteResource(type, id);
+    }
+
+    public void RenameResource(string type, string oldId, string newId)
+    {
+        Note();
+        inner.RenameResource(type, oldId, newId);
+    }
+
+    public void UpdateCommand(OutboxCommand command)
+    {
+        Note();
+        inner.UpdateCommand(command);
+    }
+
     public long ApplyLocalWrite(OutboxCommand command, IReadOnlyList<StoredResource> upserts, IReadOnlyList<ResourceKey> deletes)
     {
+        Note();
         Spend();
         return inner.ApplyLocalWrite(command, upserts, deletes);
     }
 
     public void DeleteCommands(IReadOnlyList<string> uuids)
     {
+        Note();
         Spend();
         inner.DeleteCommands(uuids);
     }
 
-    public IStoreBatch BeginBatch() => new Counted(this, inner.BeginBatch());
+    public IStoreBatch BeginBatch() => _open = new Counted(this, inner.BeginBatch());
 
     private void Spend()
     {
         if (WritesLeft-- <= 0) throw new IOException("disk full");
+    }
+
+    /// <summary>Counts a write made with no batch open.</summary>
+    private void Note()
+    {
+        if (_open is null) LooseWrites++;
     }
 
     /// <summary>The inner store's batch, counting the commits it gets.</summary>
@@ -301,11 +351,24 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     {
         public void Commit()
         {
+            if (store.CommitsLeft-- <= 0) throw new IOException("commit failed");
+
             batch.Commit();
             store.Commits++;
+            Close();
         }
 
-        public void Dispose() => batch.Dispose();
+        public void Dispose()
+        {
+            Close();
+            batch.Dispose();
+        }
+
+        /// <summary>Lets the store's writes count as loose again.</summary>
+        private void Close()
+        {
+            if (store._open == this) store._open = null;
+        }
     }
 }
 

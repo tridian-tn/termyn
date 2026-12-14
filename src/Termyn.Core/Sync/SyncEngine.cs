@@ -525,6 +525,7 @@ public sealed class SyncEngine
             if (unreadable > 0)
                 _log?.Warn($"{unreadable} of {snapshot.Resources.Count} cached rows couldn't be read and were skipped.");
 
+            ForgetNamesTheStoreLacks();
             ResyncIfResourcesAreMissing();
 
             var unsendable = 0;
@@ -608,6 +609,9 @@ public sealed class SyncEngine
         lock (_gate)
         {
             token = TokenOrThrow();
+
+            if (_readBackDue) ReadBack();
+
             syncToken = Model.SyncToken;
             generation = _generation;
             pending = Due().Take(MaxCommandsPerSync).ToList();
@@ -655,10 +659,150 @@ public sealed class SyncEngine
             if (generation != _generation)
                 return;
 
-            ApplyTempIds(response.TempIdMapping);
-            ProcessCommandResults(response.SyncStatus, pending);
-            ApplyServerChanges(response);
+            Settle(response, pending);
         }
+    }
+
+    /// <summary>Takes in what the server said of a round: its new ids, its verdicts, and its changes.</summary>
+    /// <remarks>
+    /// <para>
+    /// Saved in a commit or two rather than one for each write. Left to themselves, the store's
+    /// writes each make their own, one for every write that lands and every one refused, and each
+    /// waits on the disk. With a hundred sent, that was about 95 ms of a 125 ms round, with the gate
+    /// held.
+    /// </para>
+    /// <para>
+    /// The ids the server gave what was made here are committed first, on their own, so a task
+    /// made here has its real id on disk even if the rest of the round is lost. Nothing else would
+    /// tell it: a create sent again under the same uuid isn't made twice, and nothing says Todoist
+    /// names it again.
+    /// </para>
+    /// <para>
+    /// The rest is still committed when something throws partway, since what's been settled by
+    /// then is in memory already. That can't always be done on disk: SQLite rolls a transaction
+    /// back by itself when the disk fills or fails, and then the whole of it is lost from the store.
+    /// So whatever goes wrong, memory is read back from the store afterwards, as a restart would
+    /// read it. The writes that hadn't been saved as settled are queued again, under the same uuids,
+    /// and the sync token the store kept brings back what the server changed.
+    /// </para>
+    /// </remarks>
+    /// <param name="response">The server's answer</param>
+    /// <param name="sent">The writes sent, in the order they went</param>
+    private void Settle(SyncResponse response, List<OutboxCommand> sent)
+    {
+        try
+        {
+            if (response.TempIdMapping.Count > 0)
+            {
+                Committed(() => ApplyTempIds(response.TempIdMapping), sent.Count);
+            }
+
+            Committed(
+                () =>
+                {
+                    ProcessCommandResults(response.SyncStatus, sent);
+                    ApplyServerChanges(response);
+                },
+                sent.Count);
+        }
+        catch
+        {
+            try
+            {
+                ReadBack();
+            }
+            catch (Exception unread)
+            {
+                // The round's own failure is the one worth passing on. The next round reads back
+                // before it sends anything.
+                _log?.Warn("The store couldn't be read back after a round it didn't keep; the next round tries again.", unread);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Makes a round's store writes in one batch and commits it, even when they throw partway.
+    /// </summary>
+    /// <remarks>
+    /// A commit that fails is logged and passed on, unless the writes threw first: theirs is the
+    /// failure worth passing on, and the commit failing after it most likely has the same cause.
+    /// </remarks>
+    /// <param name="writes">The writes</param>
+    /// <param name="sent">How many writes the round sent, for the log</param>
+    private void Committed(Action writes, int sent)
+    {
+        using var batch = _store.BeginBatch();
+
+        try
+        {
+            writes();
+        }
+        catch
+        {
+            try
+            {
+                batch.Commit();
+            }
+            catch (Exception lost)
+            {
+                // Most likely the store giving out again, which is what threw in the first place.
+                LostRound(sent, lost);
+            }
+
+            throw;
+        }
+
+        try
+        {
+            batch.Commit();
+        }
+        catch (Exception lost)
+        {
+            LostRound(sent, lost);
+            throw;
+        }
+    }
+
+    /// <summary>Logs a round's writes the store couldn't keep.</summary>
+    /// <param name="sent">How many writes the round sent</param>
+    /// <param name="error">Why the commit failed</param>
+    private void LostRound(int sent, Exception error)
+        => _log?.Warn($"A round of {sent} settled writes couldn't be saved; a restart sends again the ones that landed.", error);
+
+    /// <summary>
+    /// Whether memory has still to be read back from the store after a round that went wrong,
+    /// because reading it straight after failed as well.
+    /// </summary>
+    private bool _readBackDue;
+
+    /// <summary>Reads memory back from the store after a round that went wrong, as a restart would.</summary>
+    /// <remarks>
+    /// <para>
+    /// Memory and the store can disagree in more ways than are worth putting right one at a time:
+    /// a task named in memory but not on disk, a sync token moved past changes the store never
+    /// got, a deletion made in memory that the store still has. Reading back settles all of them,
+    /// and the round is then asked for again from where the store has it. Undo and redo start
+    /// over, apart from what's still queued, which <see cref="Load"/> remembers again.
+    /// </para>
+    /// <para>
+    /// A response still on its way when this happens is thrown away, as it is after a purge,
+    /// since it was sent for writes that aren't the ones queued now. That holds whether or not
+    /// the store can be read, because memory is out of step with it either way.
+    /// </para>
+    /// <para>
+    /// If the store can't be read, this throws and leaves the read-back due. The next round tries
+    /// again before it sends anything, and goes no further if that fails too, since what it would
+    /// send is memory the store doesn't agree with.
+    /// </para>
+    /// </remarks>
+    private void ReadBack()
+    {
+        _generation++;
+        _readBackDue = true;
+        Load();
+        _readBackDue = false;
     }
 
     /// <summary>
@@ -4673,6 +4817,35 @@ public sealed class SyncEngine
             _promoted.Remove(_promotedOrder.Dequeue());
     }
 
+    /// <summary>
+    /// Forgets what the server named something when the store has it under its temporary id still.
+    /// </summary>
+    /// <remarks>
+    /// That's a rename the store didn't keep, read back after a round it lost. The alias would send
+    /// an edit aimed at the temporary id to a real one that isn't held, and it'd be dropped. Without
+    /// it, the edit goes to the task as the store has it, under the id its queued writes still use.
+    /// </remarks>
+    private void ForgetNamesTheStoreLacks()
+    {
+        var unsaved = _promoted
+            .Where(p => Model.Find(p.Value) is null && Model.Find(p.Key) is not null)
+            .Select(p => p.Key)
+            .ToList();
+
+        if (unsaved.Count == 0)
+            return;
+
+        foreach (var temp in unsaved)
+            _promoted.Remove(temp);
+
+        var kept = _promotedOrder.Where(_promoted.ContainsKey).ToList();
+        _promotedOrder.Clear();
+        foreach (var temp in kept)
+            _promotedOrder.Enqueue(temp);
+    }
+
+    /// <summary>Puts the ids the server gave what was made here in place of the temporary ones, everywhere they're held.</summary>
+    /// <param name="mapping">Each temporary id, against the real one</param>
     private void ApplyTempIds(IReadOnlyDictionary<string, string> mapping)
     {
         foreach (var (temp, real) in mapping)
