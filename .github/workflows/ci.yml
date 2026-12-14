@@ -228,7 +228,7 @@ jobs:
           pwsh -File ./packaging/build.ps1 @buildArgs
 
       # Named rather than globbed at the directory, so the publish folder underneath doesn't come
-      # too — that is the unpackaged app, and it is what both of these are made of.
+      # too — that is the unpackaged app, and it is what all of these are made of.
       - name: Keep them
         uses: actions/upload-artifact@v7
         with:
@@ -237,6 +237,7 @@ jobs:
           path: |
             artifacts/*-setup.exe
             artifacts/*-portable.zip
+            artifacts/*-symbols.zip
 
   release:
     name: release
@@ -269,7 +270,7 @@ jobs:
         run: |
           # Off the environment, not templated into the script — same reasoning as the packaging job.
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          $missing = @('setup.exe', 'portable.zip', 'macos-arm64-debug.zip') |
+          $missing = @('setup.exe', 'portable.zip', 'symbols.zip', 'macos-arm64-debug.zip') |
             ForEach-Object { Join-Path 'artifacts' "Termyn-$version-$_" } |
             Where-Object { -not (Test-Path $_) }
 
@@ -308,4 +309,4 @@ jobs:
             gh release create $tag --draft --title "Termyn $tag" --generate-notes
           }
 
-          gh release upload $tag (Get-ChildItem artifacts/*-setup.exe, artifacts/*-portable.zip, artifacts/*-macos-arm64-debug.zip) --clobber
+          gh release upload $tag (Get-ChildItem artifacts/*-setup.exe, artifacts/*-portable.zip, artifacts/*-symbols.zip, artifacts/*-macos-arm64-debug.zip) --clobber

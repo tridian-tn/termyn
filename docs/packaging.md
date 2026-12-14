@@ -9,32 +9,37 @@ download to a couple of megabytes and lets the runtime be patched on its own sch
 pwsh ./packaging/build.ps1
 ```
 
-Runs the tests, publishes, and writes both artefacts to `artifacts/`:
+Runs the tests, publishes, and writes three artefacts to `artifacts/`:
 
 | Artefact | What it is |
 |---|---|
 | `Termyn-<version>-setup.exe` | The installer. Per-user, no elevation. |
 | `Termyn-<version>-portable.zip` | Unzip and run. No shortcuts, no uninstaller. |
+| `Termyn-<version>-symbols.zip` | Debug symbols for that build. Not needed to run Termyn. |
+
+The symbols match only the build they came with. Unzipped beside `Termyn.exe`, they put file names and
+line numbers in the stack traces Termyn logs; a debugger can use them too. Neither of the other two
+carries them.
 
 `-SkipTests` skips the suite when iterating on the packaging itself. Building the installer needs
-Inno Setup 6 (`winget install JRSoftware.InnoSetup`); without it the script builds the zip and says
+Inno Setup 6 (`winget install JRSoftware.InnoSetup`); without it the script builds the zips and says
 so rather than failing. `-RequireInstaller` turns that fallback into a failure, which is what you
 want anywhere a release comes from: shipping half of what was asked for, announced in a warning
 nobody reads, is worse than stopping.
 
 **The version lives in one place: the release tag.** CI passes it to the script as `-Version`
-(without the leading `v`), and from there it stamps the executable, names both artefacts, and is
+(without the leading `v`), and from there it stamps the executable, names the artefacts, and is
 what the update check compares against, so the installer, the binary and the tag can't disagree.
 `<Version>` in `Directory.Build.props` is a `0.0.0` placeholder that's never bumped. Anything built
 without `-Version` calls itself v0.0.0, which the update check treats as older than every release.
 
 ## Releasing
 
-CI builds both artefacts on every pull request, with `-RequireInstaller`, and keeps them as a build
+CI builds all three on every pull request, with `-RequireInstaller`, and keeps them as a build
 artefact. So the packaging is exercised by the same change that might break it, rather than
 discovered to be broken later by whoever is trying to cut a release.
 
-Pushing a `v*` tag does that and then attaches both files to the GitHub release for that tag,
+Pushing a `v*` tag does that and then attaches the files to the GitHub release for that tag,
 creating it as a **draft** if it isn't there already. Draft rather than published because nothing is
 signed yet: somebody should look before these are downloadable. Run
 [the release checklist](release-checklist.md) against the draft's files, then press publish to make
