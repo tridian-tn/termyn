@@ -1,14 +1,15 @@
 <#
 .SYNOPSIS
-    Builds Termyn's release artefacts: the installer and the portable zip.
+    Builds Termyn's release artefacts: the installer, the portable zip and the debug symbols.
 
 .DESCRIPTION
     Publishes the app framework-dependent with ReadyToRun, then packages it two ways. Both need the
     .NET 10 Desktop Runtime on the target machine; neither bundles it, which is what keeps the
-    download small and lets the runtime be serviced independently.
+    download small and lets the runtime be serviced independently. The symbols go in a zip of their
+    own, so neither package carries them.
 
     The version comes from -Version, which CI passes from the release tag. It's passed to dotnet
-    publish as well, so the stamped assembly, the two filenames and the release tag can't disagree.
+    publish as well, so the stamped assembly, the filenames and the release tag can't disagree.
     Left off, the build takes the 0.0.0 placeholder in Directory.Build.props — fine for checking
     the packaging works, and named so nobody mistakes it for a release.
 
@@ -20,7 +21,7 @@
     Package without running the test suite first. For iterating on the packaging itself.
 
 .PARAMETER RequireInstaller
-    Fail rather than fall back to the zip alone when Inno Setup isn't installed. For CI and for
+    Fail rather than fall back to the zips alone when Inno Setup isn't installed. For CI and for
     building a release, where half the artefacts quietly going missing is worse than stopping.
 
 .PARAMETER SignCommand
@@ -158,13 +159,24 @@ New-Item -ItemType Directory -Path $publish -Force | Out-Null
 Write-Host 'Publishing...' -ForegroundColor Cyan
 
 # The version passed to publish as well, or the assembly is stamped with the 0.0.0 placeholder and
-# the two filenames wrap something whose about box and update check read as a dev build. Not given,
+# the filenames wrap something whose about box and update check read as a dev build. Not given,
 # publish reads the same props Get-ProductVersion just did, and the two agree by construction.
-$publishArgs = @('publish', $app, '-c', 'Release', '-o', $publish, '--nologo', '--verbosity', 'quiet', '-p:DebugType=none')
+$publishArgs = @('publish', $app, '-c', 'Release', '-o', $publish, '--nologo', '--verbosity', 'quiet', '-p:DebugType=portable')
 if ($Version) { $publishArgs += "-p:Version=$version" }
 
 dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+
+# Moved out before either package is made, since both take everything in the publish directory.
+$symbols = Join-Path $artifacts 'symbols'
+if (Test-Path -LiteralPath $symbols) { Remove-Item -LiteralPath $symbols -Recurse -Force }
+New-Item -ItemType Directory -Path $symbols -Force | Out-Null
+Get-ChildItem -LiteralPath $publish -Filter '*.pdb' -File | Move-Item -Destination $symbols
+
+# An empty zip would upload as happily as a full one.
+if (-not (Test-Path -LiteralPath (Join-Path $symbols 'Termyn.pdb'))) {
+    throw 'Publish wrote no symbols for Termyn itself.'
+}
 
 # Before either package is made, so the zip and the installer both carry a signed executable. The
 # zip has no wrapper of its own to sign, so this is the only signature its users ever see.
@@ -183,6 +195,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($publish, $zip)
 Write-Host "  portable  $zip" -ForegroundColor Green
 
+$symbolsZip = Join-Path $artifacts "Termyn-$version-symbols.zip"
+if (Test-Path -LiteralPath $symbolsZip) { Remove-Item -LiteralPath $symbolsZip -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($symbols, $symbolsZip)
+Write-Host "  symbols   $symbolsZip" -ForegroundColor Green
+
 $iscc = Find-InnoSetup
 if (-not $iscc) {
     # Fine on a laptop, where the zip is usually what you were after. Not fine anywhere a release
@@ -192,7 +209,7 @@ if (-not $iscc) {
         throw 'Inno Setup 6 not found and -RequireInstaller was given. Looked in Program Files, Program Files (x86) and LocalAppData.'
     }
 
-    Write-Warning 'Inno Setup 6 not found, so only the portable zip was built.'
+    Write-Warning 'Inno Setup 6 not found, so only the zips were built.'
     Write-Warning 'Install it with:  winget install JRSoftware.InnoSetup'
     return
 }
@@ -226,6 +243,6 @@ if ($SignCommand) { Assert-Signed $setup }
 
 Write-Host "  installer $setup" -ForegroundColor Green
 
-Get-Item $zip, $setup | ForEach-Object {
+Get-Item $zip, $symbolsZip, $setup | ForEach-Object {
     '{0,-40} {1,8:N0} KB' -f $_.Name, ($_.Length / 1KB)
 }
