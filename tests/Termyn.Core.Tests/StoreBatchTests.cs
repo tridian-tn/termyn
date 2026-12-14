@@ -240,6 +240,78 @@ public class StoreBatchTests
     }
 
     [Fact]
+    public async Task A_round_goes_no_further_while_the_store_still_cant_be_read_back()
+    {
+        // What it would send is memory the store doesn't agree with.
+        var store = new FillingStore(Account());
+        var api = new FakeApi { Next = sent => Landing(sent) };
+        var engine = NewEngine(store, api);
+        engine.UpdateItem("a", new JsonObject { ["content"] = "A" });
+        store.CommitsLeft = 0;
+        store.LoadFails = true;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.CommitsLeft = int.MaxValue;
+        engine.UpdateItem("b", new JsonObject { ["content"] = "B" });
+        var since = engine.Outbox.Single(c => ParseId(c) == "b").Uuid;
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("unreadable", thrown.Message);
+        Assert.DoesNotContain(api.LastCommands, c => c.Uuid == since);
+    }
+
+    [Fact]
+    public async Task A_response_on_its_way_is_thrown_away_when_the_store_couldnt_be_read_back()
+    {
+        // It was sent for writes memory has since lost track of, and settling it would save its
+        // sync token over changes the store never got.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        engine.UpdateItem("a", new JsonObject { ["content"] = "A" });
+        var rounds = 0;
+        api.Next = sent =>
+        {
+            if (rounds++ > 0)
+                return Landing(sent);
+
+            // Another round goes while this one's on its way, and the store loses it and can't be
+            // read back.
+            store.CommitsLeft = 0;
+            store.LoadFails = true;
+            Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken)).GetAwaiter().GetResult();
+            store.CommitsLeft = int.MaxValue;
+            return new SyncResponse { SyncToken = "s2", SyncStatus = Landing(sent).SyncStatus };
+        };
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotEqual("s2", engine.SyncToken);
+        Assert.NotEqual("s2", inner.Load().SyncToken);
+    }
+
+    [Fact]
+    public async Task A_task_whose_new_id_the_store_lost_takes_edits_under_its_temporary_one()
+    {
+        // The alias the round left would have sent the edit to an id nothing holds, and it'd be
+        // dropped.
+        var store = new FillingStore(Account());
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
+        api.Next = sent => Named(sent, temp, "e");
+        store.CommitsLeft = 0;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.CommitsLeft = int.MaxValue;
+
+        engine.UpdateItem(temp, new JsonObject { ["content"] = "F" });
+
+        Assert.Equal(temp, engine.Resolve(temp));
+        Assert.Equal("F", engine.Snapshot().Items.Single(i => i.Id == temp).Content);
+    }
+
+    [Fact]
     public async Task A_round_whose_commit_fails_after_a_write_did_passes_on_the_write_failing()
     {
         // The commit most likely fails for the same reason, and its error would hide what happened.
@@ -478,6 +550,8 @@ public class StoreBatchTests
     // ---- Helpers -------------------------------------------------------------------------------
 
     private static List<string> Held(SyncEngine engine) => engine.Snapshot().Items.Select(i => i.Id).Order().ToList();
+
+    private static string? ParseId(OutboxCommand cmd) => JsonNode.Parse(cmd.ArgsJson)?["id"]?.ToString();
 
     private static OutboxCommand Command(string uuid) => new() { Uuid = uuid, Type = "item_update", ArgsJson = "{}" };
 

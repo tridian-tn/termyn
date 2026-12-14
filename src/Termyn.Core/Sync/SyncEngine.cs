@@ -525,6 +525,7 @@ public sealed class SyncEngine
             if (unreadable > 0)
                 _log?.Warn($"{unreadable} of {snapshot.Resources.Count} cached rows couldn't be read and were skipped.");
 
+            ForgetNamesTheStoreLacks();
             ResyncIfResourcesAreMissing();
 
             var unsendable = 0;
@@ -706,7 +707,17 @@ public sealed class SyncEngine
         }
         catch
         {
-            ReadBack();
+            try
+            {
+                ReadBack();
+            }
+            catch (Exception unread)
+            {
+                // The round's own failure is the one worth passing on. The next round reads back
+                // before it sends anything.
+                _log?.Warn("The store couldn't be read back after a round it didn't keep; the next round tries again.", unread);
+            }
+
             throw;
         }
     }
@@ -777,23 +788,21 @@ public sealed class SyncEngine
     /// </para>
     /// <para>
     /// A response still on its way when this happens is thrown away, as it is after a purge,
-    /// since it was sent for writes that aren't the ones queued now. If the store can't be read
-    /// either, the next round tries again before it sends anything.
+    /// since it was sent for writes that aren't the ones queued now. That holds whether or not
+    /// the store can be read, because memory is out of step with it either way.
+    /// </para>
+    /// <para>
+    /// If the store can't be read, this throws and leaves the read-back due. The next round tries
+    /// again before it sends anything, and goes no further if that fails too, since what it would
+    /// send is memory the store doesn't agree with.
     /// </para>
     /// </remarks>
     private void ReadBack()
     {
-        try
-        {
-            Load();
-            _generation++;
-            _readBackDue = false;
-        }
-        catch (Exception unread)
-        {
-            _readBackDue = true;
-            _log?.Warn("The store couldn't be read back after a round it didn't keep; the next round tries again.", unread);
-        }
+        _generation++;
+        _readBackDue = true;
+        Load();
+        _readBackDue = false;
     }
 
     /// <summary>
@@ -4806,6 +4815,33 @@ public sealed class SyncEngine
 
         while (_promotedOrder.Count > MaxPromoted)
             _promoted.Remove(_promotedOrder.Dequeue());
+    }
+
+    /// <summary>
+    /// Forgets what the server named something when the store has it under its temporary id still.
+    /// </summary>
+    /// <remarks>
+    /// That's a rename the store didn't keep, read back after a round it lost. The alias would send
+    /// an edit aimed at the temporary id to a real one that isn't held, and it'd be dropped. Without
+    /// it, the edit goes to the task as the store has it, under the id its queued writes still use.
+    /// </remarks>
+    private void ForgetNamesTheStoreLacks()
+    {
+        var unsaved = _promoted
+            .Where(p => Model.Find(p.Value) is null && Model.Find(p.Key) is not null)
+            .Select(p => p.Key)
+            .ToList();
+
+        if (unsaved.Count == 0)
+            return;
+
+        foreach (var temp in unsaved)
+            _promoted.Remove(temp);
+
+        var kept = _promotedOrder.Where(_promoted.ContainsKey).ToList();
+        _promotedOrder.Clear();
+        foreach (var temp in kept)
+            _promotedOrder.Enqueue(temp);
     }
 
     /// <summary>Puts the ids the server gave what was made here in place of the temporary ones, everywhere they're held.</summary>
