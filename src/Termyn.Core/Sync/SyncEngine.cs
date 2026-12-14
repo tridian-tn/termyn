@@ -668,8 +668,12 @@ public sealed class SyncEngine
     /// </para>
     /// <para>
     /// Still committed when something throws partway. What's been settled by then is in memory
-    /// already, and the store keeps up with it, as it did when each write was committed on its
-    /// own. If the commit fails as well, it's the first failure that's passed on.
+    /// already, so the store is kept up with it. That can't always be done on disk: SQLite rolls
+    /// a transaction back by itself when the disk fills or fails, and then the whole round is
+    /// lost from the store, where a write committed on its own lost only itself. A restart gets
+    /// over it. The writes that landed are sent again under the same uuids, which Todoist takes
+    /// only once, and the old sync token brings back what the server changed. If the commit
+    /// fails, it's logged, and the first failure is the one that's passed on.
     /// </para>
     /// </remarks>
     /// <param name="response">The server's answer</param>
@@ -690,9 +694,10 @@ public sealed class SyncEngine
             {
                 batch.Commit();
             }
-            catch
+            catch (Exception lost)
             {
                 // Most likely the store giving out again, which is what threw in the first place.
+                _log?.Warn($"A round of {sent.Count} settled writes couldn't be saved; a restart sends again the ones that landed.", lost);
             }
 
             throw;

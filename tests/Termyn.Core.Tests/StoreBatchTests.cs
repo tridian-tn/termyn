@@ -81,6 +81,8 @@ public class StoreBatchTests
             engine.UpdateItem(id, new JsonObject { ["content"] = id.ToUpperInvariant() });
         }
 
+        // A task made here too, so the server naming it is saved in the same commit.
+        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
         var refused = engine.Outbox[2].Uuid;
         api.Next = sent => new SyncResponse
         {
@@ -89,6 +91,7 @@ public class StoreBatchTests
                 c => c.Uuid,
                 c => c.Uuid == refused ? new CommandResult(false, "BUSY", "Later", 503) : new CommandResult(true, null, null)),
             Changes = [Json.Change("items", "d", """{"id":"d","content":"D2","project_id":"p1","child_order":4}""")],
+            TempIdMapping = new Dictionary<string, string> { [temp] = "e" },
         };
         var commits = store.Commits;
         var loose = store.LooseWrites;
@@ -102,6 +105,8 @@ public class StoreBatchTests
         Assert.Equal([refused], saved.Outbox.Select(c => c.Uuid));
         Assert.Equal(1, saved.Outbox.Single().Attempts);
         Assert.Equal("s1", saved.SyncToken);
+        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
+        Assert.DoesNotContain(saved.Resources, r => r.Id == temp);
     }
 
     // ---- A store that gives out ----------------------------------------------------------------
