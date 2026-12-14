@@ -265,6 +265,9 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     /// <summary>How many more writes it takes before it fails, counting command deletes as writes.</summary>
     public int WritesLeft { get; set; } = int.MaxValue;
 
+    /// <summary>How many more batches it commits before a commit fails and the batch is lost, as SQLite loses one.</summary>
+    public int CommitsLeft { get; set; } = int.MaxValue;
+
     /// <summary>How many batches have been committed.</summary>
     public int Commits { get; private set; }
 
@@ -340,6 +343,8 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     {
         public void Commit()
         {
+            if (store.CommitsLeft-- <= 0) throw new IOException("commit failed");
+
             batch.Commit();
             store.Commits++;
             Close();

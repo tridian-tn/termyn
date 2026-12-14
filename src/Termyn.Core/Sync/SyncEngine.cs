@@ -662,31 +662,63 @@ public sealed class SyncEngine
     /// <summary>Takes in what the server said of a round: its new ids, its verdicts, and its changes.</summary>
     /// <remarks>
     /// <para>
-    /// Saved in one commit. Left to themselves, the store's writes each make their own, one for
-    /// every write that lands and every one refused, and each waits on the disk. With a hundred
-    /// sent, that was about 95 ms of a 125 ms round, with the gate held.
+    /// Saved in a commit or two rather than one for each write. Left to themselves, the store's
+    /// writes each make their own, one for every write that lands and every one refused, and each
+    /// waits on the disk. With a hundred sent, that was about 95 ms of a 125 ms round, with the gate
+    /// held.
     /// </para>
     /// <para>
-    /// Still committed when something throws partway. What's been settled by then is in memory
-    /// already, so the store is kept up with it. That can't always be done on disk: SQLite rolls
-    /// a transaction back by itself when the disk fills or fails, and then the whole round is
-    /// lost from the store, where a write committed on its own lost only itself. A restart gets
-    /// over it. The writes that landed are sent again under the same uuids, which Todoist takes
-    /// only once, and the old sync token brings back what the server changed. If the commit
-    /// fails, it's logged, and the first failure is the one that's passed on.
+    /// The ids the server gave what was made here are committed first, on their own. If the rest
+    /// of the round is lost, a task made here still has its real id on disk. Nothing else would
+    /// tell it: a create sent again under the same uuid isn't made twice, and nothing says
+    /// Todoist names it again.
+    /// </para>
+    /// <para>
+    /// The rest is still committed when something throws partway, since what's been settled by
+    /// then is in memory already. That can't always be done on disk: SQLite rolls a transaction
+    /// back by itself when the disk fills or fails, and then the whole of it is lost from the store.
+    /// The writes that landed are sent again after a restart, under the same uuids. The sync token
+    /// goes back to where the round began, so the next round asks for what the server changed
+    /// again, and the store gets it then.
     /// </para>
     /// </remarks>
     /// <param name="response">The server's answer</param>
     /// <param name="sent">The writes sent, in the order they went</param>
     private void Settle(SyncResponse response, List<OutboxCommand> sent)
     {
+        if (response.TempIdMapping.Count > 0)
+        {
+            Committed(() => ApplyTempIds(response.TempIdMapping), sent.Count);
+        }
+
+        var token = Model.SyncToken;
+        Committed(
+            () =>
+            {
+                ProcessCommandResults(response.SyncStatus, sent);
+                ApplyServerChanges(response);
+            },
+            sent.Count,
+            lost: () => Model.SyncToken = token);
+    }
+
+    /// <summary>
+    /// Makes a round's store writes in one batch and commits it, even when they throw partway.
+    /// </summary>
+    /// <remarks>
+    /// A commit that fails is logged and passed on, unless the writes threw first: theirs is the
+    /// failure worth passing on, and the commit failing after it most likely has the same cause.
+    /// </remarks>
+    /// <param name="writes">The writes</param>
+    /// <param name="sent">How many writes the round sent, for the log</param>
+    /// <param name="lost">What to put back in memory when the store keeps none of the writes</param>
+    private void Committed(Action writes, int sent, Action? lost = null)
+    {
         using var batch = _store.BeginBatch();
 
         try
         {
-            ApplyTempIds(response.TempIdMapping);
-            ProcessCommandResults(response.SyncStatus, sent);
-            ApplyServerChanges(response);
+            writes();
         }
         catch
         {
@@ -694,16 +726,33 @@ public sealed class SyncEngine
             {
                 batch.Commit();
             }
-            catch (Exception lost)
+            catch (Exception failed)
             {
-                // Most likely the store giving out again, which is what threw in the first place.
-                _log?.Warn($"A round of {sent.Count} settled writes couldn't be saved; a restart sends again the ones that landed.", lost);
+                Lost(sent, failed, lost);
             }
 
             throw;
         }
 
-        batch.Commit();
+        try
+        {
+            batch.Commit();
+        }
+        catch (Exception failed)
+        {
+            Lost(sent, failed, lost);
+            throw;
+        }
+    }
+
+    /// <summary>Logs a round's writes the store couldn't keep, and puts back what depended on them.</summary>
+    /// <param name="sent">How many writes the round sent</param>
+    /// <param name="error">Why the commit failed</param>
+    /// <param name="undo">What to put back in memory, if anything</param>
+    private void Lost(int sent, Exception error, Action? undo)
+    {
+        _log?.Warn($"A round of {sent} settled writes couldn't be saved; a restart sends again the ones that landed.", error);
+        undo?.Invoke();
     }
 
     /// <summary>

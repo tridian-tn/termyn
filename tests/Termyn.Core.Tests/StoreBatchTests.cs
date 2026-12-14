@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Termyn.Core.Api;
+using Termyn.Core.Logging;
 using Termyn.Core.Sync;
 using Termyn.TestSupport;
 using static Termyn.TestSupport.Flushing;
@@ -67,7 +68,7 @@ public class StoreBatchTests
     }
 
     [Fact]
-    public async Task A_round_of_sending_is_saved_in_one_commit()
+    public async Task A_round_of_sending_is_saved_in_one_commit_and_its_new_ids_in_another()
     {
         // Every write that landed was deleted from the queue in a commit of its own, and every one
         // refused was saved in another. On disk that was most of what a round cost, with the
@@ -81,7 +82,7 @@ public class StoreBatchTests
             engine.UpdateItem(id, new JsonObject { ["content"] = id.ToUpperInvariant() });
         }
 
-        // A task made here too, so the server naming it is saved in the same commit.
+        // A task made here too. The server naming it is committed on its own, ahead of the rest.
         var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
         var refused = engine.Outbox[2].Uuid;
         api.Next = sent => new SyncResponse
@@ -98,7 +99,7 @@ public class StoreBatchTests
 
         await engine.SyncAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(commits + 1, store.Commits);
+        Assert.Equal(commits + 2, store.Commits);
         Assert.Equal(loose, store.LooseWrites);
 
         var saved = inner.Load();
@@ -136,6 +137,74 @@ public class StoreBatchTests
         await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal([second], inner.Load().Outbox.Select(c => c.Uuid));
+    }
+
+    [Fact]
+    public async Task A_round_the_store_loses_is_asked_for_again_next_round()
+    {
+        // The server's changes went into memory with the token moved past them. Had the next round
+        // been saved with a newer token, they'd never have reached the store at all.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var log = new RecordingLog();
+        var api = new FakeApi { Response = Landing([], Json.Change("items", "d", """{"id":"d","content":"D2","project_id":"p1","child_order":4}""")) };
+        var engine = NewEngine(store, api, log);
+        var before = engine.SyncToken;
+        store.CommitsLeft = 0;
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("commit failed", thrown.Message);
+        Assert.Equal(before, engine.SyncToken);
+        Assert.Equal(before, inner.Load().SyncToken);
+        Assert.Contains("couldn't be saved", log.All);
+    }
+
+    [Fact]
+    public async Task A_round_whose_commit_fails_after_a_write_did_passes_on_the_write_failing()
+    {
+        // The commit most likely fails for the same reason, and its error would hide what happened.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var log = new RecordingLog();
+        var api = new FakeApi { Next = sent => Landing(sent) };
+        var engine = NewEngine(store, api, log);
+        engine.UpdateItem("a", new JsonObject { ["content"] = "A" });
+        engine.UpdateItem("b", new JsonObject { ["content"] = "B" });
+        var before = engine.SyncToken;
+        store.WritesLeft = 1;
+        store.CommitsLeft = 0;
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("disk full", thrown.Message);
+        Assert.Equal(before, engine.SyncToken);
+        Assert.Contains("couldn't be saved", log.All);
+    }
+
+    [Fact]
+    public async Task A_task_made_here_keeps_its_real_id_on_disk_when_the_rest_of_its_round_is_lost()
+    {
+        // Sent again after a restart, the create isn't made twice, and nothing says the server names
+        // it a second time. Left under its temporary id, it would sit beside the server's copy.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
+        api.Next = sent => new SyncResponse
+        {
+            SyncToken = "s1",
+            SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)),
+            TempIdMapping = new Dictionary<string, string> { [temp] = "e" },
+        };
+        store.CommitsLeft = 1;
+
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        var saved = inner.Load();
+        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
+        Assert.DoesNotContain(saved.Resources, r => r.Id == temp);
     }
 
     [Fact]
@@ -371,6 +440,17 @@ public class StoreBatchTests
         }
     }
 
+    /// <summary>The server taking every write sent, with a new sync token and any changes of its own.</summary>
+    /// <param name="sent">The writes sent</param>
+    /// <param name="changes">What the server changed</param>
+    /// <returns>The server's answer</returns>
+    private static SyncResponse Landing(IReadOnlyList<Command> sent, params ResourceChange[] changes) => new()
+    {
+        SyncToken = "s1",
+        SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)),
+        Changes = changes,
+    };
+
     /// <summary>A project and four tasks in it.</summary>
     private static InMemorySnapshotStore Account()
     {
@@ -386,9 +466,9 @@ public class StoreBatchTests
         return store;
     }
 
-    private static SyncEngine NewEngine(ISnapshotStore store, FakeApi? api = null)
+    private static SyncEngine NewEngine(ISnapshotStore store, FakeApi? api = null, ILog? log = null)
     {
-        var engine = new SyncEngine(api ?? new FakeApi(), store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+        var engine = new SyncEngine(api ?? new FakeApi(), store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today), log: log);
         engine.Load();
         return engine;
     }
