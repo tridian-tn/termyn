@@ -265,6 +265,9 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     /// <summary>How many more writes it takes before it fails, counting command deletes as writes.</summary>
     public int WritesLeft { get; set; } = int.MaxValue;
 
+    /// <summary>Whether saving what a sync brought fails, as it would on a full disk.</summary>
+    public bool SyncSaveFails { get; set; }
+
     /// <summary>How many more batches it commits before a commit fails and the batch is lost, as SQLite loses one.</summary>
     public int CommitsLeft { get; set; } = int.MaxValue;
 
@@ -284,6 +287,8 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     public void SaveSync(IReadOnlyList<StoredResource> upserts, IReadOnlyList<ResourceKey> deletes, string syncToken, IReadOnlyList<ResourceKey>? deferredDeletes = null)
     {
         Note();
+        if (SyncSaveFails) throw new IOException("disk full");
+
         inner.SaveSync(upserts, deletes, syncToken, deferredDeletes);
     }
 

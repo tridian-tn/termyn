@@ -161,6 +161,52 @@ public class StoreBatchTests
     }
 
     [Fact]
+    public async Task A_round_whose_changes_the_store_refuses_is_asked_for_again_next_round()
+    {
+        // The token had moved on in memory before the store refused it, and the commit of what had
+        // gone before still went through. A later round would have saved a newer one past them.
+        var store = new FillingStore(Account());
+        var api = new FakeApi { Response = Landing([], Json.Change("items", "d", """{"id":"d","content":"D2","project_id":"p1","child_order":4}""")) };
+        var engine = NewEngine(store, api);
+        var before = engine.SyncToken;
+        store.SyncSaveFails = true;
+
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(before, engine.SyncToken);
+    }
+
+    [Fact]
+    public async Task New_ids_a_lost_commit_took_are_saved_with_the_next_round()
+    {
+        // Memory went on with the real id while the store kept the temporary one. The create sent
+        // again isn't named a second time, so after a restart the task was under a name the server
+        // never sends again.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
+        api.Next = sent => new SyncResponse
+        {
+            SyncToken = "s1",
+            SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)),
+            TempIdMapping = new Dictionary<string, string> { [temp] = "e" },
+        };
+        store.CommitsLeft = 0;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.CommitsLeft = int.MaxValue;
+        api.Next = sent => Landing(sent);
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        var saved = inner.Load();
+        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
+        Assert.DoesNotContain(saved.Resources, r => r.Id == temp);
+        Assert.Empty(saved.Outbox);
+    }
+
+    [Fact]
     public async Task A_round_whose_commit_fails_after_a_write_did_passes_on_the_write_failing()
     {
         // The commit most likely fails for the same reason, and its error would hide what happened.

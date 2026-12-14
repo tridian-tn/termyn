@@ -668,27 +668,37 @@ public sealed class SyncEngine
     /// held.
     /// </para>
     /// <para>
-    /// The ids the server gave what was made here are committed first, on their own. If the rest
-    /// of the round is lost, a task made here still has its real id on disk. Nothing else would
-    /// tell it: a create sent again under the same uuid isn't made twice, and nothing says
-    /// Todoist names it again.
+    /// The ids the server gave what was made here are committed first, on their own, so a task
+    /// made here has its real id on disk even if the rest of the round is lost. Nothing else would
+    /// tell it: a create sent again under the same uuid isn't made twice, and nothing says Todoist
+    /// names it again. If that commit fails too, what it wrote is kept in
+    /// <see cref="_unsavedNames"/> and saved again ahead of the next round's.
     /// </para>
     /// <para>
     /// The rest is still committed when something throws partway, since what's been settled by
     /// then is in memory already. That can't always be done on disk: SQLite rolls a transaction
     /// back by itself when the disk fills or fails, and then the whole of it is lost from the store.
-    /// The writes that landed are sent again after a restart, under the same uuids. The sync token
-    /// goes back to where the round began, so the next round asks for what the server changed
-    /// again, and the store gets it then.
+    /// The writes that landed are sent again after a restart, under the same uuids. Whatever went
+    /// wrong, the sync token goes back to where the round began, so the next round asks for what
+    /// the server changed again and the store gets it then.
     /// </para>
     /// </remarks>
     /// <param name="response">The server's answer</param>
     /// <param name="sent">The writes sent, in the order they went</param>
     private void Settle(SyncResponse response, List<OutboxCommand> sent)
     {
-        if (response.TempIdMapping.Count > 0)
+        if (response.TempIdMapping.Count > 0 || _unsavedNames is not null)
         {
-            Committed(() => ApplyTempIds(response.TempIdMapping), sent.Count);
+            var names = _unsavedNames ?? new UnsavedNames();
+            Committed(
+                () =>
+                {
+                    SaveAgain(names);
+                    ApplyTempIds(response.TempIdMapping, names);
+                },
+                sent.Count,
+                failed: () => _unsavedNames = names);
+            _unsavedNames = null;
         }
 
         var token = Model.SyncToken;
@@ -699,7 +709,7 @@ public sealed class SyncEngine
                 ApplyServerChanges(response);
             },
             sent.Count,
-            lost: () => Model.SyncToken = token);
+            failed: () => Model.SyncToken = token);
     }
 
     /// <summary>
@@ -711,8 +721,8 @@ public sealed class SyncEngine
     /// </remarks>
     /// <param name="writes">The writes</param>
     /// <param name="sent">How many writes the round sent, for the log</param>
-    /// <param name="lost">What to put back in memory when the store keeps none of the writes</param>
-    private void Committed(Action writes, int sent, Action? lost = null)
+    /// <param name="failed">What to put back in memory when the writes or the commit fail</param>
+    private void Committed(Action writes, int sent, Action failed)
     {
         using var batch = _store.BeginBatch();
 
@@ -726,11 +736,13 @@ public sealed class SyncEngine
             {
                 batch.Commit();
             }
-            catch (Exception failed)
+            catch (Exception lost)
             {
-                Lost(sent, failed, lost);
+                // Most likely the store giving out again, which is what threw in the first place.
+                LostRound(sent, lost);
             }
 
+            failed();
             throw;
         }
 
@@ -738,21 +750,69 @@ public sealed class SyncEngine
         {
             batch.Commit();
         }
-        catch (Exception failed)
+        catch (Exception lost)
         {
-            Lost(sent, failed, lost);
+            LostRound(sent, lost);
+            failed();
             throw;
         }
     }
 
-    /// <summary>Logs a round's writes the store couldn't keep, and puts back what depended on them.</summary>
+    /// <summary>Logs a round's writes the store couldn't keep.</summary>
     /// <param name="sent">How many writes the round sent</param>
     /// <param name="error">Why the commit failed</param>
-    /// <param name="undo">What to put back in memory, if anything</param>
-    private void Lost(int sent, Exception error, Action? undo)
+    private void LostRound(int sent, Exception error)
+        => _log?.Warn($"A round of {sent} settled writes couldn't be saved; a restart sends again the ones that landed.", error);
+
+    /// <summary>
+    /// What <see cref="ApplyTempIds"/> wrote to the store in a batch that failed, to be saved
+    /// again with the next round's, or null when it's all saved.
+    /// </summary>
+    /// <remarks>
+    /// Without it, memory would go on with the real ids while the store kept the temporary ones,
+    /// and the next round would save a newer token over them. After a restart the task would be
+    /// under a name the server never sends again.
+    /// </remarks>
+    private UnsavedNames? _unsavedNames;
+
+    /// <summary>What naming things after the server wrote to the store, saved again from memory if it was lost.</summary>
+    private sealed class UnsavedNames
     {
-        _log?.Warn($"A round of {sent} settled writes couldn't be saved; a restart sends again the ones that landed.", error);
-        undo?.Invoke();
+        /// <summary>Each resource moved from its temporary id to its real one.</summary>
+        public List<(string Type, string Temp, string Real)> Moved { get; } = [];
+
+        /// <summary>Each resource rewritten to name a real id in place of a temporary one.</summary>
+        public HashSet<ResourceKey> Rewritten { get; } = [];
+
+        /// <summary>Each queued write rewritten the same way.</summary>
+        public HashSet<OutboxCommand> Commands { get; } = new(ReferenceEqualityComparer.Instance);
+    }
+
+    /// <summary>Saves again what a failed batch of new ids wrote, from memory as it stands now.</summary>
+    /// <remarks>
+    /// Safe to do twice. A move finds nothing under the temporary id once it's been made, and the
+    /// rest are written over with what memory holds. A resource memory no longer has is taken out.
+    /// </remarks>
+    /// <param name="names">What the failed batch wrote</param>
+    private void SaveAgain(UnsavedNames names)
+    {
+        foreach (var (type, temp, real) in names.Moved)
+        {
+            _store.RenameResource(type, temp, real);
+
+            if (Model.Get(type, real) is { } held) _store.PutResource(type, real, held.ToJsonString());
+            else _store.DeleteResource(type, real);
+        }
+
+        foreach (var key in names.Rewritten)
+        {
+            if (Model.Get(key.Type, key.Id) is { } held) _store.PutResource(key.Type, key.Id, held.ToJsonString());
+        }
+
+        foreach (var cmd in names.Commands)
+        {
+            _store.UpdateCommand(cmd);
+        }
     }
 
     /// <summary>
@@ -4767,7 +4827,10 @@ public sealed class SyncEngine
             _promoted.Remove(_promotedOrder.Dequeue());
     }
 
-    private void ApplyTempIds(IReadOnlyDictionary<string, string> mapping)
+    /// <summary>Puts the ids the server gave what was made here in place of the temporary ones, everywhere they're held.</summary>
+    /// <param name="mapping">Each temporary id, against the real one</param>
+    /// <param name="names">Where to note what's written to the store, in case its batch is lost</param>
+    private void ApplyTempIds(IReadOnlyDictionary<string, string> mapping, UnsavedNames names)
     {
         foreach (var (temp, real) in mapping)
         {
@@ -4777,6 +4840,7 @@ public sealed class SyncEngine
             {
                 Model.Rename(found.Type, temp, real);
                 _store.RenameResource(found.Type, temp, real);
+                names.Moved.Add((found.Type, temp, real));
 
                 // The store moves the row but keeps the JSON as it was written, which still has
                 // the old id in it. The server's copy usually lands over it in the same round, but
@@ -4787,7 +4851,10 @@ public sealed class SyncEngine
             }
 
             foreach (var (type, id, obj) in Model.RewriteReferences(temp, real).ToList())
+            {
                 _store.PutResource(type, id, obj.ToJsonString());
+                names.Rewritten.Add(new ResourceKey(type, id));
+            }
 
             foreach (var cmd in _outbox)
             {
@@ -4835,7 +4902,10 @@ public sealed class SyncEngine
                 }
 
                 if (changed)
+                {
                     _store.UpdateCommand(cmd);
+                    names.Commands.Add(cmd);
+                }
             }
 
             // Undo records hold the id as it was at write time; without this an undo after the
