@@ -510,7 +510,6 @@ public sealed class SyncEngine
             _undoBatch.Clear();
             _redoStack.Clear();
             _completed.Clear();
-            _unsavedNames = null;
 
             var unreadable = 0;
             foreach (var r in snapshot.Resources)
@@ -609,6 +608,9 @@ public sealed class SyncEngine
         lock (_gate)
         {
             token = TokenOrThrow();
+
+            if (_readBackDue) ReadBack();
+
             syncToken = Model.SyncToken;
             generation = _generation;
             pending = Due().Take(MaxCommandsPerSync).ToList();
@@ -672,48 +674,41 @@ public sealed class SyncEngine
     /// The ids the server gave what was made here are committed first, on their own, so a task
     /// made here has its real id on disk even if the rest of the round is lost. Nothing else would
     /// tell it: a create sent again under the same uuid isn't made twice, and nothing says Todoist
-    /// names it again. If that commit fails too, what it wrote is kept in
-    /// <see cref="_unsavedNames"/> and saved again ahead of the next round's.
+    /// names it again.
     /// </para>
     /// <para>
     /// The rest is still committed when something throws partway, since what's been settled by
     /// then is in memory already. That can't always be done on disk: SQLite rolls a transaction
     /// back by itself when the disk fills or fails, and then the whole of it is lost from the store.
-    /// The writes that landed are sent again after a restart, under the same uuids. Whatever went
-    /// wrong, the sync token goes back to where the round began, so the next round asks for what
-    /// the server changed again and the store gets it then.
+    /// So whatever goes wrong, memory is read back from the store afterwards, as a restart would
+    /// read it. The writes that hadn't been saved as settled are queued again, under the same uuids,
+    /// and the sync token the store kept brings back what the server changed.
     /// </para>
     /// </remarks>
     /// <param name="response">The server's answer</param>
     /// <param name="sent">The writes sent, in the order they went</param>
     private void Settle(SyncResponse response, List<OutboxCommand> sent)
     {
-        if (response.TempIdMapping.Count > 0 || _unsavedNames is not null)
+        try
         {
-            // This round's first, so the names it brings are taken in and noted even if saving the
-            // earlier ones again is what fails.
-            var earlier = _unsavedNames;
-            var names = new UnsavedNames();
+            if (response.TempIdMapping.Count > 0)
+            {
+                Committed(() => ApplyTempIds(response.TempIdMapping), sent.Count);
+            }
+
             Committed(
                 () =>
                 {
-                    ApplyTempIds(response.TempIdMapping, names);
-                    if (earlier is not null) SaveAgain(earlier);
+                    ProcessCommandResults(response.SyncStatus, sent);
+                    ApplyServerChanges(response);
                 },
-                sent.Count,
-                failed: () => _unsavedNames = earlier?.Adding(names) ?? names);
-            _unsavedNames = null;
+                sent.Count);
         }
-
-        var token = Model.SyncToken;
-        Committed(
-            () =>
-            {
-                ProcessCommandResults(response.SyncStatus, sent);
-                ApplyServerChanges(response);
-            },
-            sent.Count,
-            failed: () => Model.SyncToken = token);
+        catch
+        {
+            ReadBack();
+            throw;
+        }
     }
 
     /// <summary>
@@ -725,8 +720,7 @@ public sealed class SyncEngine
     /// </remarks>
     /// <param name="writes">The writes</param>
     /// <param name="sent">How many writes the round sent, for the log</param>
-    /// <param name="failed">What to put back in memory when the writes or the commit fail</param>
-    private void Committed(Action writes, int sent, Action failed)
+    private void Committed(Action writes, int sent)
     {
         using var batch = _store.BeginBatch();
 
@@ -746,7 +740,6 @@ public sealed class SyncEngine
                 LostRound(sent, lost);
             }
 
-            failed();
             throw;
         }
 
@@ -757,7 +750,6 @@ public sealed class SyncEngine
         catch (Exception lost)
         {
             LostRound(sent, lost);
-            failed();
             throw;
         }
     }
@@ -769,64 +761,38 @@ public sealed class SyncEngine
         => _log?.Warn($"A round of {sent} settled writes couldn't be saved; a restart sends again the ones that landed.", error);
 
     /// <summary>
-    /// What <see cref="ApplyTempIds"/> wrote to the store in a batch that failed, to be saved
-    /// again with the next round's, or null when it's all saved.
+    /// Whether memory has still to be read back from the store after a round that went wrong,
+    /// because reading it straight after failed as well.
     /// </summary>
+    private bool _readBackDue;
+
+    /// <summary>Reads memory back from the store after a round that went wrong, as a restart would.</summary>
     /// <remarks>
-    /// Without it, memory would go on with the real ids while the store kept the temporary ones,
-    /// and the next round would save a newer token over them. After a restart the task would be
-    /// under a name the server never sends again.
+    /// <para>
+    /// Memory and the store can disagree in more ways than are worth putting right one at a time:
+    /// a task named in memory but not on disk, a sync token moved past changes the store never
+    /// got, a deletion made in memory that the store still has. Reading back settles all of them,
+    /// and the round is then asked for again from where the store has it. Undo and redo start
+    /// over, apart from what's still queued, which <see cref="Load"/> remembers again.
+    /// </para>
+    /// <para>
+    /// A response still on its way when this happens is thrown away, as it is after a purge,
+    /// since it was sent for writes that aren't the ones queued now. If the store can't be read
+    /// either, the next round tries again before it sends anything.
+    /// </para>
     /// </remarks>
-    private UnsavedNames? _unsavedNames;
-
-    /// <summary>What naming things after the server wrote to the store, saved again from memory if it was lost.</summary>
-    private sealed class UnsavedNames
+    private void ReadBack()
     {
-        /// <summary>Each resource moved from its temporary id to its real one.</summary>
-        public List<(string Type, string Temp, string Real)> Moved { get; } = [];
-
-        /// <summary>Each resource rewritten to name a real id in place of a temporary one.</summary>
-        public HashSet<ResourceKey> Rewritten { get; } = [];
-
-        /// <summary>Each queued write rewritten the same way.</summary>
-        public HashSet<OutboxCommand> Commands { get; } = new(ReferenceEqualityComparer.Instance);
-
-        /// <summary>Takes in what another batch wrote, so both are saved again together.</summary>
-        /// <param name="other">What the other batch wrote</param>
-        /// <returns>This, holding both</returns>
-        public UnsavedNames Adding(UnsavedNames other)
+        try
         {
-            Moved.AddRange(other.Moved);
-            Rewritten.UnionWith(other.Rewritten);
-            Commands.UnionWith(other.Commands);
-            return this;
+            Load();
+            _generation++;
+            _readBackDue = false;
         }
-    }
-
-    /// <summary>Saves again what a failed batch of new ids wrote, from memory as it stands now.</summary>
-    /// <remarks>
-    /// Safe to do twice. A move finds nothing under the temporary id once it's been made, and the
-    /// rest are written over with what memory holds. A resource memory no longer has is taken out.
-    /// </remarks>
-    /// <param name="names">What the failed batch wrote</param>
-    private void SaveAgain(UnsavedNames names)
-    {
-        foreach (var (type, temp, real) in names.Moved)
+        catch (Exception unread)
         {
-            _store.RenameResource(type, temp, real);
-
-            if (Model.Get(type, real) is { } held) _store.PutResource(type, real, held.ToJsonString());
-            else _store.DeleteResource(type, real);
-        }
-
-        foreach (var key in names.Rewritten)
-        {
-            if (Model.Get(key.Type, key.Id) is { } held) _store.PutResource(key.Type, key.Id, held.ToJsonString());
-        }
-
-        foreach (var cmd in names.Commands)
-        {
-            _store.UpdateCommand(cmd);
+            _readBackDue = true;
+            _log?.Warn("The store couldn't be read back after a round it didn't keep; the next round tries again.", unread);
         }
     }
 
@@ -4844,8 +4810,7 @@ public sealed class SyncEngine
 
     /// <summary>Puts the ids the server gave what was made here in place of the temporary ones, everywhere they're held.</summary>
     /// <param name="mapping">Each temporary id, against the real one</param>
-    /// <param name="names">Where to note what's written to the store, in case its batch is lost</param>
-    private void ApplyTempIds(IReadOnlyDictionary<string, string> mapping, UnsavedNames names)
+    private void ApplyTempIds(IReadOnlyDictionary<string, string> mapping)
     {
         foreach (var (temp, real) in mapping)
         {
@@ -4854,7 +4819,6 @@ public sealed class SyncEngine
             if (Model.Find(temp) is { } found)
             {
                 Model.Rename(found.Type, temp, real);
-                names.Moved.Add((found.Type, temp, real));
                 _store.RenameResource(found.Type, temp, real);
 
                 // The store moves the row but keeps the JSON as it was written, which still has
@@ -4866,10 +4830,7 @@ public sealed class SyncEngine
             }
 
             foreach (var (type, id, obj) in Model.RewriteReferences(temp, real).ToList())
-            {
-                names.Rewritten.Add(new ResourceKey(type, id));
                 _store.PutResource(type, id, obj.ToJsonString());
-            }
 
             foreach (var cmd in _outbox)
             {
@@ -4917,10 +4878,7 @@ public sealed class SyncEngine
                 }
 
                 if (changed)
-                {
-                    names.Commands.Add(cmd);
                     _store.UpdateCommand(cmd);
-                }
             }
 
             // Undo records hold the id as it was at write time; without this an undo after the
@@ -5779,7 +5737,6 @@ public sealed class SyncEngine
         _undoBatch.Clear();
         _redoStack.Clear();
         _completed.Clear();
-        _unsavedNames = null;
         _store.Purge();
 
         // A prior account's files must not linger any more than its tasks do.

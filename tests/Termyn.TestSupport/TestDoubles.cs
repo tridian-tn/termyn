@@ -265,8 +265,8 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     /// <summary>How many more writes it takes before it fails, counting command deletes as writes.</summary>
     public int WritesLeft { get; set; } = int.MaxValue;
 
-    /// <summary>The id whose resource fails to move to a new one, as it would on a full disk, or null.</summary>
-    public string? RenameFails { get; set; }
+    /// <summary>Whether reading the store fails, as it would from a disk that's given out.</summary>
+    public bool LoadFails { get; set; }
 
     /// <summary>Whether saving what a sync brought fails, as it would on a full disk.</summary>
     public bool SyncSaveFails { get; set; }
@@ -283,7 +283,7 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     /// <summary>The batch open now, or null when there's none.</summary>
     private Counted? _open;
 
-    public StoredSnapshot Load() => inner.Load();
+    public StoredSnapshot Load() => LoadFails ? throw new IOException("unreadable") : inner.Load();
     public void Purge() => inner.Purge();
     public void Dispose() => inner.Dispose();
 
@@ -310,8 +310,6 @@ public sealed class FillingStore(InMemorySnapshotStore inner) : ISnapshotStore
     public void RenameResource(string type, string oldId, string newId)
     {
         Note();
-        if (oldId == RenameFails) throw new IOException("disk full");
-
         inner.RenameResource(type, oldId, newId);
     }
 

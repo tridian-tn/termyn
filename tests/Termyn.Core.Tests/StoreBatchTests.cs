@@ -177,111 +177,66 @@ public class StoreBatchTests
     }
 
     [Fact]
-    public async Task New_ids_a_lost_commit_took_are_saved_with_the_next_round()
+    public async Task A_deletion_the_store_refuses_is_taken_again_next_round()
     {
-        // Memory went on with the real id while the store kept the temporary one. The create sent
-        // again isn't named a second time, so after a restart the task was under a name the server
-        // never sends again.
+        // Gone from memory but not from the store, the task wasn't taken out when the deletion came
+        // again, since memory had nothing left to take. After a restart it was back.
         var inner = Account();
         var store = new FillingStore(inner);
-        var api = new FakeApi();
+        var api = new FakeApi { Response = Landing([], new ResourceChange("items", "d", true, Json.Object("""{"id":"d"}"""))) };
         var engine = NewEngine(store, api);
-        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
-        api.Next = sent => new SyncResponse
-        {
-            SyncToken = "s1",
-            SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)),
-            TempIdMapping = new Dictionary<string, string> { [temp] = "e" },
-        };
-        store.CommitsLeft = 0;
+        store.SyncSaveFails = true;
         await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
-        store.CommitsLeft = int.MaxValue;
-        api.Next = sent => Landing(sent);
+        Assert.Contains("d", Held(engine));
+        store.SyncSaveFails = false;
 
         await engine.SyncAsync(TestContext.Current.CancellationToken);
 
-        var saved = inner.Load();
-        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
-        Assert.DoesNotContain(saved.Resources, r => r.Id == temp);
-        Assert.Empty(saved.Outbox);
+        Assert.DoesNotContain("d", Held(engine));
+        Assert.DoesNotContain(inner.Load().Resources, r => r.Type == "items" && r.Id == "d");
     }
 
     [Fact]
-    public async Task New_ids_are_noted_when_moving_them_in_the_store_throws()
+    public async Task A_round_the_store_loses_is_read_back_as_the_store_has_it()
     {
-        // Noted only once the store had taken the move, a move it threw on was never saved again,
-        // though memory had already made it.
-        var inner = Account();
-        var store = new FillingStore(inner);
-        var api = new FakeApi();
-        var engine = NewEngine(store, api);
-        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
-        api.Next = sent => Named(sent, temp, "e");
-        store.RenameFails = temp;
-        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
-        store.RenameFails = null;
-        api.Next = sent => Landing(sent);
-
-        await engine.SyncAsync(TestContext.Current.CancellationToken);
-
-        var saved = inner.Load();
-        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
-        Assert.DoesNotContain(saved.Resources, r => r.Id == temp);
-    }
-
-    [Fact]
-    public async Task New_ids_a_round_brings_are_kept_when_saving_earlier_ones_again_fails()
-    {
-        // Saving the earlier ones again came first. When that threw, this round's were never taken
-        // in, and the create sent again isn't named a second time.
-        var inner = Account();
-        var store = new FillingStore(inner);
-        var api = new FakeApi();
-        var engine = NewEngine(store, api);
-        var first = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
-        api.Next = sent => Named(sent, first, "e");
-        store.CommitsLeft = 0;
-        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
-        store.CommitsLeft = int.MaxValue;
-
-        var second = engine.AddItem(new JsonObject { ["content"] = "F", ["project_id"] = "p1" });
-        api.Next = sent => Named(sent, second, "f");
-        store.RenameFails = first;
-        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
-        store.RenameFails = null;
-        api.Next = sent => Landing(sent);
-
-        await engine.SyncAsync(TestContext.Current.CancellationToken);
-
-        var saved = inner.Load();
-        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
-        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "f");
-        Assert.DoesNotContain(saved.Resources, r => r.Id == first || r.Id == second);
-        Assert.Empty(saved.Outbox);
-    }
-
-    [Fact]
-    public async Task New_ids_a_lost_commit_took_are_forgotten_on_signing_out()
-    {
-        // Kept, they'd be saved again into whichever account came next, over its queued writes.
+        // Memory went on with the real id while the store kept the temporary one, and the next
+        // round would have saved a newer token over it. Read back, the two agree, and the create
+        // is queued again as it would be after a restart.
         var store = new FillingStore(Account());
         var api = new FakeApi();
-        var secrets = new FakeSecrets { Stored = "tok" };
-        var engine = NewEngine(store, api, secrets: secrets);
+        var engine = NewEngine(store, api);
         var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
         api.Next = sent => Named(sent, temp, "e");
         store.CommitsLeft = 0;
-        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
-        store.CommitsLeft = int.MaxValue;
 
-        engine.SignOut();
-        secrets.Stored = "tok";
-        api.Next = sent => Landing(sent);
-        var commits = store.Commits;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+
+        Assert.Contains(engine.Snapshot().Items, i => i.Id == temp);
+        Assert.DoesNotContain(engine.Snapshot().Items, i => i.Id == "e");
+        Assert.Equal(["item_add"], engine.Outbox.Select(c => c.Type));
+    }
+
+    [Fact]
+    public async Task A_store_that_couldnt_be_read_back_is_read_before_the_next_round_goes()
+    {
+        // Left as it was, memory had dropped a write that landed in a round the store didn't keep,
+        // so it would never be sent again until a restart.
+        var store = new FillingStore(Account());
+        var log = new RecordingLog();
+        var api = new FakeApi { Next = sent => Landing(sent) };
+        var engine = NewEngine(store, api, log);
+        engine.UpdateItem("a", new JsonObject { ["content"] = "A" });
+        var landed = engine.Outbox[0].Uuid;
+        store.CommitsLeft = 0;
+        store.LoadFails = true;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("couldn't be read back", log.All);
+        store.CommitsLeft = int.MaxValue;
+        store.LoadFails = false;
+
         await engine.SyncAsync(TestContext.Current.CancellationToken);
 
-        // The round's own commit, and none for saving anything again.
-        Assert.Equal(commits + 1, store.Commits);
+        Assert.Contains(api.LastCommands, c => c.Uuid == landed);
     }
 
     [Fact]
@@ -602,9 +557,9 @@ public class StoreBatchTests
         return store;
     }
 
-    private static SyncEngine NewEngine(ISnapshotStore store, FakeApi? api = null, ILog? log = null, FakeSecrets? secrets = null)
+    private static SyncEngine NewEngine(ISnapshotStore store, FakeApi? api = null, ILog? log = null)
     {
-        var engine = new SyncEngine(api ?? new FakeApi(), store, secrets ?? new FakeSecrets { Stored = "tok" }, new FixedClock(Today), log: log);
+        var engine = new SyncEngine(api ?? new FakeApi(), store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today), log: log);
         engine.Load();
         return engine;
     }
