@@ -510,6 +510,7 @@ public sealed class SyncEngine
             _undoBatch.Clear();
             _redoStack.Clear();
             _completed.Clear();
+            _unsavedNames = null;
 
             var unreadable = 0;
             foreach (var r in snapshot.Resources)
@@ -689,15 +690,18 @@ public sealed class SyncEngine
     {
         if (response.TempIdMapping.Count > 0 || _unsavedNames is not null)
         {
-            var names = _unsavedNames ?? new UnsavedNames();
+            // This round's first, so the names it brings are taken in and noted even if saving the
+            // earlier ones again is what fails.
+            var earlier = _unsavedNames;
+            var names = new UnsavedNames();
             Committed(
                 () =>
                 {
-                    SaveAgain(names);
                     ApplyTempIds(response.TempIdMapping, names);
+                    if (earlier is not null) SaveAgain(earlier);
                 },
                 sent.Count,
-                failed: () => _unsavedNames = names);
+                failed: () => _unsavedNames = earlier?.Adding(names) ?? names);
             _unsavedNames = null;
         }
 
@@ -786,6 +790,17 @@ public sealed class SyncEngine
 
         /// <summary>Each queued write rewritten the same way.</summary>
         public HashSet<OutboxCommand> Commands { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Takes in what another batch wrote, so both are saved again together.</summary>
+        /// <param name="other">What the other batch wrote</param>
+        /// <returns>This, holding both</returns>
+        public UnsavedNames Adding(UnsavedNames other)
+        {
+            Moved.AddRange(other.Moved);
+            Rewritten.UnionWith(other.Rewritten);
+            Commands.UnionWith(other.Commands);
+            return this;
+        }
     }
 
     /// <summary>Saves again what a failed batch of new ids wrote, from memory as it stands now.</summary>
@@ -4839,8 +4854,8 @@ public sealed class SyncEngine
             if (Model.Find(temp) is { } found)
             {
                 Model.Rename(found.Type, temp, real);
-                _store.RenameResource(found.Type, temp, real);
                 names.Moved.Add((found.Type, temp, real));
+                _store.RenameResource(found.Type, temp, real);
 
                 // The store moves the row but keeps the JSON as it was written, which still has
                 // the old id in it. The server's copy usually lands over it in the same round, but
@@ -4852,8 +4867,8 @@ public sealed class SyncEngine
 
             foreach (var (type, id, obj) in Model.RewriteReferences(temp, real).ToList())
             {
-                _store.PutResource(type, id, obj.ToJsonString());
                 names.Rewritten.Add(new ResourceKey(type, id));
+                _store.PutResource(type, id, obj.ToJsonString());
             }
 
             foreach (var cmd in _outbox)
@@ -4903,8 +4918,8 @@ public sealed class SyncEngine
 
                 if (changed)
                 {
-                    _store.UpdateCommand(cmd);
                     names.Commands.Add(cmd);
+                    _store.UpdateCommand(cmd);
                 }
             }
 
@@ -5764,6 +5779,7 @@ public sealed class SyncEngine
         _undoBatch.Clear();
         _redoStack.Clear();
         _completed.Clear();
+        _unsavedNames = null;
         _store.Purge();
 
         // A prior account's files must not linger any more than its tasks do.

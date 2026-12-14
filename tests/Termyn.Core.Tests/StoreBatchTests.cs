@@ -207,6 +207,84 @@ public class StoreBatchTests
     }
 
     [Fact]
+    public async Task New_ids_are_noted_when_moving_them_in_the_store_throws()
+    {
+        // Noted only once the store had taken the move, a move it threw on was never saved again,
+        // though memory had already made it.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
+        api.Next = sent => Named(sent, temp, "e");
+        store.RenameFails = temp;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.RenameFails = null;
+        api.Next = sent => Landing(sent);
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        var saved = inner.Load();
+        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
+        Assert.DoesNotContain(saved.Resources, r => r.Id == temp);
+    }
+
+    [Fact]
+    public async Task New_ids_a_round_brings_are_kept_when_saving_earlier_ones_again_fails()
+    {
+        // Saving the earlier ones again came first. When that threw, this round's were never taken
+        // in, and the create sent again isn't named a second time.
+        var inner = Account();
+        var store = new FillingStore(inner);
+        var api = new FakeApi();
+        var engine = NewEngine(store, api);
+        var first = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
+        api.Next = sent => Named(sent, first, "e");
+        store.CommitsLeft = 0;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.CommitsLeft = int.MaxValue;
+
+        var second = engine.AddItem(new JsonObject { ["content"] = "F", ["project_id"] = "p1" });
+        api.Next = sent => Named(sent, second, "f");
+        store.RenameFails = first;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.RenameFails = null;
+        api.Next = sent => Landing(sent);
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        var saved = inner.Load();
+        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "e");
+        Assert.Contains(saved.Resources, r => r.Type == "items" && r.Id == "f");
+        Assert.DoesNotContain(saved.Resources, r => r.Id == first || r.Id == second);
+        Assert.Empty(saved.Outbox);
+    }
+
+    [Fact]
+    public async Task New_ids_a_lost_commit_took_are_forgotten_on_signing_out()
+    {
+        // Kept, they'd be saved again into whichever account came next, over its queued writes.
+        var store = new FillingStore(Account());
+        var api = new FakeApi();
+        var secrets = new FakeSecrets { Stored = "tok" };
+        var engine = NewEngine(store, api, secrets: secrets);
+        var temp = engine.AddItem(new JsonObject { ["content"] = "E", ["project_id"] = "p1" });
+        api.Next = sent => Named(sent, temp, "e");
+        store.CommitsLeft = 0;
+        await Assert.ThrowsAsync<IOException>(() => engine.SyncAsync(TestContext.Current.CancellationToken));
+        store.CommitsLeft = int.MaxValue;
+
+        engine.SignOut();
+        secrets.Stored = "tok";
+        api.Next = sent => Landing(sent);
+        var commits = store.Commits;
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        // The round's own commit, and none for saving anything again.
+        Assert.Equal(commits + 1, store.Commits);
+    }
+
+    [Fact]
     public async Task A_round_whose_commit_fails_after_a_write_did_passes_on_the_write_failing()
     {
         // The commit most likely fails for the same reason, and its error would hide what happened.
@@ -497,6 +575,18 @@ public class StoreBatchTests
         Changes = changes,
     };
 
+    /// <summary>The server taking every write sent and naming the task made under a temporary id.</summary>
+    /// <param name="sent">The writes sent</param>
+    /// <param name="temp">The temporary id</param>
+    /// <param name="real">The id the server gives it</param>
+    /// <returns>The server's answer</returns>
+    private static SyncResponse Named(IReadOnlyList<Command> sent, string temp, string real) => new()
+    {
+        SyncToken = "s1",
+        SyncStatus = sent.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)),
+        TempIdMapping = new Dictionary<string, string> { [temp] = real },
+    };
+
     /// <summary>A project and four tasks in it.</summary>
     private static InMemorySnapshotStore Account()
     {
@@ -512,9 +602,9 @@ public class StoreBatchTests
         return store;
     }
 
-    private static SyncEngine NewEngine(ISnapshotStore store, FakeApi? api = null, ILog? log = null)
+    private static SyncEngine NewEngine(ISnapshotStore store, FakeApi? api = null, ILog? log = null, FakeSecrets? secrets = null)
     {
-        var engine = new SyncEngine(api ?? new FakeApi(), store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today), log: log);
+        var engine = new SyncEngine(api ?? new FakeApi(), store, secrets ?? new FakeSecrets { Stored = "tok" }, new FixedClock(Today), log: log);
         engine.Load();
         return engine;
     }
