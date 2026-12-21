@@ -44,6 +44,25 @@ public class SidebarDraggingTests
     }
 
     [Fact]
+    public void A_workspace_project_stays_put_but_its_sections_drag()
+    {
+        // The account can't reorder a workspace's projects yet, so picking one up would leave
+        // nowhere to drop it. Sections are reordered within their own project, workspace or not.
+        var store = new InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Team"}""");
+        store.PutResource("projects", "p", """{"id":"p","name":"Work","child_order":1}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1","child_order":1}""");
+        store.PutResource("projects", "w2", """{"id":"w2","name":"Hiring","workspace_id":"ws1","child_order":2}""");
+        store.PutResource("sections", "ws", """{"id":"ws","name":"Drafts","project_id":"w1","section_order":1}""");
+        var presenter = NewPresenter(store);
+
+        Assert.False(presenter.CanDragInSidebar(Row(presenter, "project:w1")));
+        Assert.False(presenter.CanDragInSidebar(Row(presenter, "project:w2")));
+        Assert.True(presenter.CanDragInSidebar(Row(presenter, "section:ws")));
+        Assert.True(presenter.CanDragInSidebar(Row(presenter, "project:p")));
+    }
+
+    [Fact]
     public void Only_the_inbox_row_says_it_is_the_inbox()
     {
         var presenter = NewPresenter();

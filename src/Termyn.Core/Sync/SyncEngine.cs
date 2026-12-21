@@ -2327,6 +2327,18 @@ public sealed class SyncEngine
         }
     }
 
+    /// <summary>Whether this project belongs to a team workspace rather than to the account.</summary>
+    /// <param name="id">The project's id, temporary or not</param>
+    /// <returns>False for one of the account's own, and for a project that isn't held</returns>
+    public bool IsWorkspaceProject(string id)
+    {
+        lock (_gate)
+        {
+            return Model.Get(ResourceType.Projects, Promoted(id)) is { } json
+                && Projections.ToProject(json).WorkspaceId is not null;
+        }
+    }
+
     /// <summary>
     /// Whether the live model holds this task, and so whether an edit to it would be kept.
     /// </summary>

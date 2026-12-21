@@ -3661,6 +3661,9 @@ public sealed class MainPresenter
     /// Favourites isn't dragged: a drop there would have to mean reordering the Projects list
     /// further down, which isn't where the pointer is. The Inbox isn't either, since Todoist keeps
     /// it at the top whatever its order says.
+    ///
+    /// Nor is a workspace's project, which the account can't reorder yet, so picking one up would
+    /// leave nowhere to put it down. Its sections still drag within it.
     /// </remarks>
     /// <param name="node">The row the drag would start from</param>
     /// <returns>True when it can be dragged</returns>
@@ -3668,7 +3671,7 @@ public sealed class MainPresenter
         => !ReconnectNeeded
            && node.Kind is SidebarKind.Project or SidebarKind.Section
            && InTree(node)
-           && !(node.Kind == SidebarKind.Project && _engine.IsInboxProject(node.Id));
+           && !(node.Kind == SidebarKind.Project && (_engine.IsInboxProject(node.Id) || _engine.IsWorkspaceProject(node.Id)));
 
     /// <summary>
     /// Whether a dragged project or section can be put down beside another row.
