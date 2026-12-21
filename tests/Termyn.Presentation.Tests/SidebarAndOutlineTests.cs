@@ -101,6 +101,92 @@ public class SidebarAndOutlineTests
     }
 
     [Fact]
+    public void A_workspaces_projects_sit_under_a_heading_of_its_own()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Team"}""");
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Home","child_order":2}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1","child_order":1}""");
+        store.PutResource("projects", "w2", """{"id":"w2","name":"Copy","workspace_id":"ws1","parent_id":"w1","child_order":1}""");
+        store.PutResource("sections", "s1", """{"id":"s1","name":"Drafts","project_id":"w1"}""");
+        var presenter = NewPresenter(store);
+
+        var tree = presenter.Sidebar
+            .SkipWhile(n => n.Label != "Projects")
+            .Select(n => (n.Kind, n.Label, n.Depth))
+            .ToArray();
+
+        // The workspace's project has the lower order, but it's numbered among its own workspace's
+        // projects, so it doesn't come before the account's own.
+        Assert.Equal(
+            [
+                (SidebarKind.Header, "Projects", 0),
+                (SidebarKind.Project, "Home", 1),
+                (SidebarKind.Header, "Team", 0),
+                (SidebarKind.Project, "Launch", 1),
+                (SidebarKind.Section, "Drafts", 2),
+                (SidebarKind.Project, "Copy", 2),
+            ],
+            tree);
+    }
+
+    [Fact]
+    public void Workspaces_are_listed_by_name_each_keyed_apart()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Ops"}""");
+        store.PutResource("workspaces", "ws2", """{"id":"ws2","name":"Design"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Rota","workspace_id":"ws1"}""");
+        store.PutResource("projects", "w2", """{"id":"w2","name":"Icons","workspace_id":"ws2"}""");
+        var presenter = NewPresenter(store);
+
+        var headings = presenter.Sidebar.Where(n => n.Kind == SidebarKind.Header && n.Label is "Ops" or "Design").ToList();
+
+        Assert.Equal(["Design", "Ops"], headings.Select(h => h.Label));
+        Assert.Equal(
+            [SidebarKeys.For(SidebarKind.Header, SidebarKeys.WorkspaceHeading("ws2")), SidebarKeys.For(SidebarKind.Header, SidebarKeys.WorkspaceHeading("ws1"))],
+            headings.Select(h => h.Key));
+    }
+
+    [Fact]
+    public void A_workspace_project_gets_a_heading_before_its_workspace_has_synced()
+    {
+        // Left among the account's own projects it would sit in an order that isn't its own.
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Home"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1"}""");
+        var presenter = NewPresenter(store);
+
+        var labels = presenter.Sidebar.SkipWhile(n => n.Label != "Projects").Select(n => n.Label).ToArray();
+
+        Assert.Equal(["Projects", "Home", Strings.SidebarWorkspace, "Launch"], labels);
+    }
+
+    [Fact]
+    public void A_workspace_with_no_project_shown_has_no_heading()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Team"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Done with","workspace_id":"ws1","is_archived":true}""");
+        var presenter = NewPresenter(store);
+
+        Assert.DoesNotContain(presenter.Sidebar, n => n.Label == "Team");
+    }
+
+    [Fact]
+    public void The_accounts_own_favourites_come_before_a_workspaces()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1","is_favorite":true,"child_order":1}""");
+        store.PutResource("projects", "p1", """{"id":"p1","name":"Home","is_favorite":true,"child_order":5}""");
+        var presenter = NewPresenter(store);
+
+        var favourites = presenter.Sidebar.Where(n => n.Key.StartsWith("favourite:", StringComparison.Ordinal)).Select(n => n.Label);
+
+        Assert.Equal(["Home", "Launch"], favourites);
+    }
+
+    [Fact]
     public void Each_sidebar_row_carries_its_task_count()
     {
         var presenter = NewPresenter(Seeded());

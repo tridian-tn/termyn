@@ -88,6 +88,12 @@ public static class SidebarKeys
 
     /// <summary>The same row as it appears under Favourites, which is a row of its own.</summary>
     public static string Favourite(SidebarKind kind, string id) => "favourite:" + For(kind, id);
+
+    /// <summary>
+    /// The id of the heading a workspace's projects sit under. Settings remember a folded heading
+    /// by its id, so it's the workspace's id rather than its name, which can change.
+    /// </summary>
+    public static string WorkspaceHeading(string workspaceId) => "workspace:" + workspaceId;
 }
 
 /// <summary>

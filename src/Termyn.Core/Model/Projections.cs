@@ -53,6 +53,13 @@ public static class Projections
         IsShared = JsonRead.Bool(o, "is_shared"),
         ChildOrder = JsonRead.Int(o, "child_order"),
         Color = JsonRead.String(o, "color"),
+        WorkspaceId = JsonRead.String(o, "workspace_id"),
+    };
+
+    public static Workspace ToWorkspace(JsonObject o) => new()
+    {
+        Id = JsonRead.String(o, "id") ?? string.Empty,
+        Name = JsonRead.String(o, "name") ?? string.Empty,
     };
 
     /// <summary>

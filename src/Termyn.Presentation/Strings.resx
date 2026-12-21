@@ -693,6 +693,10 @@
     <value>Projects</value>
     <comment>Heading in the sidebar over the account's projects.</comment>
   </data>
+  <data name="SidebarWorkspace" xml:space="preserve">
+    <value>Workspace</value>
+    <comment>Heading in the sidebar over a team workspace's projects, used only until the workspace's own name has synced.</comment>
+  </data>
   <data name="SidebarLabels" xml:space="preserve">
     <value>Labels</value>
     <comment>Heading in the sidebar over the account's labels, the tags on tasks.</comment>

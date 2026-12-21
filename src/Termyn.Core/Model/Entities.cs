@@ -159,6 +159,20 @@ public sealed class Project
 
     /// <summary>The colour Todoist gives it, by name (see <c>TodoistPalette</c>), or null for none.</summary>
     public string? Color { get; init; }
+
+    /// <summary>The team workspace it belongs to, or null for one of the account's own.</summary>
+    /// <remarks>
+    /// Todoist orders a workspace's projects apart from the account's own, through the workspace's
+    /// folders, so the two sets aren't put in one order.
+    /// </remarks>
+    public string? WorkspaceId { get; init; }
+}
+
+/// <summary>A team workspace the account belongs to.</summary>
+public sealed class Workspace
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
 }
 
 /// <summary>Walks the project tree, which several callers need and none can assume is ordered.</summary>

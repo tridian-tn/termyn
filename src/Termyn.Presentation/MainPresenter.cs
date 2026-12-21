@@ -3969,9 +3969,11 @@ public sealed class MainPresenter
 
         // Favourites are grouped by kind — projects, then labels, then filters — each in its own
         // order. Interleaving them would put three unrelated order fields in one sequence.
+        // The account's own projects first, since a workspace's are numbered in an order of their own.
         var favouriteProjects = projects
             .Where(p => p.IsFavorite)
-            .OrderBy(p => p.ChildOrder)
+            .OrderBy(p => p.WorkspaceId is not null)
+            .ThenBy(p => p.ChildOrder)
             .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         // Deduped for the same reason the Labels group below is: two labels of one name are one
@@ -4006,7 +4008,28 @@ public sealed class MainPresenter
             .ToDictionary(g => g.Key, g => g.OrderBy(p => p.ChildOrder).ThenBy(p => p.Id, StringComparer.Ordinal).ToList());
 
         var listed = new HashSet<string>();
-        AddProjects(string.Empty, 1);
+        AddProjects(string.Empty, 1, workspaceId: null);
+
+        // Each workspace under a heading of its own. A workspace project can turn up before its
+        // workspace has synced; it still gets a heading, with nothing better to call it yet.
+        var workspaceNames = snapshot.Workspaces
+            .Where(w => w.Id.Length > 0)
+            .DistinctBy(w => w.Id, StringComparer.Ordinal)
+            .ToDictionary(w => w.Id, w => w.Name, StringComparer.Ordinal);
+
+        var workspaces = projects
+            .Where(p => p.ParentId is null && p.WorkspaceId is not null)
+            .Select(p => p.WorkspaceId!)
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => (Id: id, Name: workspaceNames.TryGetValue(id, out var name) && name.Length > 0 ? name : Strings.SidebarWorkspace))
+            .OrderBy(w => w.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(w => w.Id, StringComparer.Ordinal);
+
+        foreach (var workspace in workspaces)
+        {
+            nodes.Add(Header(SidebarKeys.WorkspaceHeading(workspace.Id), workspace.Name));
+            AddProjects(string.Empty, 1, workspace.Id);
+        }
 
         if (labels.Count > 0)
         {
@@ -4035,13 +4058,18 @@ public sealed class MainPresenter
 
         return nodes;
 
-        void AddProjects(string parentKey, int depth)
+        // At the top level only the projects of the one tree being listed: the account's own, or
+        // one workspace's. Below that a project goes wherever its parent is.
+        void AddProjects(string parentKey, int depth, string? workspaceId = null)
         {
             if (!byParent.TryGetValue(parentKey, out var children))
                 return;
 
             foreach (var project in children)
             {
+                if (parentKey.Length == 0 && project.WorkspaceId != workspaceId)
+                    continue;
+
                 // A parent cycle in the data would otherwise recurse until the stack goes.
                 if (!listed.Add(project.Id))
                     continue;

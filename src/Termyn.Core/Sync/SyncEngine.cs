@@ -17,6 +17,7 @@ namespace Termyn.Core.Sync;
 public sealed record ModelSnapshot(
     IReadOnlyList<TaskItem> Items,
     IReadOnlyList<Project> Projects,
+    IReadOnlyList<Workspace> Workspaces,
     IReadOnlyList<Section> Sections,
     IReadOnlyList<Label> Labels,
     IReadOnlyList<Filter> Filters,
@@ -342,6 +343,7 @@ public sealed class SyncEngine
             return new ModelSnapshot(
                 items,
                 Model.Projects().ToList(),
+                Model.Workspaces().ToList(),
                 Model.Sections().ToList(),
                 Model.Labels().ToList(),
                 Model.Filters().ToList(),
@@ -1968,12 +1970,16 @@ public sealed class SyncEngine
     /// <remarks>
     /// Archived projects are left out along with the Inbox. They aren't in the sidebar, so counting
     /// them would let a keypress swap a project with something nobody can see.
+    ///
+    /// So are workspace projects, for now. Todoist orders them through the workspace's folders
+    /// with a command of its own, and a <c>project_reorder</c> taking them in with the account's own
+    /// projects would number the two sets as one.
     /// </remarks>
     /// <param name="id">The project whose neighbours are wanted</param>
     /// <returns>Their ids in order, or empty when the project isn't one that moves</returns>
     private List<string> ProjectSiblings(string id)
     {
-        var projects = Model.Projects().Where(p => !p.IsArchived && !p.IsInboxProject).ToList();
+        var projects = Model.Projects().Where(p => !p.IsArchived && !p.IsInboxProject && p.WorkspaceId is null).ToList();
 
         if (projects.FirstOrDefault(p => p.Id == id) is not { } project)
             return [];
@@ -5659,6 +5665,10 @@ public sealed class SyncEngine
     /// so a type added in a later version never arrives for anyone who already synced, and the
     /// feature built on it stays silently dead. The singletons are the tell: every account has
     /// them, so one missing means the set has grown since this cache was written.
+    ///
+    /// Workspaces aren't singletons, and plenty of accounts have none, so their tell is a workspace
+    /// project held with no workspace at all to put it under. Not one workspace missing: a
+    /// workspace the server doesn't send would then mean a full sync on every start.
     /// </remarks>
     private void ResyncIfResourcesAreMissing()
     {
@@ -5666,7 +5676,8 @@ public sealed class SyncEngine
             return;
 
         var missing = Model.Get(ResourceType.User, ResourceType.User) is null
-                      || Model.Get(ResourceType.UserPlanLimits, ResourceType.UserPlanLimits) is null;
+                      || Model.Get(ResourceType.UserPlanLimits, ResourceType.UserPlanLimits) is null
+                      || (Model.Keys(ResourceType.Workspaces).Count == 0 && Model.Projects().Any(p => p.WorkspaceId is not null));
 
         if (missing)
             Model.SyncToken = "*";

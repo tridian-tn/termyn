@@ -210,6 +210,8 @@ public sealed class TodoistModel
 
     public IEnumerable<Reminder> Reminders() => All(ResourceType.Reminders).Select(Projections.ToReminder);
 
+    public IEnumerable<Workspace> Workspaces() => All(ResourceType.Workspaces).Select(Projections.ToWorkspace);
+
     /// <summary>Every comment held, on tasks and on projects alike.</summary>
     public IEnumerable<Comment> Comments()
         => All(ResourceType.Notes).Concat(All(ResourceType.ProjectNotes)).Select(Projections.ToComment);
