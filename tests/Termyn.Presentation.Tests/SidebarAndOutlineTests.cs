@@ -187,6 +187,24 @@ public class SidebarAndOutlineTests
     }
 
     [Fact]
+    public void Favourites_from_two_workspaces_are_kept_together_by_workspace()
+    {
+        // Each workspace numbers its projects in its own order, so ordering the two together by
+        // that number would interleave them.
+        var store = new InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Ops"}""");
+        store.PutResource("workspaces", "ws2", """{"id":"ws2","name":"Design"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Rota","workspace_id":"ws1","is_favorite":true,"child_order":0}""");
+        store.PutResource("projects", "w2", """{"id":"w2","name":"Icons","workspace_id":"ws2","is_favorite":true,"child_order":1}""");
+        store.PutResource("projects", "w3", """{"id":"w3","name":"Leave","workspace_id":"ws1","is_favorite":true,"child_order":2}""");
+        var presenter = NewPresenter(store);
+
+        var favourites = presenter.Sidebar.Where(n => n.Key.StartsWith("favourite:", StringComparison.Ordinal)).Select(n => n.Label);
+
+        Assert.Equal(["Icons", "Rota", "Leave"], favourites);
+    }
+
+    [Fact]
     public void Each_sidebar_row_carries_its_task_count()
     {
         var presenter = NewPresenter(Seeded());

@@ -35,6 +35,23 @@ public class MoveDestinationsTests
     }
 
     [Fact]
+    public void A_workspace_project_is_offered_with_its_workspace_at_the_start_of_its_path()
+    {
+        // The same name as one of the account's own, which only the workspace tells apart.
+        var store = Account();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Team"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Home","workspace_id":"ws1"}""");
+        store.PutResource("sections", "w1s", """{"id":"w1s","name":"Admin","project_id":"w1"}""");
+        var presenter = NewPresenter(store);
+
+        var offered = presenter.DestinationsFor("t1").Select(d => (d.Id, d.Path, d.Depth)).ToArray();
+
+        Assert.Contains(("home", "Home", 0), offered);
+        Assert.Contains(("w1", "Team / Home", 0), offered);
+        Assert.Contains(("w1s", "Team / Home / Admin", 1), offered);
+    }
+
+    [Fact]
     public void A_favourite_project_is_offered_once()
     {
         // It's in the sidebar twice, under Favourites and in the tree, and it's one place to go.

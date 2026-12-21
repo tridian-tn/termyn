@@ -93,7 +93,15 @@ public static class SidebarKeys
     /// The id of the heading a workspace's projects sit under. Settings remember a folded heading
     /// by its id, so it's the workspace's id rather than its name, which can change.
     /// </summary>
-    public static string WorkspaceHeading(string workspaceId) => "workspace:" + workspaceId;
+    public static string WorkspaceHeading(string workspaceId) => WorkspacePrefix + workspaceId;
+
+    /// <summary>Whether a row is the heading over a workspace's projects.</summary>
+    /// <param name="node">The sidebar row</param>
+    /// <returns>True for a workspace's heading, false for any other row, other headings included</returns>
+    public static bool IsWorkspaceHeading(SidebarNode node)
+        => node.Kind == SidebarKind.Header && node.Id.StartsWith(WorkspacePrefix, StringComparison.Ordinal);
+
+    private const string WorkspacePrefix = "workspace:";
 }
 
 /// <summary>
