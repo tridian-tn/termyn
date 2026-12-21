@@ -21,6 +21,8 @@
     <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
   </PropertyGroup>
 
+  <Import Project="$(MSBuildThisFileDirectory)..\src\MacAppBundle.targets" />
+
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)MacTestMain.cs" Link="MacTestMain.cs" />
     <!-- Where xunit generates what the entry point registers, which is named for the project. -->
