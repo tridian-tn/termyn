@@ -4,8 +4,8 @@
        and by tests/MacTestBundle.props. -->
 
   <!-- The workload re-signs every dylib in the bundle, replacing Microsoft's signature, and the
-       codesign on the macos-26 runner image from 15 Dec 2026 refuses to for libclrgc.dylib in
-       runtime pack 10.0.16: that signature's signing time is three minutes after its timestamp,
+       codesign on the macos-26 runner image from 15 Dec 2026 won't replace the one on
+       libclrgc.dylib in runtime pack 10.0.16: that signature's signing time is three minutes after its timestamp,
        which codesign now reports as "timestamps differ by 182 seconds - check your system clock"
        and fails on. So Microsoft's signature comes off the bundle's copy first, and the workload
        signs it as if it had never had one. Only while it still carries a signature with an
