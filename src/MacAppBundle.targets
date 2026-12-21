@@ -1,0 +1,23 @@
+<Project>
+
+  <!-- What every Mac app bundle here needs, the app's and each test project's: imported by the app
+       and by tests/MacTestBundle.props. -->
+
+  <!-- The workload re-signs every dylib in the bundle, replacing Microsoft's signature, and the
+       codesign on the macos-26 runner image from 15 Dec 2026 refuses to for libclrgc.dylib in
+       runtime pack 10.0.16: that signature's signing time is three minutes after its timestamp,
+       which codesign now reports as "timestamps differ by 182 seconds - check your system clock"
+       and fails on. So Microsoft's signature comes off the bundle's copy first, and the workload
+       signs it as if it had never had one. Only while it still carries a signature with an
+       authority, which an ad-hoc one doesn't, so a build that finds it already re-signed leaves it
+       be. It can't be left out instead: the app's executable links it, and won't start without
+       it. Try dropping this once the runtime pack moves past 10.0.16. -->
+  <Target Name="_UnsignTheStandaloneGc" BeforeTargets="_CodesignAppBundle">
+    <PropertyGroup>
+      <_StandaloneGc>$(AppBundleDir)/Contents/MonoBundle/libclrgc.dylib</_StandaloneGc>
+    </PropertyGroup>
+    <Exec Condition="Exists('$(_StandaloneGc)')"
+          Command="if /usr/bin/codesign -dvv &quot;$(_StandaloneGc)&quot; 2&gt;&amp;1 | grep -q '^Authority='; then /usr/bin/codesign --remove-signature &quot;$(_StandaloneGc)&quot;; fi" />
+  </Target>
+
+</Project>

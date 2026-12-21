@@ -36,4 +36,6 @@
     <ProjectReference Include="..\Termyn.Platform.Mac\Termyn.Platform.Mac.csproj" />
   </ItemGroup>
 
+  <Import Project="..\MacAppBundle.targets" />
+
 </Project>
