@@ -109,8 +109,13 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # Held at workload set 11.0.101.1. Set 11.0.101.2 brings the net10 macOS SDK 27.3.10074, and
+      # signing the Debug app with it fails: codesign refuses libclrgc.dylib with "timestamps differ
+      # by 182 seconds", on every runner, whatever the code. Move this on once a later set signs
+      # cleanly. The set belongs to the image's SDK feature band (11.0.100), so an image that moves
+      # to another band will refuse it rather than quietly install something else.
       - name: Install the macOS workload
-        run: dotnet workload install macos
+        run: dotnet workload install macos --version 11.0.101.1
 
       # The version is read off the environment rather than templated into the script, as in the
       # Windows packaging: a tag name git accepts can hold characters a shell would act on. Plain
