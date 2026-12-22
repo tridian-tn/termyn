@@ -133,8 +133,8 @@ The confirmation says so. If the delete fails, the file is orphaned on the accou
 from the comment — the better way round.
 
 **Plan limits** are read from `user_plan_limits` and an over-size file is refused *before* the upload
-rather than after. In a team workspace's project the limit is the workspace's own, read from
-`limits.current` on the workspace, whichever of the two plans is the bigger. The upload names the
+rather than after. In a team workspace's project the limit is always the workspace's own, read from
+`limits.current` on the workspace, even when the account's plan would take more. The upload names the
 project too, as `project_id`, since that's what has Todoist apply the workspace's limit rather than
 the account's. Unlike reminders, an unknown limit permits the attempt: refusing every upload
 until the first sync lands would make attachments unusable on a fresh install, so the server gets to
