@@ -1937,17 +1937,33 @@ public sealed class MainPresenter
             : _fetcher.SaveAsync(attachment, folder, progress, ct);
 
     /// <summary>
-    /// The largest file this account's plan will take, or null when it hasn't said.
+    /// What to say about a file that's too big to go on this task or project.
     /// </summary>
     /// <remarks>
-    /// Used to refuse an over-size file before uploading it rather than after — a clear refusal
-    /// beats a transfer that runs and then fails.
+    /// Asked before uploading rather than after — a clear refusal beats a transfer that runs and
+    /// then fails. In a workspace project it's the workspace's plan that counts, so the message says
+    /// so: someone on Pro would otherwise be told their own plan stops at a size it doesn't.
     /// </remarks>
-    public int? UploadLimitMb => _engine.Snapshot().PlanLimits?.UploadLimitMb is > 0 and var mb ? mb : null;
+    /// <param name="ownerId">The task or project the file's going on</param>
+    /// <param name="fileName">What the file's called, for the message</param>
+    /// <param name="bytes">Its size</param>
+    /// <returns>The message, or null when the file fits or the limit isn't known</returns>
+    public string? UploadRefusal(string? ownerId, string fileName, long bytes)
+    {
+        var (limits, fromWorkspace) = _engine.UploadLimitsFor(ownerId);
+        if (limits is null || limits.AllowsUploadOf(bytes)) return null;
 
-    /// <summary>Whether a file of this size is worth offering to upload.</summary>
-    public bool AllowsUploadOf(long bytes)
-        => _engine.Snapshot().PlanLimits?.AllowsUploadOf(bytes) ?? true;
+        // Rounded up, to a decimal place: a file only just over would otherwise be given the limit's
+        // own size, and be told it's too big for it.
+        var megabytes = Math.Ceiling(bytes * 10 / (1024.0 * 1024)) / 10;
+
+        return string.Format(
+            CultureInfo.CurrentCulture,
+            fromWorkspace ? Strings.UploadTooBigForWorkspace : Strings.UploadTooBig,
+            fileName,
+            megabytes,
+            limits.UploadLimitMb);
+    }
 
     /// <summary>
     /// Adds a comment carrying a file. Online only, and by design — see <see cref="SyncEngine"/>.

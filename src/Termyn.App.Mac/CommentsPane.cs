@@ -871,11 +871,9 @@ internal sealed class CommentsPane : NSViewController
         {
             var size = new FileInfo(path).Length;
 
-            if (!_presenter.AllowsUploadOf(size))
+            if (_presenter.UploadRefusal(owner, name, size) is { } refusal)
             {
-                Tell?.Invoke(
-                    string.Format(CultureInfo.CurrentCulture, Strings.AttachTooBig, name, size / (1024 * 1024), _presenter.UploadLimitMb),
-                    string.Empty);
+                Tell?.Invoke(refusal, string.Empty);
                 return;
             }
 

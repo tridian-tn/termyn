@@ -60,6 +60,7 @@ public static class Projections
     {
         Id = JsonRead.String(o, "id") ?? string.Empty,
         Name = JsonRead.String(o, "name") ?? string.Empty,
+        Limits = o["limits"] is JsonObject limits ? ToPlanLimits(limits) : null,
     };
 
     /// <summary>
@@ -244,8 +245,8 @@ public static class Projections
     }
 
     /// <summary>
-    /// Reads the plan's limits. The resource holds the current plan alongside the one it could be
-    /// upgraded to, and only the current one says what this account may do today.
+    /// Reads a plan's limits, the account's or a workspace's. Both hold the current plan alongside the
+    /// one it could be upgraded to, and only the current one says what's allowed today.
     /// </summary>
     public static PlanLimits ToPlanLimits(JsonObject o)
     {

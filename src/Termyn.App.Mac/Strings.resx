@@ -1068,10 +1068,6 @@
     <value>Attach</value>
     <comment>The button in the panel that picks a file to attach.</comment>
   </data>
-  <data name="AttachTooBig" xml:space="preserve">
-    <value>{0} is {1} MB, and this Todoist plan takes files up to {2} MB.</value>
-    <comment>When the picked file is too big to attach. {0} is the file's name, {1} its size and {2} the plan's limit.</comment>
-  </data>
   <data name="AttachOwnerGone" xml:space="preserve">
     <value>{0} was uploaded, but the task or project it was going on has gone, so nothing was posted. What you typed is still in the box.</value>
     <comment>When the task or project a file was going on was deleted while it uploaded. {0} is the file's name.</comment>

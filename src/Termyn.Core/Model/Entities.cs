@@ -107,8 +107,8 @@ public sealed class Reminder
 }
 
 /// <summary>
-/// What the account's plan allows. Only the parts Termyn gates on are read; the resource carries a
-/// great deal more.
+/// What a plan allows, the account's or a workspace's. Only the parts Termyn gates on are read; the
+/// resource carries a great deal more.
 /// </summary>
 public sealed class PlanLimits
 {
@@ -173,6 +173,15 @@ public sealed class Workspace
 {
     public required string Id { get; init; }
     public required string Name { get; init; }
+
+    /// <summary>What the workspace's own plan allows, or null when Todoist hasn't said.</summary>
+    /// <remarks>
+    /// Apart from the account's: someone on Pro can belong to a workspace on the free plan, and the
+    /// other way round. Only the upload limit is the workspace's to set. Reminders go by the
+    /// account's plan even in a workspace's project, so <see cref="PlanLimits.Reminders"/> here
+    /// isn't one to check: Todoist takes a Pro account's where the workspace's plan has none.
+    /// </remarks>
+    public PlanLimits? Limits { get; init; }
 }
 
 /// <summary>Walks the project tree, which several callers need and none can assume is ordered.</summary>

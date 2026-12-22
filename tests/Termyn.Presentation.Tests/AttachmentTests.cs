@@ -96,9 +96,53 @@ public sealed class AttachmentTests : IDisposable
     {
         var presenter = Seeded(planLimits: """{"current":{"plan_name":"free","upload_limit_mb":5}}""");
 
-        Assert.Equal(5, presenter.UploadLimitMb);
-        Assert.True(presenter.AllowsUploadOf(4L * 1024 * 1024));
-        Assert.False(presenter.AllowsUploadOf(6L * 1024 * 1024));
+        Assert.Null(presenter.UploadRefusal("i1", "a.pdf", 5 * Mb));
+        Assert.Equal("a.pdf is 6 MB, and this Todoist plan takes files up to 5 MB.", presenter.UploadRefusal("i1", "a.pdf", 6 * Mb));
+    }
+
+    [Theory]
+    [InlineData((5 * Mb) + 1, "5.1")]
+    [InlineData((5 * Mb) + (Mb / 2), "5.5")]
+    public void A_file_only_just_over_isnt_said_to_be_the_limits_own_size(long bytes, string size)
+    {
+        var presenter = Seeded(planLimits: """{"current":{"plan_name":"free","upload_limit_mb":5}}""");
+
+        using var _ = new CultureScope("en-GB");
+        Assert.Equal($"a.pdf is {size} MB, and this Todoist plan takes files up to 5 MB.", presenter.UploadRefusal("i1", "a.pdf", bytes));
+    }
+
+    [Theory]
+    [InlineData("i2")]
+    [InlineData("w1")]
+    public void A_workspace_project_takes_files_up_to_its_workspaces_limit_and_not_the_accounts(string owner)
+    {
+        var presenter = Seeded(ProPlan, resources: InWorkspace("""{"current":{"upload_limit_mb":5},"next":{"upload_limit_mb":100}}"""));
+
+        Assert.Null(presenter.UploadRefusal(owner, "a.pdf", 5 * Mb));
+        Assert.Equal("a.pdf is 6 MB, and this project's workspace takes files up to 5 MB.", presenter.UploadRefusal(owner, "a.pdf", 6 * Mb));
+
+        // The account's own project, beside it, still goes by the account's plan.
+        Assert.Null(presenter.UploadRefusal("i1", "a.pdf", 25 * Mb));
+    }
+
+    [Fact]
+    public void A_workspace_on_a_bigger_plan_takes_more_than_the_account_does()
+    {
+        var presenter = Seeded("""{"current":{"plan_name":"free","upload_limit_mb":5}}""", resources: InWorkspace("""{"current":{"upload_limit_mb":100}}"""));
+
+        Assert.Null(presenter.UploadRefusal("i2", "a.pdf", 50 * Mb));
+        Assert.NotNull(presenter.UploadRefusal("i1", "a.pdf", 50 * Mb));
+    }
+
+    [Fact]
+    public void A_workspace_that_hasnt_said_its_limit_isnt_held_to_the_accounts()
+    {
+        // The account's could be too low as easily as too high, so the server's left to answer.
+        var unsaid = Seeded(ProPlan, resources: InWorkspace(limits: null));
+        var unheld = Seeded(ProPlan, resources: InWorkspace(limits: null)[1..]);
+
+        Assert.Null(unsaid.UploadRefusal("i2", "a.pdf", 500 * Mb));
+        Assert.Null(unheld.UploadRefusal("i2", "a.pdf", 500 * Mb));
     }
 
     [Fact]
@@ -108,8 +152,7 @@ public sealed class AttachmentTests : IDisposable
         // until the first sync lands would make attachments unusable on a fresh install.
         var presenter = Seeded();
 
-        Assert.Null(presenter.UploadLimitMb);
-        Assert.True(presenter.AllowsUploadOf(500L * 1024 * 1024));
+        Assert.Null(presenter.UploadRefusal("i1", "a.pdf", 500 * Mb));
     }
 
     // ---- Fetching --------------------------------------------------------------------------------
@@ -211,6 +254,19 @@ public sealed class AttachmentTests : IDisposable
     }
 
     // ---- Setup ------------------------------------------------------------------------------------
+
+    private const long Mb = 1024 * 1024;
+
+    private const string ProPlan = """{"current":{"plan_name":"pro","upload_limit_mb":25}}""";
+
+    /// <summary>A workspace, with a project of its own and a task in it.</summary>
+    /// <param name="limits">What the workspace says its limits are, or null for one that says nothing</param>
+    private static (string Type, string Id, string Json)[] InWorkspace(string? limits) =>
+    [
+        ("workspaces", "ws1", limits is null ? """{"id":"ws1","name":"Team"}""" : $$"""{"id":"ws1","name":"Team","limits":{{limits}}}"""),
+        ("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1"}"""),
+        ("items", "i2", """{"id":"i2","content":"Plan it","project_id":"w1"}"""),
+    ];
 
     /// <summary>A comment on the task with an uploaded file on it.</summary>
     private static readonly (string Type, string Id, string Json) WithFile = (

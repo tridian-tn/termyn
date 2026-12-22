@@ -50,9 +50,13 @@ public interface ITodoistApi
     /// </summary>
     /// <param name="content">The file's bytes, read as they're sent</param>
     /// <param name="fileName">What to call it on the account</param>
+    /// <param name="projectId">
+    /// The workspace project the file's going in, so its workspace's size limit applies, or null for
+    /// the account's own limit
+    /// </param>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
     /// <exception cref="TodoistAuthException">The token was rejected: a 401, or a 403 Todoist tags as an auth failure. Any other 403 is an ordinary failure.</exception>
-    Task<JsonObject> UploadAsync(string token, Stream content, string fileName, CancellationToken ct = default);
+    Task<JsonObject> UploadAsync(string token, Stream content, string fileName, string? projectId, CancellationToken ct = default);
 
     /// <summary>
     /// Deletes an uploaded file by its url. Not reversible — Todoist has no undelete for uploads.
