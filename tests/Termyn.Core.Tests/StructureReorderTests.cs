@@ -130,6 +130,41 @@ public class StructureReorderTests
         Assert.Equal(["b", "a"], entries.Select(e => e!["id"]!.ToString()));
     }
 
+    [Fact]
+    public void A_workspace_project_is_not_a_neighbour_of_the_accounts_own()
+    {
+        // It sits under its workspace's heading, not among these, and Todoist numbers a
+        // workspace's projects apart — one reorder taking in both would number them as one list.
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "a", """{"id":"a","name":"A","child_order":1}""");
+        store.PutResource("projects", "team", """{"id":"team","name":"Team","workspace_id":"ws1","child_order":2}""");
+        store.PutResource("projects", "b", """{"id":"b","name":"B","child_order":3}""");
+        var engine = Loaded(store);
+
+        Assert.False(engine.CanPlaceProject("a", "team", after: true));
+
+        engine.MoveProject("b", -1);
+
+        var entries = Args(engine.Outbox.Single())["projects"]!.AsArray();
+        Assert.Equal(["b", "a"], entries.Select(e => e!["id"]!.ToString()));
+    }
+
+    [Fact]
+    public void A_workspace_project_doesnt_move_yet()
+    {
+        // Workspace projects are ordered through the workspace's folders with a command of their
+        // own, which nothing sends yet, so a project_reorder among them would be the wrong one.
+        var store = new InMemorySnapshotStore();
+        store.PutResource("projects", "w1", """{"id":"w1","name":"One","workspace_id":"ws1","child_order":1}""");
+        store.PutResource("projects", "w2", """{"id":"w2","name":"Two","workspace_id":"ws1","child_order":2}""");
+        var engine = Loaded(store);
+
+        Assert.False(engine.CanMoveProject("w1", 1));
+        Assert.False(engine.CanMoveProject("w2", -1));
+        Assert.False(engine.CanPlaceProject("w1", "w2", after: true));
+        Assert.Empty(engine.Outbox);
+    }
+
     // ---- The ends ----------------------------------------------------------------------------------
 
     [Fact]

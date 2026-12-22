@@ -23,9 +23,15 @@ public static class ResourceType
     /// <summary>What the account's plan allows — reminders among it. Arrives as a single object.</summary>
     public const string UserPlanLimits = "user_plan_limits";
 
+    /// <summary>
+    /// The team workspaces the account belongs to. Their projects come in with everyone else's
+    /// under <see cref="Projects"/>; this is the workspaces themselves, for their names.
+    /// </summary>
+    public const string Workspaces = "workspaces";
+
     /// <summary>Resource types fetched on every sync.</summary>
     public static readonly IReadOnlyList<string> All =
-        [Items, Projects, Sections, Labels, Filters, Reminders, Notes, ProjectNotes, User, UserPlanLimits];
+        [Items, Projects, Sections, Labels, Filters, Reminders, Notes, ProjectNotes, User, UserPlanLimits, Workspaces];
 
     /// <summary>Whether a resource type holds comments, whichever thing they hang off.</summary>
     public static bool IsComments(string type)

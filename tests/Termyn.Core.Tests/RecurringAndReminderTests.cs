@@ -691,6 +691,7 @@ public class RecurringAndReminderTests
         // start would full-sync for ever.
         Assert.Contains(ResourceType.User, ResourceType.All);
         Assert.Contains(ResourceType.UserPlanLimits, ResourceType.All);
+        Assert.Contains(ResourceType.Workspaces, ResourceType.All);
     }
 
     [Fact]

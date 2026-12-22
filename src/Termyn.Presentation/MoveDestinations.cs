@@ -37,6 +37,9 @@ public static class MoveDestinations
     ///
     /// The path is rebuilt from the depths as the rows go by. The sidebar is already flattened
     /// depth-first, so whatever sits above a row at a shallower depth is what it's filed under.
+    ///
+    /// A workspace's projects start their paths with the workspace's name. Without it a project
+    /// of the account's own and a workspace's of the same name would read alike.
     /// </remarks>
     /// <param name="sidebar">The sidebar as the presenter last built it</param>
     /// <param name="task">The task about to move, or null when the account doesn't hold it</param>
@@ -49,9 +52,16 @@ public static class MoveDestinations
     {
         var destinations = new List<MoveDestination>();
         var above = new List<string>();
+        string? workspace = null;
 
         foreach (var node in sidebar)
         {
+            if (node.Kind == SidebarKind.Header)
+            {
+                workspace = SidebarKeys.IsWorkspaceHeading(node) ? node.Label : null;
+                continue;
+            }
+
             if (node.Kind is not (SidebarKind.Project or SidebarKind.Section))
                 continue;
 
@@ -63,7 +73,8 @@ public static class MoveDestinations
             while (above.Count > depth)
                 above.RemoveAt(above.Count - 1);
 
-            var path = string.Join(Separator, above.Append(node.Label));
+            var steps = above.Append(node.Label);
+            var path = string.Join(Separator, workspace is null ? steps : steps.Prepend(workspace));
             destinations.Add(new MoveDestination(node.Kind, node.Id, node.Label, path, depth, IsHere(task, node, inboxProjectId)));
 
             above.Add(node.Label);
