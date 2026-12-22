@@ -488,7 +488,7 @@ public sealed class CommentsPaneTests : IDisposable
         var told = new List<string>();
         pane.Tell = (message, _) => told.Add(message);
         var file = Path.Combine(_folder, "big.bin");
-        File.WriteAllBytes(file, new byte[(2 * 1024 * 1024) + 1]);
+        File.WriteAllBytes(file, new byte[2 * 1024 * 1024]);
         pane.Show(TaskSubject(presenter, "c"));
 
         await pane.AttachAsync(file);
@@ -496,6 +496,32 @@ public sealed class CommentsPaneTests : IDisposable
         Assert.Empty(api.Uploaded);
         Assert.Equal(["big.bin is 2 MB, and this Todoist plan takes files up to 1 MB."], told);
         Assert.Empty(presenter.CommentsOn("c"));
+    }
+
+    [AppKitFact]
+    public async Task A_file_for_a_workspaces_task_is_held_to_the_workspaces_limit()
+    {
+        var api = new FakeApi();
+        var (pane, presenter, window) = Pane(
+            api,
+            planLimits: """{"current":{"plan_name":"pro","upload_limit_mb":25}}""",
+            more: store =>
+            {
+                store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Team","limits":{"current":{"upload_limit_mb":1}}}""");
+                store.PutResource("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1"}""");
+                store.PutResource("items", "w", """{"id":"w","content":"Plan it","project_id":"w1"}""");
+            });
+        using var _ = window;
+        var told = new List<string>();
+        pane.Tell = (message, _) => told.Add(message);
+        var file = Path.Combine(_folder, "big.bin");
+        File.WriteAllBytes(file, new byte[2 * 1024 * 1024]);
+        pane.Show(TaskSubject(presenter, "w"));
+
+        await pane.AttachAsync(file);
+
+        Assert.Empty(api.Uploaded);
+        Assert.Equal(["big.bin is 2 MB, and this project's workspace takes files up to 1 MB."], told);
     }
 
     [AppKitFact]
@@ -938,9 +964,9 @@ public sealed class CommentsPaneTests : IDisposable
     /// processed and an installer on "b"; one on the project; none on "c". The pane in a window,
     /// showing.
     /// </summary>
-    private (CommentsPane Pane, MainPresenter Presenter, NSWindow Window) Pane(FakeApi? api = null, string? planLimits = null)
+    private (CommentsPane Pane, MainPresenter Presenter, NSWindow Window) Pane(FakeApi? api = null, string? planLimits = null, Action<InMemorySnapshotStore>? more = null)
     {
-        var presenter = Presenter(api, planLimits);
+        var presenter = Presenter(api, planLimits, more);
         var pane = new CommentsPane(presenter, FakeAccount.Commands(presenter).Guarded);
         var window = new NSWindow(new CGRect(0, 0, 360, 480), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false)
         {
@@ -976,10 +1002,14 @@ public sealed class CommentsPaneTests : IDisposable
         return (window, presenter);
     }
 
-    private MainPresenter Presenter(FakeApi? api, string? planLimits) => FakeAccount.Presenter(
+    private MainPresenter Presenter(FakeApi? api, string? planLimits, Action<InMemorySnapshotStore>? more = null) => FakeAccount.Presenter(
         api,
         attachments: Path.Combine(_folder, "cache"),
-        prepare: store => Prepare(store, planLimits));
+        prepare: store =>
+        {
+            Prepare(store, planLimits);
+            more?.Invoke(store);
+        });
 
     private static void Prepare(InMemorySnapshotStore store, string? planLimits)
         {

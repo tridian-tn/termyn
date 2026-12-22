@@ -3129,14 +3129,9 @@ internal sealed class MainForm : Form
         {
             var size = new FileInfo(path).Length;
 
-            if (!_presenter.AllowsUploadOf(size))
+            if (_presenter.UploadRefusal(CommentsOwner, name, size) is { } refusal)
             {
-                MessageBox.Show(
-                    this,
-                    string.Format(CultureInfo.CurrentCulture, Strings.AttachTooBig, name, size / (1024 * 1024), _presenter.UploadLimitMb),
-                    "Termyn",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                MessageBox.Show(this, refusal, "Termyn", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 

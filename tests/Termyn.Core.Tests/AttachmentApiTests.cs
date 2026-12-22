@@ -146,7 +146,7 @@ public class AttachmentApiTests
         var client = new TodoistApiClient(new HttpClient(handler));
 
         using var file = new MemoryStream(Encoding.UTF8.GetBytes("the bytes"));
-        var attachment = await client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken);
+        var attachment = await client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken);
 
         Assert.Equal("https://files.todoist.test/a", attachment["file_url"]!.ToString());
         Assert.Contains("the bytes", handler.LastBody);
@@ -167,7 +167,7 @@ public class AttachmentApiTests
         var client = new TodoistApiClient(new HttpClient(handler));
 
         using var file = new MemoryStream(Encoding.UTF8.GetBytes("the bytes"));
-        await client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken);
+        await client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken);
 
         // Quotes stripped first: .NET leaves them off a header value that is already a valid token,
         // so asserting on the quoted form would be testing the framework's formatting rather than
@@ -183,6 +183,29 @@ public class AttachmentApiTests
         Assert.True(
             body.IndexOf("the bytes", StringComparison.Ordinal) > filePart,
             $"the bytes do not follow the file part's own header: {body}");
+    }
+
+    [Fact]
+    public async Task An_upload_names_the_project_only_when_given_one()
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"file_url":"https://files.todoist.test/a"}"""),
+        });
+        var client = new TodoistApiClient(new HttpClient(handler));
+
+        using var first = new MemoryStream([1, 2, 3]);
+        await client.UploadAsync("tok", first, "a.pdf", "w1", TestContext.Current.CancellationToken);
+        var named = handler.LastBody!.Replace("\"", string.Empty).ReplaceLineEndings("\n");
+
+        using var second = new MemoryStream([1, 2, 3]);
+        await client.UploadAsync("tok", second, "a.pdf", null, TestContext.Current.CancellationToken);
+
+        Assert.Contains("name=project_id\n\nw1\n", named);
+        Assert.True(
+            named.IndexOf("name=project_id", StringComparison.Ordinal) < named.IndexOf("name=file;", StringComparison.Ordinal),
+            $"the project comes after the file, too late to say whose limit it's held to: {named}");
+        Assert.DoesNotContain("project_id", handler.LastBody);
     }
 
     [Fact]
@@ -209,7 +232,7 @@ public class AttachmentApiTests
         })));
 
         using var file = new MemoryStream([1, 2, 3]);
-        await Assert.ThrowsAsync<TodoistNetworkException>(() => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<TodoistNetworkException>(() => client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken));
     }
 
     // ---- Deleting ---------------------------------------------------------------------------------
@@ -247,7 +270,7 @@ public class AttachmentApiTests
         var download = await Assert.ThrowsAsync<TodoistNetworkException>(
             () => client.DownloadAsync("tok", "https://files.todoist.com/a", destination, ct: TestContext.Current.CancellationToken));
         var upload = await Assert.ThrowsAsync<TodoistNetworkException>(
-            () => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+            () => client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken));
         var delete = await Assert.ThrowsAsync<TodoistNetworkException>(
             () => client.DeleteUploadAsync("tok", "https://files.todoist.com/a", TestContext.Current.CancellationToken));
 
@@ -260,7 +283,7 @@ public class AttachmentApiTests
         var client = new TodoistApiClient(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized))));
         using var file = new MemoryStream([1]);
 
-        await Assert.ThrowsAsync<TodoistAuthException>(() => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<TodoistAuthException>(() => client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<TodoistAuthException>(
             () => client.DeleteUploadAsync("tok", "https://files.todoist.com/a", TestContext.Current.CancellationToken));
     }
@@ -279,7 +302,7 @@ public class AttachmentApiTests
         var download = await Assert.ThrowsAsync<TodoistNetworkException>(
             () => client.DownloadAsync("tok", "https://files.todoist.com/a", destination, ct: TestContext.Current.CancellationToken));
         var upload = await Assert.ThrowsAsync<TodoistNetworkException>(
-            () => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+            () => client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken));
         var delete = await Assert.ThrowsAsync<TodoistNetworkException>(
             () => client.DeleteUploadAsync("tok", "https://files.todoist.com/a", TestContext.Current.CancellationToken));
 
@@ -299,7 +322,7 @@ public class AttachmentApiTests
 
         await Assert.ThrowsAsync<TodoistAuthException>(
             () => client.DownloadAsync("tok", "https://files.todoist.com/a", destination, ct: TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<TodoistAuthException>(() => client.UploadAsync("tok", file, "a.pdf", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<TodoistAuthException>(() => client.UploadAsync("tok", file, "a.pdf", null, TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<TodoistAuthException>(
             () => client.DeleteUploadAsync("tok", "https://files.todoist.com/a", TestContext.Current.CancellationToken));
     }

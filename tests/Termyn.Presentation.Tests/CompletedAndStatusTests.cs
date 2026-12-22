@@ -77,8 +77,8 @@ public class CompletedViewTests
         public Task DownloadAsync(string token, string fileUrl, Stream destination, IProgress<long>? progress = null, CancellationToken ct = default)
             => inner.DownloadAsync(token, fileUrl, destination, progress, ct);
 
-        public Task<System.Text.Json.Nodes.JsonObject> UploadAsync(string token, Stream content, string fileName, CancellationToken ct = default)
-            => inner.UploadAsync(token, content, fileName, ct);
+        public Task<System.Text.Json.Nodes.JsonObject> UploadAsync(string token, Stream content, string fileName, string? projectId, CancellationToken ct = default)
+            => inner.UploadAsync(token, content, fileName, projectId, ct);
 
         public Task DeleteUploadAsync(string token, string fileUrl, CancellationToken ct = default) => inner.DeleteUploadAsync(token, fileUrl, ct);
     }

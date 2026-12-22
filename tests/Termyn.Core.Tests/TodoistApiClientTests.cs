@@ -89,7 +89,7 @@ public class TodoistApiClientTests
             idle: TimeSpan.FromMilliseconds(500));
 
         using var file = new TricklingStream(8, TimeSpan.FromMilliseconds(100));
-        var attachment = await client.UploadAsync("tok", file, "a.bin", TestContext.Current.CancellationToken);
+        var attachment = await client.UploadAsync("tok", file, "a.bin", null, TestContext.Current.CancellationToken);
 
         Assert.Equal("https://files.todoist.com/a", attachment["file_url"]!.ToString());
     }
@@ -105,7 +105,7 @@ public class TodoistApiClientTests
             idle: TimeSpan.FromMilliseconds(250));
 
         using var file = new MemoryStream([1, 2, 3]);
-        var attachment = await client.UploadAsync("tok", file, "a.bin", TestContext.Current.CancellationToken);
+        var attachment = await client.UploadAsync("tok", file, "a.bin", null, TestContext.Current.CancellationToken);
 
         Assert.Equal("https://files.todoist.com/a", attachment["file_url"]!.ToString());
     }
@@ -129,7 +129,7 @@ public class TodoistApiClientTests
         var client = new TodoistApiClient(new HttpClient(new SilentHandler()), idle: TimeSpan.FromMilliseconds(250));
 
         using var file = new MemoryStream([1, 2, 3]);
-        var running = Record.ExceptionAsync(() => client.UploadAsync("tok", file, "a.bin", TestContext.Current.CancellationToken)).AsTask();
+        var running = Record.ExceptionAsync(() => client.UploadAsync("tok", file, "a.bin", null, TestContext.Current.CancellationToken)).AsTask();
         var finished = await Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
 
         Assert.Same(running, finished);

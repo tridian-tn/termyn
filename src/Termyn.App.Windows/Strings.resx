@@ -955,10 +955,6 @@ It's a kind of file that can run programs on this computer. Only open it if you 
     <value>Attach a file to this comment</value>
     <comment>Title bar of the file picker for attaching a file.</comment>
   </data>
-  <data name="AttachTooBig" xml:space="preserve">
-    <value>{0} is {1} MB, and this Todoist plan takes files up to {2} MB.</value>
-    <comment>Message when the picked file is too big to attach. {0} is the file's name, {1} its size and {2} the plan's limit.</comment>
-  </data>
   <data name="Uploading" xml:space="preserve">
     <value>Uploading {0}…  Esc to stop</value>
     <comment>Progress under the comments. {0} is the file's name.</comment>

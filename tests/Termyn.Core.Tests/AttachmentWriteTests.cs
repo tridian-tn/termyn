@@ -139,6 +139,31 @@ public class AttachmentWriteTests
         Assert.Empty(api.Uploaded);
     }
 
+    // ---- Whose plan limits it ---------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("i2")]
+    [InlineData("w1")]
+    public async Task A_file_for_a_workspace_project_is_uploaded_naming_the_project(string owner)
+    {
+        // Todoist holds an upload to the account's own limit unless it's told the project.
+        var (engine, api) = Seeded(InWorkspace);
+
+        await engine.AddCommentWithFileAsync(owner, string.Empty, File(), "agenda.pdf", TestContext.Current.CancellationToken);
+
+        Assert.Equal("w1", Assert.Single(api.UploadProjects));
+    }
+
+    [Fact]
+    public async Task A_file_for_one_of_the_accounts_own_projects_names_none()
+    {
+        var (engine, api) = Seeded(InWorkspace);
+
+        await engine.AddCommentWithFileAsync("i1", string.Empty, File(), "agenda.pdf", TestContext.Current.CancellationToken);
+
+        Assert.Null(Assert.Single(api.UploadProjects));
+    }
+
     // ---- Taking one off ---------------------------------------------------------------------------
 
     [Fact]
@@ -209,6 +234,13 @@ public class AttachmentWriteTests
     }
 
     // ---- Setup ------------------------------------------------------------------------------------
+
+    /// <summary>A workspace's project, and a task in it.</summary>
+    private static readonly (string Type, string Id, string Json)[] InWorkspace =
+    [
+        ("projects", "w1", """{"id":"w1","name":"Launch","workspace_id":"ws1"}"""),
+        ("items", "i2", """{"id":"i2","content":"Plan it","project_id":"w1"}"""),
+    ];
 
     private static (SyncEngine Engine, FakeApi Api) Seeded(params (string Type, string Id, string Json)[] resources)
         => Seeded("tok", resources);

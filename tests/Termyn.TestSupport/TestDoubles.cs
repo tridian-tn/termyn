@@ -184,6 +184,9 @@ public sealed class FakeApi : ITodoistApi
     /// <summary>The bytes each upload actually carried, so a test can check what was sent.</summary>
     public List<byte[]> Uploaded = [];
 
+    /// <summary>The project each upload named, null where it named none.</summary>
+    public List<string?> UploadProjects = [];
+
     public async Task DownloadAsync(string token, string fileUrl, Stream destination, IProgress<long>? progress = null, CancellationToken ct = default)
     {
         Downloaded.Add(fileUrl);
@@ -200,11 +203,12 @@ public sealed class FakeApi : ITodoistApi
         progress?.Report(bytes.Length);
     }
 
-    public async Task<JsonObject> UploadAsync(string token, Stream content, string fileName, CancellationToken ct = default)
+    public async Task<JsonObject> UploadAsync(string token, Stream content, string fileName, string? projectId, CancellationToken ct = default)
     {
         using var buffer = new MemoryStream();
         await content.CopyToAsync(buffer, ct);
         Uploaded.Add(buffer.ToArray());
+        UploadProjects.Add(projectId);
 
         if (TransferHold is { } hold)
             await hold.WaitAsync(ct);

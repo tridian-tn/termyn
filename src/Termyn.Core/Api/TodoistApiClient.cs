@@ -293,13 +293,16 @@ public sealed class TodoistApiClient : ITodoistApi
     /// large one on a slow link finishes. The wait for the answer once it has all gone gets the
     /// same allowance again.
     /// </remarks>
-    public async Task<JsonObject> UploadAsync(string token, Stream content, string fileName, CancellationToken ct = default)
+    public async Task<JsonObject> UploadAsync(string token, Stream content, string fileName, string? projectId, CancellationToken ct = default)
     {
         try
         {
             using var stall = new Stall(ct, _idle);
 
             using var form = new MultipartFormDataContent();
+
+            // Ahead of the file, so whose limit applies is known before the bytes start to arrive.
+            if (projectId is not null) form.Add(new StringContent(projectId), "project_id");
 
             // Two parts, and the names matter: the bytes go under "file", and the name Todoist should
             // store it as goes under "file_name" as a field of its own. Putting the bytes under

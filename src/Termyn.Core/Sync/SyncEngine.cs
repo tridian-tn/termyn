@@ -3110,6 +3110,26 @@ public sealed class SyncEngine
             return OwnerFieldFor(Promoted(ownerId)) is not null;
     }
 
+    /// <summary>
+    /// The plan that limits a file put on this task or project: its workspace's in a workspace
+    /// project, whatever the account's own allows, and the account's anywhere else.
+    /// </summary>
+    /// <param name="ownerId">The task or project the file's going on</param>
+    /// <returns>The limits, null when Todoist hasn't said, and whether they're a workspace's</returns>
+    public (PlanLimits? Limits, bool FromWorkspace) UploadLimitsFor(string? ownerId)
+    {
+        lock (_gate)
+        {
+            if (ownerId is null || WorkspaceProjectOf(Promoted(ownerId))?.WorkspaceId is not { } workspaceId)
+            {
+                return (Model.PlanLimits(), false);
+            }
+
+            var workspace = Model.Get(ResourceType.Workspaces, workspaceId);
+            return (workspace is null ? null : Projections.ToWorkspace(workspace).Limits, true);
+        }
+    }
+
     /// <summary>Adds a comment to a task or a project and queues a <c>note_add</c>.</summary>
     /// <param name="ownerId">The task or project to comment on</param>
     /// <param name="content">The comment, as markdown</param>
@@ -3158,12 +3178,14 @@ public sealed class SyncEngine
     public async Task<string?> AddCommentWithFileAsync(string ownerId, string content, Stream file, string fileName, CancellationToken ct = default)
     {
         string token;
+        string? projectId;
         lock (_gate)
         {
             if (OwnerFieldFor(Promoted(ownerId)) is null)
                 return null;
 
             token = TokenOrThrow();
+            projectId = WorkspaceProjectOf(Promoted(ownerId))?.Id;
         }
 
         // Outside the gate, as every network call is: this one can take a minute on a large file,
@@ -3171,7 +3193,7 @@ public sealed class SyncEngine
         JsonObject attachment;
         try
         {
-            attachment = await _api.UploadAsync(token, file, fileName, ct);
+            attachment = await _api.UploadAsync(token, file, fileName, projectId, ct);
         }
         catch (TodoistAuthException)
         {
@@ -3325,6 +3347,20 @@ public sealed class SyncEngine
             return ("project_id", ResourceType.ProjectNotes);
 
         return null;
+    }
+
+    /// <summary>The workspace project a comment's owner is in, or is.</summary>
+    /// <param name="ownerId">The task or project, by its current id</param>
+    /// <returns>The project, or null when it's one of the account's own or isn't held</returns>
+    private Project? WorkspaceProjectOf(string ownerId)
+    {
+        var projectId = Model.Get(ResourceType.Items, ownerId) is { } item ? JsonRead.String(item, "project_id") : ownerId;
+
+        return projectId is not null
+            && Model.Get(ResourceType.Projects, Promoted(projectId)) is { } json
+            && Projections.ToProject(json) is { WorkspaceId: not null } project
+                ? project
+                : null;
     }
 
     /// <summary>Where a comment is filed, or null when the id isn't one.</summary>
