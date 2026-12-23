@@ -485,7 +485,7 @@ internal sealed class CommentsPane : NSViewController
             ? Strings.CommentsNothingSelected
             : _canComment
                 ? Strings.CommentsNone
-                : Strings.CommentsReadOnly;
+                : _presenter.CommentRefusal(_owner) ?? Strings.CommentsReadOnly;
 
         _empty.Hidden = _comments.Count > 0;
     }

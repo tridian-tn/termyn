@@ -83,6 +83,22 @@ public sealed class CommentsPaneTests : IDisposable
     }
 
     [AppKitFact]
+    public void A_project_that_takes_no_comments_says_so_and_offers_no_box()
+    {
+        var (pane, presenter, window) = Pane(more: store =>
+        {
+            store.PutResource("projects", "w", """{"id":"w","name":"Team","can_comment":false}""");
+            store.PutResource("items", "t", """{"id":"t","content":"Theirs","project_id":"w","child_order":1}""");
+        });
+        using var _ = window;
+
+        pane.Show(TaskSubject(presenter, "t"));
+
+        Assert.Equal("You can't comment in Team.", pane.Placeholder);
+        Assert.False(pane.CanComment);
+    }
+
+    [AppKitFact]
     public void Comments_nobody_is_looking_at_are_not_read_in()
     {
         // The pane is asked on every render, a sync's included, while the description's in front.

@@ -1,4 +1,5 @@
 using CoreGraphics;
+using Termyn.Core.Sync;
 using Termyn.Presentation;
 
 namespace Termyn.App.Mac.Tests;
@@ -82,11 +83,36 @@ public class SidebarControllerTests
         Assert.Null(outline.MenuForEvent(click));
     }
 
-    private static (SidebarController Sidebar, SidebarCommands Edits, MainPresenter Presenter) Sidebar()
+    [AppKitFact]
+    public void The_delete_key_over_a_project_the_role_wont_let_go_says_why()
     {
-        var presenter = FakeAccount.Presenter();
+        var said = new List<string>();
+        var (sidebar, _, presenter) = Sidebar(said.Add, store =>
+        {
+            store.PutResource("workspaces", "ws", """{"id":"ws","name":"Workspace","role":"MEMBER"}""");
+            store.PutResource("projects", "w", """{"id":"w","name":"Team","workspace_id":"ws","role":"EDIT_ONLY"}""");
+        });
+        using var window = new NSWindow(new CGRect(0, 0, 300, 900), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false);
+        window.ContentView = sidebar.View;
+        presenter.SelectByKey("project:w");
+        sidebar.Render(presenter.Sidebar, presenter.SelectedKey);
+        Assert.Equal("w", sidebar.SelectedNode?.Id);
+
+        const string delete = "\u007f";
+        var outline = (NSOutlineView)((NSScrollView)sidebar.View).DocumentView!;
+        outline.KeyDown(NSEvent.KeyEvent(
+            NSEventType.KeyDown, CGPoint.Empty, 0, 0, window.WindowNumber, null!, delete, delete, false, 51)!);
+
+        Assert.Equal(["Your role in Team doesn't let you delete the project."], said);
+    }
+
+    private static (SidebarController Sidebar, SidebarCommands Edits, MainPresenter Presenter) Sidebar(
+        Action<string>? say = null,
+        Action<InMemorySnapshotStore>? prepare = null)
+    {
+        var presenter = FakeAccount.Presenter(prepare: prepare);
         var commands = FakeAccount.Commands(presenter);
-        var edits = new SidebarCommands(presenter, commands, _ => { });
+        var edits = new SidebarCommands(presenter, commands, say ?? (_ => { }));
         return (new SidebarController(key => presenter.SelectByKey(key), commands, edits), edits, presenter);
     }
 

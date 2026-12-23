@@ -101,6 +101,33 @@ public sealed class DescriptionDraft
     }
 
     /// <summary>
+    /// Writes the edit, if there is one, and counts the box as still unsaved if the write fails.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Take"/> on its own marks the box saved before anything's been written. A write that
+    /// was then refused left the box looking clean, and the next refresh put the account's copy back
+    /// over what had been typed.
+    /// </remarks>
+    /// <param name="current">What is in the box now</param>
+    /// <param name="write">Writes a description, given what kind of thing it's on, which one, and the text</param>
+    public void Save(string current, Action<SubjectKind, string, string> write)
+    {
+        var opened = Opened;
+        if (Take(current) is not { } edit) return;
+
+        try
+        {
+            write(edit.Kind, edit.OwnerId, edit.Text);
+        }
+        catch
+        {
+            // Only while the box is still on it. What it's opened on since has nothing to do with this.
+            if (Kind == edit.Kind && OwnerId == edit.OwnerId) Opened = opened;
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Whether a republished description can be shown, or whether it would land on top of an edit
     /// in progress. A sync runs every forty-five seconds and must not overwrite what is being typed.
     /// </summary>

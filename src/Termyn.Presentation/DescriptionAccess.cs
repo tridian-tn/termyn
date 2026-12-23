@@ -16,7 +16,10 @@ public enum DescriptionAccess
     /// <summary>Shown, and what is typed will be kept.</summary>
     Writable,
 
-    /// <summary>Shown but not written to here — a completed task, held apart from the live model.</summary>
+    /// <summary>
+    /// Shown but not written to here — a completed task, held apart from the live model, or one in a
+    /// project the account's role doesn't let it change.
+    /// </summary>
     ReadOnly,
 
     /// <summary>

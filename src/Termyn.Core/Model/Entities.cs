@@ -166,6 +166,16 @@ public sealed class Project
     /// folders, so the two sets aren't put in one order.
     /// </remarks>
     public string? WorkspaceId { get; init; }
+
+    /// <summary>The account's role in it, as Todoist names it, or null when it hasn't said.</summary>
+    /// <remarks>What it amounts to is <see cref="ProjectAccess"/>'s to say.</remarks>
+    public string? Role { get; init; }
+
+    /// <summary>Whether it's left over from a plan that has ended, and so can only be looked at.</summary>
+    public bool IsFrozen { get; init; }
+
+    /// <summary>Whether the account can comment in it. True until Todoist says otherwise.</summary>
+    public bool CanComment { get; init; } = true;
 }
 
 /// <summary>A team workspace the account belongs to.</summary>
@@ -182,6 +192,9 @@ public sealed class Workspace
     /// isn't one to check: Todoist takes a Pro account's where the workspace's plan has none.
     /// </remarks>
     public PlanLimits? Limits { get; init; }
+
+    /// <summary>The account's role in it, as Todoist names it, or null when it hasn't said.</summary>
+    public string? Role { get; init; }
 }
 
 /// <summary>Walks the project tree, which several callers need and none can assume is ordered.</summary>

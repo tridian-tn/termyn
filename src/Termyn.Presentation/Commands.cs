@@ -115,6 +115,10 @@ public enum AppCommand
 /// goes. Its real depth, not its indent on screen, which is nought for a task whose parent isn't in
 /// the view
 /// </param>
+/// <param name="Allowed">
+/// What the account may do to it, going by its role in the project. Everything unless something
+/// says otherwise, since most accounts are never limited
+/// </param>
 public sealed record TaskAbilities(
     bool CanIndent = false,
     bool CanOutdent = false,
@@ -122,7 +126,8 @@ public sealed record TaskAbilities(
     bool CanMoveDown = false,
     bool CanMoveTo = false,
     bool CanShowInTodoist = false,
-    bool CanAddSubtask = false)
+    bool CanAddSubtask = false,
+    ProjectActions Allowed = ProjectActions.All)
 {
     /// <summary>No task in hand, so nothing is on offer.</summary>
     public static readonly TaskAbilities None = new();
@@ -258,7 +263,7 @@ public sealed record CommandContext(
     {
         0 => TaskAbilities.None,
         1 => Abilities ?? TaskAbilities.None,
-        _ => new TaskAbilities(CanMoveTo: Abilities?.CanMoveTo == true),
+        _ => new TaskAbilities(CanMoveTo: Abilities?.CanMoveTo == true, Allowed: Abilities?.Allowed ?? ProjectActions.All),
     };
 
     /// <summary>
@@ -366,11 +371,44 @@ public static class Commands
            || (IsSelectionCommand(command) && command is not AppCommand.ShowSelectionInTodoist)
            || command is AppCommand.NewTask or AppCommand.NewProject or AppCommand.NewSection or AppCommand.QuickAdd;
 
+    /// <summary>
+    /// What the account has to be allowed to do in a project before a command can be run there.
+    /// </summary>
+    /// <remarks>
+    /// Every role can set reminders, so only a frozen project refuses those. Starring a project and
+    /// moving one need nothing, being about the account's own list. Quick add names its project as it
+    /// goes, so there's none to ask about until it's sent.
+    /// </remarks>
+    /// <param name="command">The command</param>
+    /// <param name="selection">The kind of sidebar row it's for, which some of them turn on</param>
+    /// <returns>What it takes, which is nothing for a command no project has a say in</returns>
+    public static ProjectActions Needs(AppCommand command, SidebarKind? selection = null) => command switch
+    {
+        AppCommand.ToggleComplete => ProjectActions.CompleteTasks,
+        AppCommand.Reminders => ProjectActions.Remind,
+        AppCommand.ShowInProject or AppCommand.ShowInTodoist => ProjectActions.None,
+        _ when IsTaskCommand(command) => ProjectActions.EditTasks,
+
+        AppCommand.NewTask or AppCommand.NewSection => ProjectActions.EditTasks,
+
+        AppCommand.RenameSelection or AppCommand.DeleteSelection or AppCommand.MoveSelectionUp or AppCommand.MoveSelectionDown
+            when selection is SidebarKind.Section => ProjectActions.EditTasks,
+
+        AppCommand.RenameSelection when selection is SidebarKind.Project => ProjectActions.Rename,
+        AppCommand.DeleteSelection when selection is SidebarKind.Project => ProjectActions.Delete,
+
+        _ => ProjectActions.None,
+    };
+
     /// <summary>How a command should be shown, given what is currently selected.</summary>
     public static CommandState StateOf(AppCommand command, CommandContext context)
     {
         var state = Unguarded(command, context);
-        return context.ReconnectNeeded && IsWrite(command) ? state with { Enabled = false } : state;
+        var allowed = IsTaskCommand(command) ? context.Can.Allowed : context.SelectionCan.Allowed;
+
+        return (context.ReconnectNeeded && IsWrite(command)) || !allowed.HasFlag(Needs(command, context.Selection?.Kind))
+            ? state with { Enabled = false }
+            : state;
     }
 
     /// <summary>How a command would be shown if the account could be written to.</summary>

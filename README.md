@@ -101,6 +101,9 @@ and remembered folded.
 - **Find** by searching, by a saved filter, or through the command palette.
 - **Offline first.** Every change is applied locally and queued; the sync loop reconciles in the
   background and says what it couldn't land.
+- **Team workspaces.** Their projects are grouped under the workspace's name, and a change your role
+  in one doesn't allow is refused before it's made. [What each role
+  allows](docs/project-permissions.md).
 
 Saved filters are evaluated locally against as much of Todoist's grammar as a task can answer on
 its own. Anything outside that — who a task is assigned to, which workspace it is in — is refused
@@ -146,6 +149,7 @@ Written where a decision took long enough to be worth explaining twice.
 | [docs/performance.md](docs/performance.md) | The start-up and rendering budgets, and what was measured against them |
 | [docs/description-editor.md](docs/description-editor.md) | How the markdown panel draws and edits the same text |
 | [docs/comments-pane.md](docs/comments-pane.md) | How comments and their attachments are shown |
+| [docs/project-permissions.md](docs/project-permissions.md) | What each role in a team project allows, and where it's checked |
 | [docs/portable-split.md](docs/portable-split.md) | What in the Windows app belongs below the UI, and what doesn't |
 
 ## Licence

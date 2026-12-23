@@ -69,6 +69,15 @@ internal sealed class SidebarCommands(MainPresenter presenter, TaskCommands task
         SelectionAbilities: presenter.SelectionAbilitiesFor(node),
         ReconnectNeeded: presenter.ReconnectNeeded));
 
+    /// <summary>
+    /// Why a command can't be run on a row, where it's the project that won't have it.
+    /// </summary>
+    /// <param name="command">The command</param>
+    /// <param name="node">The row it'd act on, or null for none</param>
+    /// <returns>The reason, or null when there's nothing to say: it can run, or the row's the wrong kind for it</returns>
+    public string? Refusal(AppCommand command, SidebarNode? node)
+        => node is null || presenter.ReconnectNeeded ? null : presenter.RefusalFor(command, node);
+
     /// <summary>What a command is called on a Mac, in the words and case its menus use.</summary>
     /// <param name="command">The command</param>
     /// <param name="state">How it stands, for the entries this window has no words of its own for</param>
@@ -95,7 +104,7 @@ internal sealed class SidebarCommands(MainPresenter presenter, TaskCommands task
     }
 
     /// <summary>
-    /// Runs a command on a sidebar row, if it can run now.
+    /// Runs a command on a sidebar row, if it can run now, and says why if the project won't have it.
     /// </summary>
     /// <remarks>
     /// Asked again here rather than trusted to whatever reached it: a menu is checked when it opens,
@@ -106,7 +115,10 @@ internal sealed class SidebarCommands(MainPresenter presenter, TaskCommands task
     public void Run(AppCommand command, SidebarNode? node)
     {
         if (!State(command, node).Enabled)
+        {
+            if (Refusal(command, node) is { } refusal) say(refusal);
             return;
+        }
 
         switch (command)
         {

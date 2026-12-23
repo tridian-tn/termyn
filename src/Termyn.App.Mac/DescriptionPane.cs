@@ -18,8 +18,8 @@ namespace Termyn.App.Mac;
 /// The rules about when a description is saved and when a sync may replace it are the Windows
 /// panel's, through the same <see cref="DescriptionDraft"/>: written after a pause in the typing, on
 /// leaving it and on moving to something else; never written untouched over an edit made on the web;
-/// never replaced under someone who is part-way through a sentence. What's typed while the token is
-/// turned away is held for its own task until it can be written.
+/// never replaced under someone who is part-way through a sentence. What's typed and can't be written,
+/// with the token turned away or the role in the project lowered, is held for its own task until it can.
 ///
 /// Undo is the text view's own, kept per description: the styling is set on the storage directly,
 /// which a text view doesn't take as an edit, so ⌘Z undoes typing and never the highlighting.
@@ -48,11 +48,10 @@ internal sealed class DescriptionPane : NSViewController
     private NSTimer? _saving;
 
     /// <summary>
-    /// A description typed while the token was turned away and not yet written, kept for the task or
-    /// project it was typed into once the pane has moved on. One is enough: the pane is read-only
-    /// until a token comes, so nothing else can be typed meanwhile.
+    /// Descriptions typed and not yet written, each kept for the task or project it was typed into
+    /// once the pane has moved on. Written by the first save that can.
     /// </summary>
-    private (SubjectKind Kind, string OwnerId, string Text)? _held;
+    private readonly HeldDescriptions _held;
 
     /// <param name="presenter">Whose descriptions they are</param>
     /// <param name="guarded">Runs a write, saying in the window if it fails</param>
@@ -60,6 +59,7 @@ internal sealed class DescriptionPane : NSViewController
     {
         _presenter = presenter;
         _guarded = guarded;
+        _held = new HeldDescriptions(presenter.CurrentIdOf);
         _reading = new ReadingView(this);
         _writing = new WritingView(this);
     }
@@ -201,9 +201,10 @@ internal sealed class DescriptionPane : NSViewController
                 var before = _access;
                 ShowAccess(access);
 
-                // A token back after one was turned away: what was typed meanwhile, or held for
-                // another subject, is written now. Nothing else would: the markdown was taken off
-                // the screen when it went read-only, so there's no leaving it to save on.
+                // A token back after one was turned away, or a role put back: what was typed
+                // meanwhile, or held for another subject, is written now. Nothing else would: the
+                // markdown was taken off the screen when it went read-only, so there's no leaving
+                // it to save on.
                 if (access == DescriptionAccess.Writable && before == DescriptionAccess.ReadOnly)
                     Save();
             }
@@ -223,16 +224,15 @@ internal sealed class DescriptionPane : NSViewController
         }
 
         // What was typed belongs to the subject being left, so it goes before the pane is refilled.
-        // With the token turned away it can't be written yet, so it's held for its own subject.
-        if (_presenter.ReconnectNeeded && _draft.Take(_writing.Value) is { } unsaved)
-            _held = unsaved;
-        else
-            Save();
+        // If it's still unsaved after that, the token's been turned away or the project won't have it,
+        // so it's held for its own subject.
+        Save();
+        if (_draft.Take(_writing.Value) is { } unsaved) _held.Hold(unsaved);
 
         _draft.Open(kind, id, _presenter.DescriptionOf(kind, id));
 
         // Back on the one held, the pane opens on what was typed, still to be saved.
-        var shown = TakeHeld(kind, id) ?? _draft.Opened;
+        var shown = _held.Take(kind, id) ?? _draft.Opened;
         Fill(shown, keepPlace: false);
 
         ShowAccess(_presenter.AccessToDescriptionOf(kind, id));
@@ -240,16 +240,6 @@ internal sealed class DescriptionPane : NSViewController
         // Nothing written has nothing to read, and a rendering of nothing gives no sign it would
         // take any typing. So an empty one opens ready to write.
         SetWriting(shown.Length == 0 && _access == DescriptionAccess.Writable, focus: false);
-    }
-
-    /// <summary>The held description, if it belongs to this subject, letting go of it.</summary>
-    private string? TakeHeld(SubjectKind kind, string? id)
-    {
-        if (id is null || _held is not { } held || held.Kind != kind || _presenter.CurrentIdOf(held.OwnerId) != id)
-            return null;
-
-        _held = null;
-        return held.Text;
     }
 
     /// <summary>Takes a republished description, unless it would land on top of something being typed.</summary>
@@ -418,22 +408,16 @@ internal sealed class DescriptionPane : NSViewController
         _saving?.Invalidate();
         _saving = null;
 
-        // Left in the pane while the token's been turned away. Taking the draft would mark it saved,
-        // and the next refresh would put the old text back over it; kept, it's still there to save
-        // once a token comes.
+        // Left in the pane while the token's been turned away, and still there to save once one comes.
+        // Tried anyway, it'd only be refused, and the banner already says why.
         if (_presenter.ReconnectNeeded)
             return;
 
-        // A description held for a task or project the pane moved on from while there was no
-        // token to write it with.
-        if (_held is { } held)
-        {
-            _held = null;
-            _guarded(() => _presenter.SetDescription(held.Kind, _presenter.CurrentIdOf(held.OwnerId), held.Text));
-        }
+        // Any the pane moved on from while they couldn't be written.
+        _guarded(() => _held.Save(_presenter.SetDescription));
 
-        if (_draft.Take(_writing.Value) is { } edit)
-            _guarded(() => _presenter.SetDescription(edit.Kind, edit.OwnerId, edit.Text));
+        // One that's refused stays in the pane unsaved, with the reason in the subtitle.
+        _guarded(() => _draft.Save(_writing.Value, _presenter.SetDescription));
     }
 
     /// <summary>Something was typed: styled as it stands, and saved once the typing pauses.</summary>
