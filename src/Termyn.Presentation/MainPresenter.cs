@@ -810,7 +810,7 @@ public sealed class MainPresenter
             sectionId = view.SectionId;
         }
 
-        Add(parse, projectId, sectionId);
+        AddOrRefuse(parse, projectId, sectionId);
 
         // Said from the text rather than from the model: the words the user typed are the ones that
         // go in, and a new id each time so two captures are never folded into one.
@@ -833,6 +833,24 @@ public sealed class MainPresenter
     {
         if (parse.IsRecurrence)
             throw new CaptureRefusedException(Strings.CaptureNoRepeat);
+    }
+
+    /// <summary>
+    /// Queues a task as <see cref="Add"/> does, turning away one the account can't add there the way
+    /// a repeat is: with the reason, and the words handed back.
+    /// </summary>
+    /// <inheritdoc cref="Add"/>
+    /// <exception cref="CaptureRefusedException">The project it'd go in doesn't let the account add to it</exception>
+    private string AddOrRefuse(QuickAddParse parse, string? projectId, string? sectionId, string? parentId = null)
+    {
+        try
+        {
+            return Add(parse, projectId, sectionId, parentId);
+        }
+        catch (NotPermittedException refused)
+        {
+            throw new CaptureRefusedException(refused.Message);
+        }
     }
 
     /// <summary>
@@ -931,7 +949,9 @@ public sealed class MainPresenter
     /// The new task's id, or null when there was nothing to add, nowhere to put it, or the parent
     /// can't take one: it's finished, or already as deep as Todoist goes
     /// </returns>
-    /// <exception cref="CaptureRefusedException">The text names a repeat, which only the server reads</exception>
+    /// <exception cref="CaptureRefusedException">
+    /// The text names a repeat, which only the server reads, or the project doesn't let the account add to it
+    /// </exception>
     public string? AddSubtask(string parentId, string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -949,7 +969,7 @@ public sealed class MainPresenter
         Refuse(parse);
 
         var under = Named(parentId);
-        var id = Add(parse, parent.ProjectId, parent.SectionId, parentId);
+        var id = AddOrRefuse(parse, parent.ProjectId, parent.SectionId, parentId);
 
         Unfold(parentId);
 
@@ -1751,10 +1771,15 @@ public sealed class MainPresenter
     {
         // Out of the live model: a completed task fetched from the archive. Shown, not written to,
         // because an edit would be declined rather than queued.
-        (SubjectKind.Task, { } task) => _engine.Holds(task) ? DescriptionAccess.Writable : DescriptionAccess.ReadOnly,
+        // Nor one the account's role in the project won't let it change.
+        (SubjectKind.Task, { } task) => _engine.Holds(task) && _engine.ActionsOnTasks([task]).HasFlag(ProjectActions.EditTasks)
+            ? DescriptionAccess.Writable
+            : DescriptionAccess.ReadOnly,
 
         (SubjectKind.Project, { } project) when _engine.IsInboxProject(project) => DescriptionAccess.NotKept,
-        (SubjectKind.Project, { } project) => _engine.HoldsProject(project) ? DescriptionAccess.Writable : DescriptionAccess.ReadOnly,
+        (SubjectKind.Project, { } project) => _engine.HoldsProject(project) && _engine.ActionsInProject(project).HasFlag(ProjectActions.EditProject)
+            ? DescriptionAccess.Writable
+            : DescriptionAccess.ReadOnly,
 
         _ => DescriptionAccess.Nothing,
     };
@@ -1812,6 +1837,13 @@ public sealed class MainPresenter
     /// turned away: the box empties as it sends, so a refused comment would take the typing with it.
     /// </summary>
     public bool CanCommentOn(string? ownerId) => !ReconnectNeeded && _engine.CanComment(ownerId);
+
+    /// <summary>
+    /// Why a task or project can't be commented on, where it's the project that won't have it.
+    /// </summary>
+    /// <param name="ownerId">The task or project, or null for neither</param>
+    /// <returns>The reason, or null when the project allows it, whatever else might not</returns>
+    public string? CommentRefusal(string? ownerId) => ownerId is null ? null : _engine.CommentRefusal(ownerId);
 
     /// <summary>Adds a comment to a task or a project.</summary>
     /// <param name="ownerId">The task or project to comment on</param>
@@ -2675,7 +2707,7 @@ public sealed class MainPresenter
     /// in the same one.
     /// </summary>
     /// <param name="ids">The tasks about to move</param>
-    /// <returns>Every project and section the sidebar shows</returns>
+    /// <returns>Every project and section the sidebar shows that the account can add tasks to</returns>
     public IReadOnlyList<MoveDestination> DestinationsFor(IReadOnlyList<string> ids)
     {
         var snapshot = _engine.Snapshot();
@@ -2694,7 +2726,7 @@ public sealed class MainPresenter
                                          && t.SectionId == first.SectionId
                                          && (t.ProjectId ?? snapshot.InboxProjectId) == (first.ProjectId ?? snapshot.InboxProjectId));
 
-        return MoveDestinations.From(Sidebar, together ? first : null, snapshot.InboxProjectId);
+        return OpenTo(MoveDestinations.From(Sidebar, together ? first : null, snapshot.InboxProjectId));
     }
 
     /// <summary>
@@ -2749,7 +2781,34 @@ public sealed class MainPresenter
     {
         0 => TaskAbilities.None,
         1 => AbilitiesFor(ids[0]),
-        _ => new TaskAbilities(CanMoveTo: ids.All(_engine.Holds)),
+        _ => new TaskAbilities(CanMoveTo: ids.All(_engine.Holds), Allowed: _engine.ActionsOnTasks(ids)),
+    };
+
+    /// <summary>
+    /// Why a command can't be run on some tasks, where it's a project they're in that won't have it.
+    /// </summary>
+    /// <remarks>
+    /// For a keystroke, which reaches a command without a menu having opened to grey it. Asked before
+    /// anything's opened to ask the user for more, so they aren't refused after they've answered.
+    /// </remarks>
+    /// <param name="command">The command</param>
+    /// <param name="ids">The tasks it'd run on</param>
+    /// <returns>The reason, or null when every project they're in allows it</returns>
+    public string? RefusalFor(AppCommand command, params IReadOnlyList<string> ids)
+        => Commands.Needs(command) is var needed and not ProjectActions.None ? _engine.RefusalForTasks(ids, needed) : null;
+
+    /// <summary>
+    /// Why a command can't be run on a sidebar row, where it's the project that won't have it.
+    /// </summary>
+    /// <param name="command">The command</param>
+    /// <param name="node">The row it'd run on</param>
+    /// <returns>The reason, or null when the project allows it, or the row isn't in one</returns>
+    public string? RefusalFor(AppCommand command, SidebarNode node) => (Commands.Needs(command, node.Kind), node.Kind) switch
+    {
+        (ProjectActions.None, _) => null,
+        (var needed, SidebarKind.Project) => _engine.RefusalInProject(node.Id, needed),
+        (var needed, SidebarKind.Section) => _engine.RefusalInSection(node.Id, needed),
+        _ => null,
     };
 
     /// <summary>What to call each of several tasks in the history.</summary>
@@ -2779,9 +2838,18 @@ public sealed class MainPresenter
         return names;
     }
 
-    public bool Undo()
+    /// <summary>Takes back the last thing done.</summary>
+    /// <returns>False when nothing was taken back</returns>
+    public bool Undo() => Undo(out _);
+
+    /// <summary>
+    /// Takes back the last thing done, saying why if a project won't have some of it taken back.
+    /// </summary>
+    /// <param name="refusal">Why some or all of it was left as it is, or null when nothing was refused</param>
+    /// <returns>False when nothing was taken back</returns>
+    public bool Undo(out string? refusal)
     {
-        var undone = _engine.Undo();
+        var undone = _engine.Undo(out refusal);
 
         if (undone)
         {
@@ -2805,13 +2873,21 @@ public sealed class MainPresenter
         return undone;
     }
 
-    /// <summary>Does again what the last <see cref="Undo"/> took back.</summary>
-    /// <returns>False when there was nothing to redo</returns>
+    /// <summary>Does again what the last <see cref="Undo()"/> took back.</summary>
+    /// <returns>False when nothing was done again</returns>
+    public bool Redo() => Redo(out _);
+
+    /// <summary>
+    /// Does again what the last <see cref="Undo()"/> took back, saying why if a project won't have
+    /// some of it done again.
+    /// </summary>
+    /// <param name="refusal">Why some or all of it wasn't done again, or null when nothing was refused</param>
+    /// <returns>False when nothing was done again</returns>
     /// <remarks>
     /// What it ticks off again is kept on the list for a moment, the way a tick-off is, so the
     /// redo can be seen to have done something before the rows go.
     /// </remarks>
-    public bool Redo()
+    public bool Redo(out string? refusal)
     {
         bool redone;
 
@@ -2819,7 +2895,7 @@ public sealed class MainPresenter
         // finished and not yet kept, and drop it from the list.
         lock (_publishing)
         {
-            redone = _engine.Redo(out var ticked);
+            redone = _engine.Redo(out var ticked, out refusal);
 
             var now = _clock.UtcNow;
             foreach (var (id, under) in ticked)
@@ -2855,7 +2931,8 @@ public sealed class MainPresenter
                 _engine.CanMoveItem(id, 1, OneSectionAtATime),
                 _engine.Holds(id),
                 TodoistLinkFor(id) is not null,
-                _engine.CanNestUnder(id));
+                _engine.CanNestUnder(id),
+                _engine.ActionsOnTasks([id]));
 
     /// <summary>
     /// Where a task's page is in the Todoist web app.
@@ -3104,12 +3181,32 @@ public sealed class MainPresenter
     /// already sits marked.
     /// </summary>
     /// <param name="id">The task about to move</param>
-    /// <returns>Every project and section the sidebar shows</returns>
+    /// <returns>Every project and section the sidebar shows that the account can add tasks to</returns>
     public IReadOnlyList<MoveDestination> DestinationsFor(string id)
     {
         var snapshot = _engine.Snapshot();
-        return MoveDestinations.From(Sidebar, snapshot.Items.FirstOrDefault(i => i.Id == id), snapshot.InboxProjectId);
+        return OpenTo(MoveDestinations.From(Sidebar, snapshot.Items.FirstOrDefault(i => i.Id == id), snapshot.InboxProjectId));
     }
+
+    /// <summary>
+    /// The destinations a task can be put in, leaving out projects the account can't add tasks to.
+    /// </summary>
+    /// <remarks>Where the task already is stays, whatever it allows, since the picker marks it.</remarks>
+    /// <param name="destinations">Everywhere the sidebar shows</param>
+    /// <returns>The ones to offer, in the same order</returns>
+    private List<MoveDestination> OpenTo(IReadOnlyList<MoveDestination> destinations)
+        => [.. destinations.Where(d => d.Here || AllowedIn(d.Kind, d.Id).HasFlag(ProjectActions.EditTasks))];
+
+    /// <summary>What the account may do in a project, or in the project a section belongs to.</summary>
+    /// <param name="kind">Which of the two it is; anything else belongs to no project</param>
+    /// <param name="id">The project or section</param>
+    /// <returns>Everything it may do</returns>
+    private ProjectActions AllowedIn(SidebarKind kind, string id) => kind switch
+    {
+        SidebarKind.Project => _engine.ActionsInProject(id),
+        SidebarKind.Section => _engine.ActionsInSection(id),
+        _ => ProjectActions.All,
+    };
 
     /// <summary>
     /// Moves a task to the top level of a project or a section, taking its sub-tasks with it.
@@ -3165,14 +3262,16 @@ public sealed class MainPresenter
     /// a task isn't the one before it. A view across projects — Today, a label, a filter — sets tasks from
     /// different projects side by side, so a drop between two of them would quietly move a task to
     /// another project when all anyone meant was to shuffle their day. Nowhere while the token's been
-    /// turned away, since the drop would only be refused.
+    /// turned away, or in a project whose tasks the account can't change, since the drop would only
+    /// be refused.
     /// </remarks>
     public bool CanDrag
         => !ReconnectNeeded
            && Sort.IsDefault
            && !Searching
            && GroupedBy == TaskColumn.None
-           && InOneProject;
+           && InOneProject
+           && _engine.ActionsInProject(Selection.ProjectId ?? SectionProjectId(Selection)).HasFlag(ProjectActions.EditTasks);
 
     /// <summary>Whether a task can be put down where a drag is pointing, so the pointer can say so.</summary>
     /// <remarks>
@@ -3625,7 +3724,8 @@ public sealed class MainPresenter
     /// it can't do.
     /// </summary>
     /// <remarks>
-    /// Only the up and down and the Todoist page of <see cref="TaskAbilities"/> are filled in.
+    /// Only the up and down, the Todoist page and what the project allows of <see cref="TaskAbilities"/>
+    /// are filled in.
     /// Indenting a project is a different operation with a different command behind it, and nothing
     /// offers it yet.
     /// </remarks>
@@ -3636,11 +3736,13 @@ public sealed class MainPresenter
         SidebarKind.Project => new TaskAbilities(
             CanMoveUp: _engine.CanMoveProject(node.Id, -1),
             CanMoveDown: _engine.CanMoveProject(node.Id, 1),
-            CanShowInTodoist: TodoistLinkForSelection(node) is not null),
+            CanShowInTodoist: TodoistLinkForSelection(node) is not null,
+            Allowed: AllowedIn(node.Kind, node.Id)),
 
         SidebarKind.Section => new TaskAbilities(
             CanMoveUp: _engine.CanMoveSection(node.Id, -1),
-            CanMoveDown: _engine.CanMoveSection(node.Id, 1)),
+            CanMoveDown: _engine.CanMoveSection(node.Id, 1),
+            Allowed: AllowedIn(node.Kind, node.Id)),
 
         SidebarKind.Filter => new TaskAbilities(CanShowInTodoist: true),
 
@@ -3679,7 +3781,8 @@ public sealed class MainPresenter
     /// it at the top whatever its order says.
     ///
     /// Nor is a workspace's project, which the account can't reorder yet, so picking one up would
-    /// leave nowhere to put it down. Its sections still drag within it.
+    /// leave nowhere to put it down. Its sections still drag within it, if the account's role lets it
+    /// change them.
     /// </remarks>
     /// <param name="node">The row the drag would start from</param>
     /// <returns>True when it can be dragged</returns>
@@ -3687,7 +3790,8 @@ public sealed class MainPresenter
         => !ReconnectNeeded
            && node.Kind is SidebarKind.Project or SidebarKind.Section
            && InTree(node)
-           && !(node.Kind == SidebarKind.Project && (_engine.IsInboxProject(node.Id) || _engine.IsWorkspaceProject(node.Id)));
+           && !(node.Kind == SidebarKind.Project && (_engine.IsInboxProject(node.Id) || _engine.IsWorkspaceProject(node.Id)))
+           && !(node.Kind == SidebarKind.Section && !AllowedIn(node.Kind, node.Id).HasFlag(ProjectActions.EditTasks));
 
     /// <summary>
     /// Whether a dragged project or section can be put down beside another row.

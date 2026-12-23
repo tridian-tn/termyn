@@ -53,6 +53,27 @@ internal static class TestWindow
             out notifier,
             out presenter);
 
+    /// <summary>Clicks a task's box the way a mouse would, finding it by asking the list.</summary>
+    internal static void ClickBoxOf(MainForm window, string id)
+    {
+        var outline = Find<OutlineView>(window);
+        var index = outline.Rows.ToList().FindIndex(r => r.Id == id);
+        var row = outline.GetItemRect(index);
+
+        for (var x = row.Left; x < row.Left + 200; x++)
+        {
+            var at = new Point(x, row.Top + (row.Height / 2));
+
+            if (outline.CheckboxAt(at) == id)
+            {
+                RealMouse.Click(outline, at);
+                return;
+            }
+        }
+
+        Assert.Fail($"no box found on '{id}'s row");
+    }
+
     /// <summary>
     /// A window opened over an account with no token, the way Termyn starts once Todoist has turned
     /// the last one away.

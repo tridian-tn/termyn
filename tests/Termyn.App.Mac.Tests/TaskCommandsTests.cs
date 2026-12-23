@@ -220,6 +220,37 @@ public class TaskCommandsTests
     }
 
     [AppKitFact]
+    public void A_task_the_role_doesnt_let_change_is_greyed_and_says_why_when_its_asked_anyway()
+    {
+        const string refusal = "Your role in Team doesn't let you change its tasks or sections.";
+        var presenter = FakeAccount.Presenter(prepare: store =>
+        {
+            store.PutResource("workspaces", "ws", """{"id":"ws","name":"Workspace","role":"MEMBER"}""");
+            store.PutResource("projects", "w", """{"id":"w","name":"Team","workspace_id":"ws","role":"COMPLETE_ONLY"}""");
+            store.PutResource("items", "t", """{"id":"t","content":"Theirs","project_id":"w","child_order":1}""");
+        });
+        var said = new List<string>();
+        var log = new RecordingLog();
+        var commands = new TaskCommands(presenter, log, said.Add);
+        var opened = false;
+        commands.OpenDeadline = _ => opened = true;
+
+        // A click on the tick, and a key the menu's greyed for.
+        commands.Run(AppCommand.ToggleComplete, "t");
+        Assert.True(commands.Explain(AppCommand.Indent, "t"));
+        commands.Run(AppCommand.Deadline, "t");
+
+        // A name typed over the row, which gets here without going through a command.
+        commands.Rename("t", "Changed");
+
+        Assert.Equal(["In Team you can only complete tasks assigned to you.", refusal, refusal, refusal], said);
+        Assert.False(opened);
+        Assert.Equal("Theirs", commands.Row("t")?.Content);
+        Assert.Empty(log.Lines);
+        Assert.True(commands.State(AppCommand.Reminders, "t").Enabled);
+    }
+
+    [AppKitFact]
     public void A_task_whose_project_has_gone_stays_where_it_is_and_says_so()
     {
         var presenter = FakeAccount.Presenter(prepare: store =>

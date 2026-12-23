@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -144,7 +145,7 @@ public sealed class SyncEngine
     /// </summary>
     private readonly Dictionary<string, JsonObject> _completed = new(StringComparer.Ordinal);
 
-    /// <summary>Uuids of the writes <see cref="Undo"/> can reverse, most recent last.</summary>
+    /// <summary>Uuids of the writes <see cref="Undo()"/> can reverse, most recent last.</summary>
     private readonly List<string> _undoStack = [];
 
     /// <summary>What each undoable write did, so it can still be reversed after the server acks it.</summary>
@@ -169,7 +170,7 @@ public sealed class SyncEngine
     private string? _batch;
 
     /// <summary>
-    /// What each <see cref="Undo"/> took back, most recent last, so <see cref="Redo"/> can do it
+    /// What each <see cref="Undo()"/> took back, most recent last, so <see cref="Redo()"/> can do it
     /// again. One entry per press, its steps in the order they were first done.
     /// </summary>
     /// <remarks>
@@ -1045,7 +1046,7 @@ public sealed class SyncEngine
 
     /// <summary>
     /// Changes some of a task's fields here, queues the <c>item_update</c> that changes them in
-    /// Todoist, and remembers it for <see cref="Undo"/>.
+    /// Todoist, and remembers it for <see cref="Undo()"/>.
     /// </summary>
     /// <remarks>Call it holding the gate.</remarks>
     /// <param name="id">The task, already promoted</param>
@@ -1433,15 +1434,27 @@ public sealed class SyncEngine
     /// <summary>
     /// Reopens a task, the sub-tasks named with it, and the parents the server reopens by itself.
     /// </summary>
+    /// <remarks>
+    /// A sub-task the account can't reopen stays ticked off. Its role can stretch to a task assigned
+    /// to it and not to somebody else's underneath, and refusing at that one would leave the task it's
+    /// under already put back.
+    /// </remarks>
     /// <param name="id">The task being put back</param>
     /// <param name="carried">The sub-tasks its close ticked off along with it</param>
+    /// <exception cref="NotPermittedException">The account can't reopen the task itself</exception>
     private void Reopen(string id, IReadOnlyList<string> carried)
     {
         Uncomplete(id);
 
         foreach (var child in carried.Select(Promoted))
-            if (Model.Get(ResourceType.Items, child) is { } json && Projections.ToTaskItem(json).Completed)
+        {
+            if (Model.Get(ResourceType.Items, child) is { } json
+                && Projections.ToTaskItem(json).Completed
+                && TaskPermits(child, ProjectActions.CompleteTasks))
+            {
                 Uncomplete(child);
+            }
+        }
 
         // Queuing nothing for these: the server does it without being asked, and an uncomplete
         // of its own would be a second reopen of a task that's already open by then. Mirrored here
@@ -1607,7 +1620,7 @@ public sealed class SyncEngine
     }
 
     /// <summary>
-    /// Completes several tasks as one thing done, so a single <see cref="Undo"/> puts them all back.
+    /// Completes several tasks as one thing done, so a single <see cref="Undo()"/> puts them all back.
     /// </summary>
     /// <remarks>
     /// Each one exactly as <see cref="CompleteItem"/> would, sub-tasks and recurring ones included.
@@ -1633,7 +1646,7 @@ public sealed class SyncEngine
     }
 
     /// <summary>
-    /// Deletes several tasks as one thing done, so a single <see cref="Undo"/> brings them all back.
+    /// Deletes several tasks as one thing done, so a single <see cref="Undo()"/> brings them all back.
     /// </summary>
     /// <remarks>
     /// One that went with a task deleted before it isn't deleted again. A second delete would only
@@ -1654,7 +1667,7 @@ public sealed class SyncEngine
 
     /// <summary>
     /// Makes several writes as one thing done: one transaction in the store, all of them or none,
-    /// and one <see cref="Undo"/> for whatever of them can be taken back.
+    /// and one <see cref="Undo()"/> for whatever of them can be taken back.
     /// </summary>
     /// <remarks>
     /// For an action over several tasks that's made of writes the engine already has, such as a
@@ -1817,7 +1830,9 @@ public sealed class SyncEngine
         {
             id = Promoted(id);
 
-            return Placement(id) is { } p && MoveTarget(p.Siblings, p.Index, offset, Unseen(p.Item, bySection)) is not null;
+            return Placement(id) is { } p
+                   && MoveTarget(p.Siblings, p.Index, offset, Unseen(p.Item, bySection)) is not null
+                   && TaskPermits(id, ProjectActions.EditTasks);
         }
 
     }
@@ -1928,9 +1943,12 @@ public sealed class SyncEngine
             if (order.SequenceEqual(siblings))
                 return false;
 
-            if (act)
-                ReorderLocked(kind, order);
+            if (!act)
+            {
+                return ReorderPermitted(kind, id);
+            }
 
+            ReorderLocked(kind, order);
             return true;
         }
     }
@@ -1957,9 +1975,12 @@ public sealed class SyncEngine
             if (MoveTarget(siblings, from, offset, _ => false) is not { } to)
                 return false;
 
-            if (act)
-                ReorderLocked(kind, Moved(siblings, from, to));
+            if (!act)
+            {
+                return ReorderPermitted(kind, id);
+            }
 
+            ReorderLocked(kind, Moved(siblings, from, to));
             return true;
         }
     }
@@ -2217,7 +2238,8 @@ public sealed class SyncEngine
 
             return Placement(id) is { } p
                    && AdopterFor(p, bySection) is { } adopter
-                   && Fits(id, adopter);
+                   && Fits(id, adopter)
+                   && TaskPermits(id, ProjectActions.EditTasks);
         }
 
     }
@@ -2249,7 +2271,8 @@ public sealed class SyncEngine
             id = Promoted(id);
 
             return Model.Get(ResourceType.Items, id) is { } json
-                   && Projections.ToTaskItem(json).ParentId is not null;
+                   && Projections.ToTaskItem(json).ParentId is not null
+                   && TaskPermits(id, ProjectActions.EditTasks);
         }
     }
 
@@ -2586,7 +2609,10 @@ public sealed class SyncEngine
                 return false;
 
             if (!act)
-                return true;
+            {
+                return TaskPermits(id, ProjectActions.EditTasks)
+                       && ProjectPermits(beside.Item.ProjectId, ProjectActions.EditTasks);
+            }
 
             if (level is { } to && !MoveTo(id, to.ParentId, to.SectionId, to.ProjectId))
                 return false;
@@ -2695,7 +2721,7 @@ public sealed class SyncEngine
             if (DescendantsOf(id).Contains(parentId) || !Fits(id, parent))
                 return false;
 
-            return !act || MoveTo(id, parentId: parentId);
+            return MoveTo(id, parentId: parentId, act: act);
         }
     }
 
@@ -2779,10 +2805,14 @@ public sealed class SyncEngine
             return false;
         }
 
-        if (!act)
-            return true;
-
         var landed = Projections.ToTaskItem(moved);
+
+        if (!act)
+        {
+            return TaskPermits(id, ProjectActions.EditTasks)
+                   && ProjectPermits(landed.ProjectId, ProjectActions.EditTasks);
+        }
+
         moved["child_order"] = NextOrderAt(landed, id);
 
         // An array even when it's only the one task, the way a reorder keeps its priors: a rollback
@@ -2975,6 +3005,285 @@ public sealed class SyncEngine
         }
     }
 
+    // ---- What the account may do -------------------------------------------------------------------
+
+    /// <summary>What the account may do to every one of some tasks.</summary>
+    /// <remarks>
+    /// A completed task out of the archive is asked about like any other, since it can be reopened.
+    /// One that isn't held at all rules nothing out.
+    /// </remarks>
+    /// <param name="ids">The tasks, by any names they've gone by</param>
+    /// <returns>What it may do to all of them, which is everything when there are none</returns>
+    public ProjectActions ActionsOnTasks(IReadOnlyList<string> ids)
+    {
+        lock (_gate)
+        {
+            return ids.Aggregate(ProjectActions.All, (allowed, id) => allowed & OnTask(Promoted(id)).Allowed);
+        }
+    }
+
+    /// <summary>What the account may do in a project.</summary>
+    /// <param name="id">The project, by any name it's gone by, or null for the Inbox</param>
+    /// <returns>Everything it may do, which is everything there is for a project that isn't held</returns>
+    public ProjectActions ActionsInProject(string? id)
+    {
+        lock (_gate)
+        {
+            return InProject(id).Allowed;
+        }
+    }
+
+    /// <summary>What the account may do in the project a section belongs to.</summary>
+    /// <param name="id">The section, by any name it's gone by</param>
+    /// <returns>Everything it may do</returns>
+    public ProjectActions ActionsInSection(string id)
+    {
+        lock (_gate)
+        {
+            return InProject(ProjectOfSection(id)).Allowed;
+        }
+    }
+
+    /// <summary>Why something can't be done to some tasks, when it can't.</summary>
+    /// <param name="ids">The tasks, by any names they've gone by</param>
+    /// <param name="needed">What it'd take</param>
+    /// <returns>The reason, naming the first project that refuses, or null when it can be done to all of them</returns>
+    public string? RefusalForTasks(IReadOnlyList<string> ids, ProjectActions needed)
+    {
+        lock (_gate)
+        {
+            return ids.Select(id => RefusalOf(OnTask(Promoted(id)), needed)).FirstOrDefault(why => why is not null);
+        }
+    }
+
+    /// <summary>Why something can't be done in a project, when it can't.</summary>
+    /// <param name="id">The project, by any name it's gone by, or null for the Inbox</param>
+    /// <param name="needed">What it'd take</param>
+    /// <returns>The reason, or null when it can be done</returns>
+    public string? RefusalInProject(string? id, ProjectActions needed)
+    {
+        lock (_gate)
+        {
+            return RefusalOf(InProject(id), needed);
+        }
+    }
+
+    /// <summary>Why something can't be done in the project a section belongs to, when it can't.</summary>
+    /// <param name="id">The section, by any name it's gone by</param>
+    /// <param name="needed">What it'd take</param>
+    /// <returns>The reason, or null when it can be done</returns>
+    public string? RefusalInSection(string id, ProjectActions needed)
+    {
+        lock (_gate)
+        {
+            return RefusalOf(InProject(ProjectOfSection(id)), needed);
+        }
+    }
+
+    /// <summary>Why a task or project can't be commented on, when it's the project that won't have it.</summary>
+    /// <param name="ownerId">The task or project, by any name it's gone by</param>
+    /// <returns>The reason, or null when the project allows it</returns>
+    public string? CommentRefusal(string ownerId)
+    {
+        lock (_gate)
+        {
+            return RefusalOf(InProject(ProjectOfOwner(Promoted(ownerId))), ProjectActions.Comment);
+        }
+    }
+
+    /// <summary>A project, and what the account may do in it.</summary>
+    /// <param name="id">The project, or null for the Inbox</param>
+    private (Project? Project, ProjectActions Allowed) InProject(string? id)
+    {
+        if (id is null || Model.Get(ResourceType.Projects, Promoted(id)) is not { } json)
+        {
+            return (null, ProjectActions.All);
+        }
+
+        var project = Projections.ToProject(json);
+        var workspace = project.WorkspaceId is { } workspaceId ? Model.Get(ResourceType.Workspaces, workspaceId) : null;
+
+        return (project, ProjectAccess.Of(project, workspace is null ? null : JsonRead.String(workspace, "role")));
+    }
+
+    /// <summary>A task's project, and what the account may do to that task.</summary>
+    /// <param name="id">The task, already promoted</param>
+    private (Project? Project, ProjectActions Allowed) OnTask(string id)
+    {
+        if ((Model.Get(ResourceType.Items, id) ?? _completed.GetValueOrDefault(id)) is not { } json)
+        {
+            return (null, ProjectActions.All);
+        }
+
+        var (project, allowed) = InProject(JsonRead.String(json, "project_id"));
+        if (allowed.HasFlag(ProjectActions.CompleteTasks)) return (project, allowed);
+
+        var me = Projections.ToUserId(Model.Get(ResourceType.User, ResourceType.User));
+
+        return (project, ProjectAccess.OnTask(allowed, me is not null && Projections.ToTaskItem(json).ResponsibleUid == me));
+    }
+
+    /// <summary>The project a section belongs to, or null when the section isn't held.</summary>
+    /// <param name="id">The section, by any name it's gone by</param>
+    private string? ProjectOfSection(string id)
+        => Model.Get(ResourceType.Sections, Promoted(id)) is { } json ? JsonRead.String(json, "project_id") : null;
+
+    private bool ProjectPermits(string? id, ProjectActions needed) => InProject(id).Allowed.HasFlag(needed);
+
+    private bool TaskPermits(string id, ProjectActions needed) => OnTask(id).Allowed.HasFlag(needed);
+
+    /// <summary>Whether a project or section can be moved among those beside it.</summary>
+    /// <remarks>
+    /// Only a section is asked about. The projects that can be moved are the account's own, and
+    /// putting those in order is about the account's list rather than anything in one of them.
+    /// </remarks>
+    private bool ReorderPermitted(Reorder kind, string id)
+        => kind != Reorder.Sections || ProjectPermits(ProjectOfSection(id), ProjectActions.EditTasks);
+
+    /// <summary>Why a project won't have something done in it, when it won't.</summary>
+    /// <param name="at">The project, and what it allows</param>
+    /// <param name="needed">What it'd take</param>
+    /// <returns>The reason, or null when it's allowed</returns>
+    private static string? RefusalOf((Project? Project, ProjectActions Allowed) at, ProjectActions needed)
+    {
+        if (at.Project is not { } project || at.Allowed.HasFlag(needed)) return null;
+
+        var why = project.IsFrozen ? Strings.RefusedFrozen : needed switch
+        {
+            ProjectActions.CompleteTasks => Strings.RefusedComplete,
+            ProjectActions.Comment => Strings.RefusedComment,
+            ProjectActions.Rename or ProjectActions.EditProject => Strings.RefusedProject,
+            ProjectActions.Delete => Strings.RefusedDeleteProject,
+            _ => Strings.RefusedTasks,
+        };
+
+        return string.Format(CultureInfo.CurrentCulture, why, project.Name);
+    }
+
+    /// <summary>Refuses to go on when a project doesn't allow something.</summary>
+    /// <param name="projectId">The project, or null for the Inbox</param>
+    /// <param name="needed">What it'd take</param>
+    /// <exception cref="NotPermittedException">It isn't allowed</exception>
+    private void Require(string? projectId, ProjectActions needed) => Require(InProject(projectId), needed);
+
+    private static void Require((Project? Project, ProjectActions Allowed) at, ProjectActions needed)
+    {
+        if (RefusalOf(at, needed) is { } why) throw new NotPermittedException(why);
+    }
+
+    /// <summary>
+    /// Refuses a command the account isn't allowed to send, going by the project of whatever it's about.
+    /// </summary>
+    /// <remarks>
+    /// The commands left out are the ones no project has a say in, such as a label's, and starring a
+    /// project, which is the account's own business.
+    /// </remarks>
+    /// <param name="type">The command's type</param>
+    /// <param name="args">What it'd be sent with</param>
+    /// <exception cref="NotPermittedException">It isn't allowed</exception>
+    private void RequireAllowed(string type, JsonObject args)
+    {
+        switch (type)
+        {
+            case "item_add" or "section_add":
+                Require(DestinationOf(args), ProjectActions.EditTasks);
+                break;
+
+            case "item_update" or "item_delete":
+                Require(OnTask(Named("id")), ProjectActions.EditTasks);
+                break;
+
+            case "item_close" or "item_uncomplete":
+                Require(OnTask(Named("id")), ProjectActions.CompleteTasks);
+                break;
+
+            case "item_move":
+                Require(OnTask(Named("id")), ProjectActions.EditTasks);
+                Require(DestinationOf(args), ProjectActions.EditTasks);
+                break;
+
+            // Every one in a reorder is a sibling of the rest, so they share a project.
+            case "item_reorder" when FirstPlaced(args, Reorder.Items) is { } task:
+                Require(OnTask(task), ProjectActions.EditTasks);
+                break;
+
+            case "section_reorder" when FirstPlaced(args, Reorder.Sections) is { } section:
+                Require(ProjectOfSection(section), ProjectActions.EditTasks);
+                break;
+
+            case "section_update" or "section_delete":
+                Require(ProjectOfSection(Named("id")), ProjectActions.EditTasks);
+                break;
+
+            case "project_update":
+                if (args.ContainsKey("name")) Require(Named("id"), ProjectActions.Rename);
+                if (args.ContainsKey("description")) Require(Named("id"), ProjectActions.EditProject);
+                break;
+
+            case "project_delete":
+                Require(Named("id"), ProjectActions.Delete);
+                break;
+
+            case "note_add":
+                Require(CommentedProject(args), ProjectActions.Comment);
+                break;
+
+            case "note_update" or "note_delete":
+                if ((Model.Get(ResourceType.Notes, Named("id")) ?? Model.Get(ResourceType.ProjectNotes, Named("id"))) is { } comment)
+                {
+                    Require(CommentedProject(comment), ProjectActions.Comment);
+                }
+
+                break;
+
+            case "reminder_add":
+                Require(OnTask(Named("item_id")), ProjectActions.Remind);
+                break;
+
+            case "reminder_delete":
+                if (Model.Get(ResourceType.Reminders, Named("id")) is { } reminder && JsonRead.String(reminder, "item_id") is { } reminded)
+                {
+                    Require(OnTask(Promoted(reminded)), ProjectActions.Remind);
+                }
+
+                break;
+        }
+
+        string Named(string field) => JsonRead.String(args, field) ?? string.Empty;
+    }
+
+    /// <summary>The project a comment is on, or the one its task is in.</summary>
+    /// <param name="comment">The comment, or what one would be sent with</param>
+    /// <returns>The project's id, or null for a task in the Inbox</returns>
+    private string? CommentedProject(JsonObject comment)
+        => JsonRead.String(comment, "item_id") is { } task
+            ? Model.Get(ResourceType.Items, Promoted(task)) is { } json ? JsonRead.String(json, "project_id") : null
+            : JsonRead.String(comment, "project_id");
+
+    /// <summary>The project an add or a move puts something in, from whichever place it names.</summary>
+    /// <param name="args">What the command would be sent with</param>
+    /// <returns>The project's id, or null for the Inbox</returns>
+    private string? DestinationOf(JsonObject args)
+    {
+        // A sub-task lives where its parent does, and a section's tasks where the section does,
+        // whatever else is named along with them.
+        if (JsonRead.String(args, "parent_id") is { } parent && Model.Get(ResourceType.Items, Promoted(parent)) is { } json)
+        {
+            return JsonRead.String(json, "project_id");
+        }
+
+        if (JsonRead.String(args, "section_id") is { } section && ProjectOfSection(section) is { } project)
+        {
+            return project;
+        }
+
+        return JsonRead.String(args, "project_id");
+    }
+
+    /// <summary>The first thing a reorder places, or null when it places nothing.</summary>
+    private static string? FirstPlaced(JsonObject args, Reorder kind)
+        => args[kind.Field] is JsonArray { Count: > 0 } placed && placed[0] is JsonObject first ? JsonRead.String(first, "id") : null;
+
     // ---- Reminders ---------------------------------------------------------------------------------
 
     /// <summary>
@@ -3098,8 +3407,8 @@ public sealed class SyncEngine
 
     /// <summary>
     /// Whether a comment can be filed against this id — whether it names a task or a project the
-    /// account still holds. A completed task out of the archive is held apart from the model, so it
-    /// isn't one of those.
+    /// account still holds, and may comment on. A completed task out of the archive is held apart
+    /// from the model, so it isn't one of those.
     /// </summary>
     public bool CanComment(string? ownerId)
     {
@@ -3107,7 +3416,10 @@ public sealed class SyncEngine
             return false;
 
         lock (_gate)
-            return OwnerFieldFor(Promoted(ownerId)) is not null;
+        {
+            var id = Promoted(ownerId);
+            return OwnerFieldFor(id) is not null && ProjectPermits(ProjectOfOwner(id), ProjectActions.Comment);
+        }
     }
 
     /// <summary>
@@ -3175,6 +3487,10 @@ public sealed class SyncEngine
     /// <returns>The new comment's temporary id</returns>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
     /// <exception cref="TodoistAuthException">The token was rejected (401), there's none, or it can't be read just now.</exception>
+    /// <exception cref="NotPermittedException">
+    /// The account can't comment there. Nothing was uploaded, unless that changed while the file was on
+    /// its way, and then the upload's been deleted if Todoist could be reached
+    /// </exception>
     public async Task<string?> AddCommentWithFileAsync(string ownerId, string content, Stream file, string fileName, CancellationToken ct = default)
     {
         string token;
@@ -3183,6 +3499,11 @@ public sealed class SyncEngine
         {
             if (OwnerFieldFor(Promoted(ownerId)) is null)
                 return null;
+
+            // Before the upload rather than when the comment's queued, which is after it: a file
+            // sent up for a comment that can't be posted would be left on the account with nothing
+            // pointing at it.
+            Require(ProjectOfOwner(Promoted(ownerId)), ProjectActions.Comment);
 
             token = TokenOrThrow();
             projectId = WorkspaceProjectOf(Promoted(ownerId))?.Id;
@@ -3207,6 +3528,26 @@ public sealed class SyncEngine
         // for, and nothing lands on whatever account the engine is holding by the time this runs.
         ct.ThrowIfCancellationRequested();
 
+        try
+        {
+            return PostUploaded(ownerId, content, attachment);
+        }
+        catch (NotPermittedException)
+        {
+            // A sync during the upload brought word that the account can't comment there any more.
+            await LetGoOfUploadAsync(attachment, ct);
+            throw;
+        }
+    }
+
+    /// <summary>Queues the comment a file was uploaded for.</summary>
+    /// <param name="ownerId">The task or project to comment on</param>
+    /// <param name="content">The comment, as markdown</param>
+    /// <param name="attachment">What the upload answered with</param>
+    /// <returns>The new comment's temporary id, or null when what it was going on has gone</returns>
+    /// <exception cref="NotPermittedException">The account can't comment there any more</exception>
+    private string? PostUploaded(string ownerId, string content, JsonObject attachment)
+    {
         lock (_gate)
         {
             var id = Promoted(ownerId);
@@ -3231,6 +3572,28 @@ public sealed class SyncEngine
             Persist("note_add", args, tempId, null, [new StoredResource(owner.Type, tempId, obj.ToJsonString())], []);
             Model.Upsert(owner.Type, tempId, obj);
             return tempId;
+        }
+    }
+
+    /// <summary>
+    /// Deletes an upload whose comment turned out not to be allowed, so it isn't left on the account
+    /// with nothing pointing at it.
+    /// </summary>
+    /// <remarks>
+    /// Tried once and left at that. What the user needs to hear is that the comment was refused, and
+    /// a connection that's also gone isn't something they can act on.
+    /// </remarks>
+    /// <param name="attachment">What the upload answered with</param>
+    private async Task LetGoOfUploadAsync(JsonObject attachment, CancellationToken ct)
+    {
+        if (JsonRead.String(attachment, "file_url") is not { } url) return;
+
+        try
+        {
+            await DeleteUploadAsync(url, ct);
+        }
+        catch (Exception ex) when (ex is TodoistNetworkException or TodoistAuthException or OperationCanceledException)
+        {
         }
     }
 
@@ -3354,14 +3717,18 @@ public sealed class SyncEngine
     /// <returns>The project, or null when it's one of the account's own or isn't held</returns>
     private Project? WorkspaceProjectOf(string ownerId)
     {
-        var projectId = Model.Get(ResourceType.Items, ownerId) is { } item ? JsonRead.String(item, "project_id") : ownerId;
-
-        return projectId is not null
+        return ProjectOfOwner(ownerId) is { } projectId
             && Model.Get(ResourceType.Projects, Promoted(projectId)) is { } json
             && Projections.ToProject(json) is { WorkspaceId: not null } project
                 ? project
                 : null;
     }
+
+    /// <summary>The project a comment's owner is in, or is.</summary>
+    /// <param name="ownerId">The task or project, by its current id</param>
+    /// <returns>The project's id, or null for a task that names none</returns>
+    private string? ProjectOfOwner(string ownerId)
+        => Model.Get(ResourceType.Items, ownerId) is { } item ? JsonRead.String(item, "project_id") : ownerId;
 
     /// <summary>Where a comment is filed, or null when the id isn't one.</summary>
     private string? CommentTypeOf(string id)
@@ -3657,11 +4024,31 @@ public sealed class SyncEngine
     ///
     /// Writes made together, such as several tasks ticked off at once, are taken back together.
     /// Within a batch, whatever can be reversed is, and the rest is consumed with it. What was taken
-    /// back can be done again with <see cref="Redo"/>, until the next write.
+    /// back can be done again with <see cref="Redo()"/>, until the next write.
     /// </remarks>
     /// <returns><c>false</c> when there is nothing left to undo, or the task it applied to is gone</returns>
-    public bool Undo()
+    public bool Undo() => Undo(out _);
+
+    /// <summary>
+    /// Reverses the most recent completion, deletion or edit, saying why if the account can't take
+    /// some of it back.
+    /// </summary>
+    /// <remarks>
+    /// The account could make the change, and its role has been lowered since, or the project frozen.
+    /// What it can't take back is consumed with the rest of the batch: left on the stack, it'd be
+    /// refused again on every press, with everything done before it out of reach.
+    /// </remarks>
+    /// <param name="refusal">
+    /// Why some or all of it was left as it is, or null when nothing was refused. Some of it can still
+    /// have been taken back
+    /// </param>
+    /// <returns><c>false</c> when nothing was taken back</returns>
+    /// <seealso cref="Undo()"/>
+    public bool Undo(out string? refusal)
     {
+        string? why = null;
+        refusal = null;
+
         lock (_gate)
         {
             if (_awaitingToken)
@@ -3670,13 +4057,15 @@ public sealed class SyncEngine
             // All of it or none, in one transaction, the way the batch it takes back was made. The
             // reopens and remakes it queues are the undo's, not new writes, so redo survives them.
             var undone = false;
-            AllOrNothing(() => KeepingRedo(() => undone = UndoNewest()));
+            AllOrNothing(() => KeepingRedo(() => undone = UndoNewest(ref why)));
+
+            refusal = why;
             return undone;
         }
     }
 
     /// <summary>
-    /// Does again what the most recent <see cref="Undo"/> took back: ticks off what it reopened,
+    /// Does again what the most recent <see cref="Undo()"/> took back: ticks off what it reopened,
     /// deletes what it brought back and makes again the edits it reversed, all of a batch at once.
     /// </summary>
     /// <remarks>
@@ -3689,21 +4078,25 @@ public sealed class SyncEngine
     /// to the one before it, the way an undo does.
     /// </remarks>
     /// <returns><c>false</c> when there is nothing left to redo</returns>
-    public bool Redo() => Redo(out _);
+    public bool Redo() => Redo(out _, out _);
 
     /// <summary>
-    /// Does again what the most recent <see cref="Undo"/> took back, saying what it ticked off.
+    /// Does again what the most recent <see cref="Undo()"/> took back, saying what it ticked off, and
+    /// why if the account can't do some of it again.
     /// </summary>
     /// <param name="ticked">
     /// The sub-tasks ticked off along with each task the redo ticked off here, by its id, as
     /// <see cref="CompleteItems"/> gives them. Empty for a redo that ticked nothing off
     /// </param>
-    /// <returns><c>false</c> when there is nothing left to redo</returns>
+    /// <param name="refusal">Why some or all of it wasn't done again, as for <see cref="Undo(out string?)"/></param>
+    /// <returns><c>false</c> when nothing was done again</returns>
     /// <seealso cref="Redo()"/>
-    public bool Redo(out IReadOnlyDictionary<string, IReadOnlyList<string>> ticked)
+    public bool Redo(out IReadOnlyDictionary<string, IReadOnlyList<string>> ticked, out string? refusal)
     {
         var closed = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         ticked = closed;
+        string? why = null;
+        refusal = null;
 
         lock (_gate)
         {
@@ -3711,16 +4104,43 @@ public sealed class SyncEngine
                 return false;
 
             var redone = false;
-            AllOrNothing(() => KeepingRedo(() => AsOneUndo(() => redone = RedoNewest(closed))));
+            AllOrNothing(() => KeepingRedo(() => AsOneUndo(() => redone = RedoNewest(closed, ref why))));
+
+            refusal = why;
             return redone;
+        }
+    }
+
+    /// <summary>
+    /// Makes one of the writes an undo or a redo is made of, going on without it if the account isn't
+    /// allowed to.
+    /// </summary>
+    /// <remarks>
+    /// Safe to go on from, since a write is refused before anything's changed. A store that gives out
+    /// still takes the whole press back with it.
+    /// </remarks>
+    /// <param name="write">Makes the write, and says whether there was anything to do</param>
+    /// <param name="refusal">Given the reason, if it's the first to be refused</param>
+    /// <returns>What <paramref name="write"/> said, or false when it was refused</returns>
+    private static bool UnlessRefused(Func<bool> write, ref string? refusal)
+    {
+        try
+        {
+            return write();
+        }
+        catch (NotPermittedException refused)
+        {
+            refusal ??= refused.Message;
+            return false;
         }
     }
 
     /// <summary>Does again the newest press on the redo stack that still has something to do.</summary>
     /// <remarks>Call it holding the gate.</remarks>
     /// <param name="ticked">Where to note each task ticked off, with what went with it</param>
-    /// <returns>False when there was nothing left to redo</returns>
-    private bool RedoNewest(Dictionary<string, IReadOnlyList<string>> ticked)
+    /// <param name="refusal">Given the reason, if the account can't do some of it again</param>
+    /// <returns>False when nothing was done again</returns>
+    private bool RedoNewest(Dictionary<string, IReadOnlyList<string>> ticked, ref string? refusal)
     {
         while (_redoStack.Count > 0)
         {
@@ -3735,6 +4155,17 @@ public sealed class SyncEngine
 
             foreach (var step in steps)
             {
+                redone |= UnlessRefused(() => Again(step), ref refusal);
+            }
+
+            if (redone) return true;
+
+            // Not on to the press before it, as when there's nothing left to do: this one had
+            // something, and the user should hear why it wasn't done.
+            if (refusal is not null) return false;
+
+            bool Again(RedoStep step)
+            {
                 var id = Promoted(step.Id);
 
                 switch (step.Type)
@@ -3743,36 +4174,31 @@ public sealed class SyncEngine
                     case "item_close"
                         when Model.Get(ResourceType.Items, id) is { } open && !Projections.ToTaskItem(open).Completed:
                         if (CompleteItem(id) is { } under) ticked[id] = under;
-                        redone = true;
-                        break;
+                        return true;
 
                     case "item_delete" when !gone.Contains(id) && Model.Get(ResourceType.Items, id) is not null:
                         gone.UnionWith(Delete(id, children ??= ChildrenByParent()));
-                        redone = true;
-                        break;
+                        return true;
 
                     case "project_delete" when Model.Get(ResourceType.Projects, id) is not null:
                         DeleteProject(id);
-                        redone = true;
-                        break;
+                        return true;
 
                     case "section_delete" when Model.Get(ResourceType.Sections, id) is not null:
                         DeleteSection(id);
-                        redone = true;
-                        break;
+                        return true;
 
                     case "label_delete" when Model.Get(ResourceType.Labels, id) is not null:
                         DeleteLabel(id);
-                        redone = true;
-                        break;
+                        return true;
 
                     case "item_update" when step is { FromJson: { } from, ToJson: { } to }:
-                        redone |= PutFields(id, Fields(from), Fields(to), undoing: false);
-                        break;
+                        return PutFields(id, Fields(from), Fields(to), undoing: false);
+
+                    default:
+                        return false;
                 }
             }
-
-            if (redone) return true;
         }
 
         return false;
@@ -3820,8 +4246,9 @@ public sealed class SyncEngine
     /// Takes back the newest batch on the undo stack, or the newest that can still be taken back.
     /// </summary>
     /// <remarks>Call it holding the gate.</remarks>
+    /// <param name="refusal">Given the reason, if the account can't take some of it back</param>
     /// <returns>False when there was nothing left to undo, or the task it applied to is gone</returns>
-    private bool UndoNewest()
+    private bool UndoNewest(ref string? refusal)
     {
         // Keep going past entries that can no longer be reversed — the task was deleted on
         // another device, say — rather than reporting "nothing to undo" with history left.
@@ -3853,16 +4280,14 @@ public sealed class SyncEngine
                     continue;
                 }
 
-                switch (UndoOne(uuid, record, steps, made))
-                {
-                    case Reversal.Undone:
-                        undone = true;
-                        break;
-
-                    case Reversal.Barred:
-                        barred = true;
-                        break;
-                }
+                undone |= UnlessRefused(
+                    () =>
+                    {
+                        var came = UndoOne(uuid, record, steps, made);
+                        barred |= came == Reversal.Barred;
+                        return came == Reversal.Undone;
+                    },
+                    ref refusal);
             }
 
             FollowRemade(made);
@@ -3875,7 +4300,7 @@ public sealed class SyncEngine
 
             foreach (var taken in dropping)
             {
-                undone |= PutBackEdits(taken, steps);
+                undone |= PutBackEdits(taken, steps, ref refusal);
             }
 
             if (undone)
@@ -3887,8 +4312,9 @@ public sealed class SyncEngine
             }
 
             // A destructive write we can't reverse. Consume it and stop, rather than reaching
-            // past it and silently undoing something the user wasn't thinking about.
-            if (barred) return false;
+            // past it and silently undoing something the user wasn't thinking about. The same for
+            // one the account isn't allowed to.
+            if (barred || refusal is not null) return false;
         }
 
         return false;
@@ -4057,13 +4483,14 @@ public sealed class SyncEngine
     /// </summary>
     /// <param name="taken">What <see cref="DropEdits"/> left</param>
     /// <param name="steps">Where to note what a redo would do again</param>
-    /// <returns>False when there was nothing to take back: it was already as it was</returns>
-    private bool PutBackEdits(EditsTaken taken, List<RedoStep> steps)
+    /// <param name="refusal">Given the reason, if the account can't put back what dropping them didn't</param>
+    /// <returns>False when nothing was taken back: it was already as it was, or was refused</returns>
+    private bool PutBackEdits(EditsTaken taken, List<RedoStep> steps, ref string? refusal)
     {
         // Still asked when everything was dropped. What dropping puts back is what the queue held
         // as the server's, and that can be a later write's value if it landed while one of these
         // was refused for now.
-        var undone = PutFields(taken.Id, taken.From, taken.To, undoing: true) || taken.Dropped;
+        var undone = UnlessRefused(() => PutFields(taken.Id, taken.From, taken.To, undoing: true), ref refusal) || taken.Dropped;
 
         if (!undone || Model.Get(ResourceType.Items, taken.Id) is not { } left) return false;
 
@@ -5181,7 +5608,7 @@ public sealed class SyncEngine
             var args = ParseArgs(reorder);
             // The sync sending a write again, not the user making one: redo stays as it was.
             if (NestedIds(args).Any(unmoved.Contains))
-                KeepingRedo(() => Persist(reorder.Type, args, null, reorder.PriorJson, [], []));
+                KeepingRedo(() => Persist(reorder.Type, args, null, reorder.PriorJson, [], [], resending: true));
         }
     }
 
@@ -5882,12 +6309,12 @@ public sealed class SyncEngine
            && entries.Count > 0
            && entries.All(e => e is JsonObject entry && entry["resource"] is JsonObject);
 
-    /// <summary>Remembers a destructive write so <see cref="Undo"/> can reverse it later.</summary>
+    /// <summary>Remembers a destructive write so <see cref="Undo()"/> can reverse it later.</summary>
     private void RecordUndoable(OutboxCommand cmd, string id, string? prior)
         => Remember(cmd.Uuid, new UndoableWrite(cmd.Type, id, prior));
 
     /// <summary>
-    /// Remembers an edit to a task so <see cref="Undo"/> can put back what it changed.
+    /// Remembers an edit to a task so <see cref="Undo()"/> can put back what it changed.
     /// </summary>
     /// <remarks>
     /// Only the fields it did change, and nothing at all when there are none. A due date set to the
@@ -5976,7 +6403,7 @@ public sealed class SyncEngine
         return press is null ? null : chain ?? (press, BatchOf(cmd.Uuid));
     }
 
-    /// <summary>Marks a destructive write that <see cref="Undo"/> cannot reverse.</summary>
+    /// <summary>Marks a destructive write that <see cref="Undo()"/> cannot reverse.</summary>
     private void RecordUndoBarrier(OutboxCommand cmd)
         => Remember(cmd.Uuid, new UndoableWrite(UndoBarrier, cmd.Uuid, null));
 
@@ -6096,7 +6523,7 @@ public sealed class SyncEngine
 
     /// <summary>
     /// Makes everything <paramref name="write"/> puts on the undo stack one batch, so a single
-    /// <see cref="Undo"/> takes the lot back.
+    /// <see cref="Undo()"/> takes the lot back.
     /// </summary>
     /// <remarks>
     /// Call it holding the gate, which it keeps for the whole batch: a write from anywhere else
@@ -6276,7 +6703,25 @@ public sealed class SyncEngine
     /// In a batch, the store holds the write until the batch commits, and <see cref="AllOrNothing"/>
     /// takes back what's on screen if it doesn't.
     /// </remarks>
-    private OutboxCommand Persist(string type, JsonObject args, string? tempId, string? prior, IReadOnlyList<StoredResource> upserts, IReadOnlyList<ResourceKey> deletes)
+    /// <param name="type">The command's type</param>
+    /// <param name="args">What to send with it</param>
+    /// <param name="tempId">The temporary id of what it creates, or null when it creates nothing</param>
+    /// <param name="prior">What it changes as it stood before, or null when there's nothing to put back</param>
+    /// <param name="upserts">The local copies it changes</param>
+    /// <param name="deletes">The local copies it removes</param>
+    /// <param name="resending">
+    /// Whether it's the sync sending something already done again, which isn't asked whether it's allowed
+    /// </param>
+    /// <returns>The queued command</returns>
+    /// <exception cref="NotPermittedException">The account isn't allowed to make the change</exception>
+    private OutboxCommand Persist(
+        string type,
+        JsonObject args,
+        string? tempId,
+        string? prior,
+        IReadOnlyList<StoredResource> upserts,
+        IReadOnlyList<ResourceKey> deletes,
+        bool resending = false)
     {
         var cmd = new OutboxCommand
         {
@@ -6292,6 +6737,9 @@ public sealed class SyncEngine
         // failure doesn't.
         if (_awaitingToken)
             throw new TodoistAuthException(Strings.TokenTurnedAway);
+
+        // Here for the same reasons, and because the model still holds what's about to change.
+        if (!resending) RequireAllowed(type, args);
 
         _store.ApplyLocalWrite(cmd, upserts, deletes);
         _outbox.Add(cmd);

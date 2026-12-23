@@ -3,6 +3,7 @@ using Termyn.Core;
 using Termyn.Core.Api;
 using Termyn.Core.Logging;
 using Termyn.Core.Model;
+using Termyn.Core.Sync;
 using Termyn.Presentation;
 
 namespace Termyn.App.Mac;
@@ -138,7 +139,16 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
     public void Run(AppCommand command, string? taskId)
     {
         if (!State(Gate(command), taskId).Enabled)
+        {
+            // The tick on a row looks the same whatever the project allows, so clicking one that
+            // can't be clicked is worth an answer.
+            if (taskId is not null && !presenter.ReconnectNeeded && presenter.RefusalFor(command, taskId) is { } refusal)
+            {
+                say(refusal);
+            }
+
             return;
+        }
 
         switch (command)
         {
@@ -149,16 +159,18 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
             case AppCommand.Undo:
                 Guarded(() =>
                 {
-                    if (!presenter.Undo())
-                        say(Strings.NothingToUndo);
+                    var undone = presenter.Undo(out var refusal);
+                    if (refusal is not null) say(refusal);
+                    else if (!undone) say(Strings.NothingToUndo);
                 });
                 return;
 
             case AppCommand.Redo:
                 Guarded(() =>
                 {
-                    if (!presenter.Redo())
-                        say(Strings.NothingToRedo);
+                    var redone = presenter.Redo(out var refusal);
+                    if (refusal is not null) say(refusal);
+                    else if (!redone) say(Strings.NothingToRedo);
                 });
                 return;
         }
@@ -303,11 +315,12 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
     }
 
     /// <summary>
-    /// Why a command can't be done to a task. For indenting, which of the two reasons it is, since
+    /// Why a command can't be done to a task: the project it's in won't have it, or where the task
+    /// sits rules it out. For indenting, which of the two reasons it is, since
     /// they send the reader different places: one is "not here" and the other is "not ever", as on
     /// Windows.
     /// </summary>
-    private string? Refusal(AppCommand command, string id) => command switch
+    private string? Refusal(AppCommand command, string id) => presenter.RefusalFor(command, id) ?? command switch
     {
         AppCommand.Indent => presenter.IndentTooDeep(id) ? Strings.IndentTooDeep : Strings.IndentNothingAbove,
         AppCommand.Outdent => Strings.IndentTopLevel,
@@ -491,6 +504,12 @@ internal sealed class TaskCommands(MainPresenter presenter, ILog log, Action<str
         }
         catch (TodoistAuthException)
         {
+            return false;
+        }
+        catch (NotPermittedException refused)
+        {
+            // Turned down rather than gone wrong, so it's said in its own words and not logged.
+            say(refused.Message);
             return false;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

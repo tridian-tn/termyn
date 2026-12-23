@@ -286,6 +286,53 @@ public class DescriptionPaneTests
         Assert.Equal("Typed before it went", presenter.DescriptionOf(SubjectKind.Task, "b"));
     }
 
+    [AppKitFact]
+    public async Task What_was_being_typed_when_the_role_dropped_is_kept_and_written_if_it_comes_back()
+    {
+        var api = new FakeApi();
+        var presenter = FakeAccount.Presenter(api, prepare: store =>
+        {
+            store.PutResource("workspaces", "ws", """{"id":"ws","name":"Workspace","role":"MEMBER"}""");
+            store.PutResource("projects", "w", """{"id":"w","name":"Team","workspace_id":"ws","role":"EDIT_ONLY"}""");
+            store.PutResource("items", "t", """{"id":"t","content":"Theirs","project_id":"w","child_order":1}""");
+        });
+        var said = new List<string>();
+        var pane = new DescriptionPane(presenter, new TaskCommands(presenter, new RecordingLog(), said.Add).Guarded);
+        using var window = new NSWindow(new CGRect(0, 0, 360, 480), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false)
+        {
+            ContentViewController = pane,
+        };
+        pane.Show(TaskSubject(presenter, "t"));
+        Type(pane, window, "Half a sentence");
+
+        await Become("COMPLETE_ONLY");
+        pane.Show(TaskSubject(presenter, "t"));
+        Assert.False(pane.Editor.Editable);
+        pane.Save();
+        pane.Show(TaskSubject(presenter, "t"));
+
+        Assert.Contains("Your role in Team doesn't let you change its tasks or sections.", said);
+        Assert.Equal("Half a sentence", pane.Markdown);
+
+        pane.Show(TaskSubject(presenter, "a"));
+        Assert.Equal(string.Empty, pane.Markdown);
+        pane.Show(TaskSubject(presenter, "t"));
+        Assert.Equal("Half a sentence", pane.Markdown);
+        Assert.Equal(string.Empty, presenter.DescriptionOf(SubjectKind.Task, "t"));
+
+        await Become("EDIT_ONLY");
+        pane.Show(TaskSubject(presenter, "t"));
+        Assert.Equal("Half a sentence", presenter.DescriptionOf(SubjectKind.Task, "t"));
+
+        async Task Become(string role)
+        {
+            api.Next = FakeApi.Naming(
+                new Dictionary<string, string>(),
+                new ResourceChange("projects", "w", false, Json.Object($$"""{"id":"w","name":"Team","workspace_id":"ws","role":"{{role}}"}""")));
+            await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
     // ---- The window ----------------------------------------------------------------------------
 
     [AppKitFact]

@@ -338,6 +338,7 @@ internal sealed class MainForm : Form
     public MainForm(MainPresenter presenter, SyncScheduler scheduler, Shell shell)
     {
         _presenter = presenter;
+        _heldDescriptions = new HeldDescriptions(presenter.CurrentIdOf);
         _scheduler = scheduler;
         _shell = shell;
         _settings = shell.Settings;
@@ -2522,7 +2523,13 @@ internal sealed class MainForm : Form
             // the token turned away while the box is open, or a new one taken.
             var access = _presenter.AccessToDescriptionOf(kind, id);
             if (_description.ReadOnly != access is not DescriptionAccess.Writable)
+            {
                 ShowDescriptionEditable(access);
+
+                // Whatever was typed before it stopped being writable is still in the box, and
+                // nothing else would write it until the box is next left.
+                if (access is DescriptionAccess.Writable) SaveDescription();
+            }
 
             RefreshDescription();
             return;
@@ -2539,18 +2546,17 @@ internal sealed class MainForm : Form
         }
 
         // What the box is on is changing, so whatever was typed into it belongs to the old one and
-        // has to go before the box is refilled. With the token turned away it can't be written yet,
-        // so it's held for its own subject rather than lost under the next one's.
-        if (_presenter.ReconnectNeeded && _draft.Take(_description.Text) is { } unsaved)
-            _heldDescription = unsaved;
-        else
-            SaveDescription();
+        // has to go before the box is refilled. If it's still unsaved after that, the token's been
+        // turned away or the project won't have it, so it's held for its own subject rather than lost
+        // under the next one's.
+        SaveDescription();
+        if (_draft.Take(_description.Text) is { } unsaved) _heldDescriptions.Hold(unsaved);
 
         _draft.Open(kind, id, _presenter.DescriptionOf(kind, id));
 
         // Back on the one held, the box opens on what was typed, still to be saved, rather than on
         // the account's copy.
-        var shown = TakeHeldDescription(kind, id) ?? _draft.Opened;
+        var shown = _heldDescriptions.Take(kind, id) ?? _draft.Opened;
         ShowDescription(shown);
 
         ShowDescriptionEditable(_presenter.AccessToDescriptionOf(kind, id));
@@ -2561,27 +2567,10 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
-    /// A description typed before the token was turned away and not yet written, kept for the task
-    /// or project it was typed into once the box has moved on from it.
+    /// Descriptions typed and not yet written, each kept for the task or project it was typed into
+    /// once the box has moved on from it. Written by the first save that can.
     /// </summary>
-    /// <remarks>
-    /// One is enough: the box is read-only until a token comes, so nothing else can be typed into it
-    /// meanwhile. Written by the first save once there's a token again.
-    /// </remarks>
-    private (SubjectKind Kind, string OwnerId, string Text)? _heldDescription;
-
-    /// <summary>The held description, if it belongs to this subject, letting go of it.</summary>
-    /// <param name="kind">Which of the two the box is opening on</param>
-    /// <param name="id">The task or project it's opening on</param>
-    /// <returns>What was typed into it, or null when nothing is held for it</returns>
-    private string? TakeHeldDescription(SubjectKind kind, string? id)
-    {
-        if (id is null || _heldDescription is not { } held || held.Kind != kind || _presenter.CurrentIdOf(held.OwnerId) != id)
-            return null;
-
-        _heldDescription = null;
-        return held.Text;
-    }
+    private readonly HeldDescriptions _heldDescriptions;
 
     /// <summary>
     /// Takes a republished description, unless it would land on top of something being typed.
@@ -2907,7 +2896,7 @@ internal sealed class MainForm : Form
             ? Strings.CommentsNothingSelected
             : _comments.CanComment
                 ? Strings.CommentsNone
-                : Strings.CommentsReadOnly;
+                : _presenter.CommentRefusal(owner) ?? Strings.CommentsReadOnly;
 
         _comments.Invalidate();
     }
@@ -3428,24 +3417,17 @@ internal sealed class MainForm : Form
         // Whatever brought us here has done what the wait was for.
         _saveIdle.Stop();
 
-        // Left in the box while the token's been turned away. Taking the draft marks it saved, so a
-        // write that's refused would leave the next refresh to put the old text back over it. Kept,
-        // it's still there to save once a token comes.
+        // Left in the box while the token's been turned away, and still there to save once one comes.
+        // Tried anyway, it'd only be refused, and the status line already says why.
         if (_presenter.ReconnectNeeded)
             return;
 
-        // One the box moved on from while there was no token to write it with.
-        if (_heldDescription is { } held)
-        {
-            _heldDescription = null;
-            Guarded(() => _presenter.SetDescription(held.Kind, _presenter.CurrentIdOf(held.OwnerId), held.Text));
-        }
+        // Any the box moved on from while they couldn't be written.
+        Guarded(() => _heldDescriptions.Save(_presenter.SetDescription));
 
-        // The draft puts the box's line endings back to the account's before it compares or saves.
-        if (_draft.Take(_description.Text) is not { } edit)
-            return;
-
-        Guarded(() => _presenter.SetDescription(edit.Kind, edit.OwnerId, edit.Text));
+        // The draft puts the box's line endings back to the account's before it compares or saves. One
+        // that's refused stays in the box unsaved, with the reason on the status line.
+        Guarded(() => _draft.Save(_description.Text, _presenter.SetDescription));
     }
 
     /// <summary>Opens or closes the description panel.</summary>
@@ -3987,7 +3969,14 @@ internal sealed class MainForm : Form
             case AppCommand.NewTask:
                 // Greyed in the menu, but Ctrl+N, Insert and the palette all reach this without it
                 // having been opened, so the reason still has to be said somewhere.
-                if (NewTaskText(_sidebar.SelectedNode?.Tag as SidebarNode) is not { } start)
+                var over = _sidebar.SelectedNode?.Tag as SidebarNode;
+                if (over is not null && _presenter.RefusalFor(command, over) is { } refused)
+                {
+                    _status.Text = refused;
+                    return false;
+                }
+
+                if (NewTaskText(over) is not { } start)
                 {
                     _status.Text = Strings.NewTaskNowhere;
                     return false;
@@ -4111,9 +4100,9 @@ internal sealed class MainForm : Form
                 var undone = false;
                 Guarded(() =>
                 {
-                    undone = _presenter.Undo();
-                    if (!undone)
-                        _status.Text = Strings.NothingToUndo;
+                    undone = _presenter.Undo(out var refusal);
+                    if (refusal is not null) _status.Text = refusal;
+                    else if (!undone) _status.Text = Strings.NothingToUndo;
                 });
                 return undone;
 
@@ -4121,9 +4110,9 @@ internal sealed class MainForm : Form
                 var redone = false;
                 Guarded(() =>
                 {
-                    redone = _presenter.Redo();
-                    if (!redone)
-                        _status.Text = Strings.NothingToRedo;
+                    redone = _presenter.Redo(out var refusal);
+                    if (refusal is not null) _status.Text = refusal;
+                    else if (!redone) _status.Text = Strings.NothingToRedo;
                 });
                 return redone;
 
@@ -4179,6 +4168,13 @@ internal sealed class MainForm : Form
     {
         if (_sidebar.SelectedNode?.Tag is not SidebarNode node)
             return false;
+
+        // Said, though the menus grey it: the palette reaches here without one having opened.
+        if (_presenter.RefusalFor(command, node) is { } refusal)
+        {
+            _status.Text = refusal;
+            return false;
+        }
 
         return command switch
         {
@@ -4269,6 +4265,14 @@ internal sealed class MainForm : Form
     /// <returns>True when it changed something the server has yet to hear about</returns>
     private bool RunTaskCommand(AppCommand command, string id)
     {
+        // Said, though the menus grey it: a keystroke reaches here without one having opened. Before
+        // anything's opened, so nobody picks a date for a task they can't change.
+        if (_presenter.RefusalFor(command, id) is { } refusal)
+        {
+            _status.Text = refusal;
+            return false;
+        }
+
         var wrote = false;
 
         switch (command)
@@ -4448,6 +4452,12 @@ internal sealed class MainForm : Form
         }
 
         var ids = Ids(rows);
+        if (_presenter.RefusalFor(command, ids) is { } refusal)
+        {
+            _status.Text = refusal;
+            return false;
+        }
+
         var wrote = false;
 
         switch (command)
@@ -4712,6 +4722,12 @@ internal sealed class MainForm : Form
             return false;
         }
 
+        if (_presenter.RefusalFor(AppCommand.NewSection, project) is { } refusal)
+        {
+            _status.Text = refusal;
+            return false;
+        }
+
         var name = InputDialog.Ask(this, Strings.NewSectionTitle, Strings.NewSectionPrompt);
         if (string.IsNullOrWhiteSpace(name))
             return false;
@@ -4759,6 +4775,15 @@ internal sealed class MainForm : Form
         // it's just let go of. Taken from the selection, what was typed over one task renamed
         // another.
         var row = e.Item >= 0 && e.Item < _outline.Rows.Count ? _outline.Rows[e.Item] : null;
+
+        // Asked again of this row, since the list's own F2 gets here without going through the command.
+        if (row is not null && _presenter.RefusalFor(AppCommand.Rename, row.Id) is { } refusal)
+        {
+            e.CancelEdit = true;
+            _status.Text = refusal;
+            return;
+        }
+
         _editingId = row?.Id;
         _editingText = row?.Content;
     }
@@ -5312,6 +5337,14 @@ internal sealed class MainForm : Form
         if (ex is TodoistAuthException && _presenter.ReconnectNeeded)
         {
             RenderStatus();
+            return;
+        }
+
+        // Turned down rather than gone wrong: the account isn't allowed to make the change. Said in
+        // its own words, and not logged as though something broke.
+        if (ex is NotPermittedException)
+        {
+            _status.Text = ex.Message;
             return;
         }
 

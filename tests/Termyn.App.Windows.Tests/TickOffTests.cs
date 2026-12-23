@@ -32,7 +32,7 @@ public class TickOffTests
         _ = window.Handle;
         presenter.Select(ViewSelection.Of(SmartView.All));
 
-        ClickBoxOf(window, "a");
+        TestWindow.ClickBoxOf(window, "a");
 
         Assert.True(presenter.Rows.Single(r => r.Id == "a").Completed);
         Assert.False(presenter.Rows.Single(r => r.Id == "b").Completed);
@@ -45,8 +45,8 @@ public class TickOffTests
         _ = window.Handle;
         presenter.Select(ViewSelection.Of(SmartView.All));
 
-        ClickBoxOf(window, "a");
-        ClickBoxOf(window, "a");
+        TestWindow.ClickBoxOf(window, "a");
+        TestWindow.ClickBoxOf(window, "a");
 
         Assert.False(presenter.Rows.Single(r => r.Id == "a").Completed);
     }
@@ -60,32 +60,11 @@ public class TickOffTests
 
         Assert.False(window.DroppingTicked);
 
-        ClickBoxOf(window, "a");
+        TestWindow.ClickBoxOf(window, "a");
         Assert.True(window.DroppingTicked);
 
         // Put back, there's nothing left for it to take away.
-        ClickBoxOf(window, "a");
+        TestWindow.ClickBoxOf(window, "a");
         Assert.False(window.DroppingTicked);
-    }
-
-    /// <summary>Clicks a task's box the way a mouse would, finding it by asking the list.</summary>
-    private static void ClickBoxOf(MainForm window, string id)
-    {
-        var outline = TestWindow.Find<OutlineView>(window);
-        var index = outline.Rows.ToList().FindIndex(r => r.Id == id);
-        var row = outline.GetItemRect(index);
-
-        for (var x = row.Left; x < row.Left + 200; x++)
-        {
-            var at = new Point(x, row.Top + (row.Height / 2));
-
-            if (outline.CheckboxAt(at) == id)
-            {
-                RealMouse.Click(outline, at);
-                return;
-            }
-        }
-
-        Assert.Fail($"no box found on '{id}'s row");
     }
 }

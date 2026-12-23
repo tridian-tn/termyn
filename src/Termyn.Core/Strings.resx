@@ -83,6 +83,31 @@
   <data name="TokenTurnedAway" xml:space="preserve">
     <value>Todoist turned the token away. Reconnect to make changes.</value>
   </data>
+  <!-- Why a change was refused before it was made: the account's role in a workspace's project, or a frozen one. -->
+  <data name="RefusedFrozen" xml:space="preserve">
+    <value>{0} is frozen, so it can only be viewed.</value>
+    <comment>Shown when a change is refused in a project left over from a cancelled Todoist plan. {0} is the project's name.</comment>
+  </data>
+  <data name="RefusedTasks" xml:space="preserve">
+    <value>Your role in {0} doesn't let you change its tasks or sections.</value>
+    <comment>Shown when adding, editing, moving or deleting a task or section is refused. {0} is the project's name.</comment>
+  </data>
+  <data name="RefusedComplete" xml:space="preserve">
+    <value>In {0} you can only complete tasks assigned to you.</value>
+    <comment>Shown when completing or reopening a task is refused. {0} is the project's name.</comment>
+  </data>
+  <data name="RefusedComment" xml:space="preserve">
+    <value>You can't comment in {0}.</value>
+    <comment>Shown when a comment is refused, and in place of the comments when there are none. {0} is the project's name.</comment>
+  </data>
+  <data name="RefusedProject" xml:space="preserve">
+    <value>Your role in {0} doesn't let you change the project.</value>
+    <comment>Shown when renaming a project or changing its description is refused. {0} is the project's name.</comment>
+  </data>
+  <data name="RefusedDeleteProject" xml:space="preserve">
+    <value>Your role in {0} doesn't let you delete the project.</value>
+    <comment>Shown when deleting a project is refused. {0} is the project's name.</comment>
+  </data>
   <data name="NoResultForChange" xml:space="preserve">
     <value>Todoist did not report a result for this change.</value>
   </data>

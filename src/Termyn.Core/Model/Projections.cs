@@ -54,6 +54,9 @@ public static class Projections
         ChildOrder = JsonRead.Int(o, "child_order"),
         Color = JsonRead.String(o, "color"),
         WorkspaceId = JsonRead.String(o, "workspace_id"),
+        Role = JsonRead.String(o, "role"),
+        IsFrozen = JsonRead.Bool(o, "is_frozen"),
+        CanComment = o["can_comment"] is null || JsonRead.Bool(o, "can_comment"),
     };
 
     public static Workspace ToWorkspace(JsonObject o) => new()
@@ -61,6 +64,7 @@ public static class Projections
         Id = JsonRead.String(o, "id") ?? string.Empty,
         Name = JsonRead.String(o, "name") ?? string.Empty,
         Limits = o["limits"] is JsonObject limits ? ToPlanLimits(limits) : null,
+        Role = JsonRead.String(o, "role"),
     };
 
     /// <summary>

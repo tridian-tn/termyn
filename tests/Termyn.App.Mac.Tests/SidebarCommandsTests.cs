@@ -250,6 +250,30 @@ public class SidebarCommandsTests
         Assert.False(commands.State(AppCommand.RenameSelection, Row(presenter, SidebarKind.Project)).Enabled);
     }
 
+    [AppKitFact]
+    public void A_row_the_role_doesnt_let_change_says_why_and_asks_nothing()
+    {
+        var (commands, presenter, said) = Commands(store =>
+        {
+            store.PutResource("workspaces", "ws", """{"id":"ws","name":"Workspace","role":"MEMBER"}""");
+            store.PutResource("projects", "w", """{"id":"w","name":"Team","workspace_id":"ws","role":"COMPLETE_ONLY"}""");
+        });
+        var team = presenter.Sidebar.Single(n => n.Kind == SidebarKind.Project && n.Id == "w");
+        var asked = false;
+        commands.Confirm = (_, _) => asked = true;
+        commands.BeginRename = _ => asked = true;
+
+        commands.Run(AppCommand.RenameSelection, team);
+        commands.Run(AppCommand.DeleteSelection, team);
+
+        Assert.Equal(["Your role in Team doesn't let you change the project.", "Your role in Team doesn't let you delete the project."], said);
+        Assert.False(asked);
+
+        // Nothing to say of a row the command was never for.
+        Assert.Null(commands.Refusal(AppCommand.DeleteSelection, Row(presenter, SidebarKind.SmartView)));
+        Assert.Null(commands.Refusal(AppCommand.DeleteSelection, null));
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------
 
     private static (SidebarCommands Commands, MainPresenter Presenter, List<string> Said) Commands(Action<InMemorySnapshotStore>? prepare = null)

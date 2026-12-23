@@ -624,11 +624,17 @@ internal sealed class SidebarController : NSViewController
                 : null;
 
             // A key that can't do anything over this row goes on as it would have, which beeps,
-            // rather than being swallowed with nothing to say why.
-            if (command is { } run && owner._edits.State(run, owner.SelectedNode).Enabled)
+            // rather than being swallowed with nothing to say why. One the project won't have is
+            // run all the same, since that says why.
+            if (command is { } run
+                && (owner._edits.State(run, owner.SelectedNode).Enabled || owner._edits.Refusal(run, owner.SelectedNode) is not null))
+            {
                 owner._edits.Run(run, owner.SelectedNode);
+            }
             else
+            {
                 base.KeyDown(theEvent);
+            }
         }
 
         /// <summary>

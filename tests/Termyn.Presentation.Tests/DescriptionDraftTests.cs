@@ -67,6 +67,39 @@ public class DescriptionDraftTests
     }
 
     [Fact]
+    public void A_write_that_goes_through_leaves_the_box_clean_and_one_that_fails_leaves_it_unsaved()
+    {
+        var draft = On("t1", "As it was");
+        var written = new List<string>();
+
+        // Refused, then looked at again by the next refresh, which mustn't take it for saved and put
+        // the account's copy back over it.
+        Assert.Throws<InvalidOperationException>(() => draft.Save("Rewritten", (_, _, _) => throw new InvalidOperationException()));
+        Assert.True(draft.IsDirty("Rewritten"));
+        Assert.False(draft.CanRefresh("Rewritten"));
+
+        draft.Save("Rewritten", (kind, id, text) => written.Add($"{kind} {id} {text}"));
+        draft.Save("Rewritten", (kind, id, text) => written.Add($"{kind} {id} {text}"));
+
+        Assert.Equal(["Task t1 Rewritten"], written);
+        Assert.False(draft.IsDirty("Rewritten"));
+    }
+
+    [Fact]
+    public void A_write_that_fails_after_the_box_moved_on_leaves_the_next_one_alone()
+    {
+        var draft = On("t1", "First task");
+
+        Assert.Throws<InvalidOperationException>(() => draft.Save("Rewritten", (_, _, _) =>
+        {
+            draft.Open(SubjectKind.Task, "t2", "Second task");
+            throw new InvalidOperationException();
+        }));
+
+        Assert.False(draft.IsDirty("Second task"));
+    }
+
+    [Fact]
     public void What_changed_is_measured_against_what_the_box_was_opened_with()
     {
         // A sync can rewrite this description while the box sits open. Closing the box untouched
