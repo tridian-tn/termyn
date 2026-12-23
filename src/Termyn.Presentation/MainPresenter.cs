@@ -839,13 +839,20 @@ public sealed class MainPresenter
     /// Queues a task as <see cref="Add"/> does, turning away one the account can't add there the way
     /// a repeat is: with the reason, and the words handed back.
     /// </summary>
+    /// <remarks>
+    /// The task and its reminders go in together or not at all. A sync between them could bring word
+    /// that the project's frozen, and handing the words back for a refused reminder with the task
+    /// already queued would have them add it a second time.
+    /// </remarks>
     /// <inheritdoc cref="Add"/>
     /// <exception cref="CaptureRefusedException">The project it'd go in doesn't let the account add to it</exception>
     private string AddOrRefuse(QuickAddParse parse, string? projectId, string? sectionId, string? parentId = null)
     {
         try
         {
-            return Add(parse, projectId, sectionId, parentId);
+            var id = string.Empty;
+            _engine.Together(() => id = Add(parse, projectId, sectionId, parentId));
+            return id;
         }
         catch (NotPermittedException refused)
         {

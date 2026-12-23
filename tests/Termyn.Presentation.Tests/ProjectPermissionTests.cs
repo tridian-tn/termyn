@@ -1,3 +1,4 @@
+using Termyn.Core.Api;
 using Termyn.Core.Capture;
 using Termyn.Core.Model;
 using Termyn.Core.Sync;
@@ -180,6 +181,28 @@ public class ProjectPermissionTests
     }
 
     [Fact]
+    public async Task A_project_frozen_as_a_capture_goes_in_doesnt_get_the_task_without_its_reminder()
+    {
+        // The sync runs the moment something's queued. Between the task and its reminder, it'd have
+        // the reminder refused, and the words handed back to add the task over again.
+        var api = new FakeApi();
+        var presenter = NewPresenter("EDIT_ONLY", api, out var engine);
+        api.Next = FakeApi.Naming(
+            new Dictionary<string, string>(),
+            new ResourceChange("projects", "w", false, Json.Object("""{"id":"w","name":"Team","workspace_id":"ws","role":"EDIT_ONLY","is_frozen":true}""")));
+
+        Task? sync = null;
+        engine.Queued += () => sync ??= engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        await presenter.CaptureAsync("Buy milk #Team !30m", TestContext.Current.CancellationToken);
+        await sync!;
+
+        Assert.True(engine.Snapshot().Projects.Single(p => p.Id == "w").IsFrozen);
+        Assert.Single(engine.Snapshot().Items, i => i.Content == "Buy milk");
+        Assert.Single(engine.Snapshot().Reminders);
+    }
+
+    [Fact]
     public void A_description_is_shown_and_not_written_to_where_the_role_wont_have_it()
     {
         var presenter = NewPresenter();
@@ -240,13 +263,21 @@ public class ProjectPermissionTests
     /// complete what's assigned to it: "mine" is, and "theirs" isn't.
     /// </summary>
     /// <param name="more">Anything else to say of Team, as JSON fields with a comma before them</param>
-    private static MainPresenter NewPresenter(string more = "")
+    private static MainPresenter NewPresenter(string more = "") => NewPresenter("COMPLETE_ONLY", new FakeApi(), out _, more);
+
+    /// <inheritdoc cref="NewPresenter(string)"/>
+    /// <param name="role">The account's role in Team</param>
+    /// <param name="api">The server, for a test that syncs</param>
+    /// <param name="engine">The engine under the presenter</param>
+    /// <param name="more">Anything else to say of Team, as JSON fields with a comma before them</param>
+    private static MainPresenter NewPresenter(string role, FakeApi api, out SyncEngine engine, string more = "")
     {
         var store = new InMemorySnapshotStore();
         store.PutResource("user", "user", """{"id":"u"}""");
+        store.PutResource("user_plan_limits", "user_plan_limits", """{"current":{"plan_name":"pro","reminders":true}}""");
         store.PutResource("workspaces", "ws", """{"id":"ws","name":"Workspace","role":"MEMBER"}""");
         store.PutResource("projects", "p", """{"id":"p","name":"Home","child_order":1}""");
-        store.PutResource("projects", "w", $$"""{"id":"w","name":"Team","workspace_id":"ws","role":"COMPLETE_ONLY"{{more}}}""");
+        store.PutResource("projects", "w", $$"""{"id":"w","name":"Team","workspace_id":"ws","role":"{{role}}"{{more}}}""");
         store.PutResource("sections", "h1", """{"id":"h1","name":"Next","project_id":"p","section_order":1}""");
         store.PutResource("sections", "s1", """{"id":"s1","name":"First","project_id":"w","section_order":1}""");
         store.PutResource("sections", "s2", """{"id":"s2","name":"Second","project_id":"w","section_order":2}""");
@@ -256,7 +287,7 @@ public class ProjectPermissionTests
         store.PutResource("items", "mine", """{"id":"mine","content":"Mine","project_id":"w","responsible_uid":"u","child_order":1}""");
         store.PutResource("items", "theirs", """{"id":"theirs","content":"Theirs","project_id":"w","responsible_uid":"v","child_order":2}""");
 
-        var engine = new SyncEngine(new FakeApi(), store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+        engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
         engine.Load();
         var presenter = new MainPresenter(engine, new QuickAddParser(new FixedClock(Today)));
         presenter.Select(ViewSelection.OfProject("p"));
