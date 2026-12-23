@@ -1,6 +1,6 @@
 using CoreGraphics;
+using Termyn.Core.Sync;
 using Termyn.Presentation;
-using Termyn.TestSupport;
 
 namespace Termyn.App.Mac.Tests;
 
@@ -99,7 +99,8 @@ public class SidebarControllerTests
         Assert.Equal("w", sidebar.SelectedNode?.Id);
 
         const string delete = "\u007f";
-        ((NSScrollView)sidebar.View).DocumentView!.KeyDown(NSEvent.KeyEvent(
+        var outline = (NSOutlineView)((NSScrollView)sidebar.View).DocumentView!;
+        outline.KeyDown(NSEvent.KeyEvent(
             NSEventType.KeyDown, CGPoint.Empty, 0, 0, window.WindowNumber, null!, delete, delete, false, 51)!);
 
         Assert.Equal(["Your role in Team doesn't let you delete the project."], said);
