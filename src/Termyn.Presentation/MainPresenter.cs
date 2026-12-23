@@ -1330,7 +1330,8 @@ public sealed class MainPresenter
     /// <remarks>
     /// The sidebar says what a row is by where it sits; a menu has only the words. A label carries
     /// the <c>@</c> it's written with, and a section names its project — "Backlog" under two
-    /// projects is two entries reading the same otherwise.
+    /// projects is two entries reading the same otherwise. A team's filter names the team, for the
+    /// same reason.
     /// </remarks>
     /// <param name="node">The row being offered</param>
     /// <returns>Its name, said so it can't be mistaken for another row's</returns>
@@ -1338,6 +1339,8 @@ public sealed class MainPresenter
     {
         if (node.Kind == SidebarKind.Label)
             return "@" + node.Label;
+
+        if (node.Team is { } team) return $"{team} › {node.Label}";
 
         if (node.Kind != SidebarKind.Section)
             return node.Label;
@@ -1467,6 +1470,7 @@ public sealed class MainPresenter
         { SectionId: { } id } => snapshot.Sections.Any(s => s.Id == id && !s.IsArchived),
         { LabelName: { } name } => snapshot.Labels.Any(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase)),
         { FilterId: { } id } => snapshot.Filters.Any(f => f.Id == id),
+        { WorkspaceFilterId: { } id } => snapshot.WorkspaceFilters.Any(f => f.Id == id),
         _ => true,
     };
 
@@ -1684,6 +1688,7 @@ public sealed class MainPresenter
         SidebarKind.Section => ViewSelection.OfSection(node.Id),
         SidebarKind.Label => ViewSelection.OfLabel(node.Id),
         SidebarKind.Filter => ViewSelection.OfFilter(node.Id),
+        SidebarKind.WorkspaceFilter => ViewSelection.OfWorkspaceFilter(node.Id),
         _ => ViewSelection.OfProject(node.Id),
     };
 
@@ -3760,8 +3765,8 @@ public sealed class MainPresenter
     /// Where a sidebar row's page is in the Todoist web app.
     /// </summary>
     /// <remarks>
-    /// A project or a saved filter. A section, a label and a smart view are left out: Todoist's
-    /// pages for those haven't been tried from here, and a link that lands somewhere else is worse
+    /// A project or a saved filter. A section, a label, a smart view and a team's filter are left
+    /// out: Todoist's pages for those haven't been tried from here, and a link that lands somewhere else is worse
     /// than an entry that's greyed. Worked out again when it's followed, as a task's link is, since
     /// a sync can give a project made here the server's id in between.
     /// </remarks>
@@ -4104,6 +4109,19 @@ public sealed class MainPresenter
             .DistinctBy(w => w.Id, StringComparer.Ordinal)
             .ToDictionary(w => w.Id, w => w.Name, StringComparer.Ordinal);
 
+        // Todoist is moving the order from a number to a key, and sends the number until it has. With
+        // none sent they're all nought, which leaves it to the key.
+        var workspaceFilters = snapshot.WorkspaceFilters
+            .Where(f => f.Id.Length > 0)
+            .OrderBy(f => f.ItemOrder)
+            .ThenBy(f => f.OrderKey, StringComparer.Ordinal)
+            .ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase)
+            .GroupBy(f => f.WorkspaceId ?? string.Empty, StringComparer.Ordinal)
+            .Select(g => (Id: g.Key, Name: WorkspaceName(g.Key), Filters: g.ToList()))
+            .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(g => g.Id, StringComparer.Ordinal)
+            .ToList();
+
         // Favourites are grouped by kind — projects, then labels, then filters — each in its own
         // order. Interleaving them would put three unrelated order fields in one sequence. The
         // projects go in the same groups as the tree below, the account's own and then each
@@ -4120,8 +4138,9 @@ public sealed class MainPresenter
         // view, and two rows sharing a key are two rows the tree can't tell apart.
         var favouriteLabels = labels.Where(l => l.IsFavorite).DistinctBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList();
         var favouriteFilters = filters.Where(f => f.IsFavorite).ToList();
+        var favouriteWorkspaceFilters = workspaceFilters.SelectMany(g => g.Filters).Where(f => f.IsFavorite).ToList();
 
-        if (favouriteProjects.Count + favouriteLabels.Count + favouriteFilters.Count > 0)
+        if (favouriteProjects.Count + favouriteLabels.Count + favouriteFilters.Count + favouriteWorkspaceFilters.Count > 0)
         {
             nodes.Add(Header("Favourites", Strings.SidebarFavourites));
 
@@ -4138,6 +4157,13 @@ public sealed class MainPresenter
             foreach (var favorite in favouriteFilters)
                 nodes.Add(new SidebarNode(SidebarKind.Filter, favorite.Id, favorite.Name, 1,
                     Key: SidebarKeys.Favourite(SidebarKind.Filter, favorite.Id), IsFavorite: true, Colour: TodoistPalette.Of(favorite.Color)));
+
+            foreach (var favorite in favouriteWorkspaceFilters)
+            {
+                nodes.Add(new SidebarNode(SidebarKind.WorkspaceFilter, favorite.Id, favorite.Name, 1,
+                    Key: SidebarKeys.Favourite(SidebarKind.WorkspaceFilter, favorite.Id), IsFavorite: true, Colour: TodoistPalette.Of(favorite.Color),
+                    Team: WorkspaceName(favorite.WorkspaceId ?? string.Empty)));
+            }
         }
 
         nodes.Add(Header("Projects", Strings.SidebarProjects));
@@ -4188,6 +4214,20 @@ public sealed class MainPresenter
             foreach (var filter in filters)
                 nodes.Add(new SidebarNode(SidebarKind.Filter, filter.Id, filter.Name, 1,
                     Key: SidebarKeys.For(SidebarKind.Filter, filter.Id), IsFavorite: filter.IsFavorite, Colour: TodoistPalette.Of(filter.Color)));
+        }
+
+        // A heading for each team's, since two teams can each have a filter of the same name. Not in
+        // with the workspace's projects, where a filter would look like one more of them.
+        foreach (var team in workspaceFilters)
+        {
+            nodes.Add(Header(SidebarKeys.WorkspaceFiltersHeading(team.Id), string.Format(CultureInfo.CurrentCulture, Strings.SidebarWorkspaceFilters, team.Name)));
+
+            foreach (var filter in team.Filters)
+            {
+                nodes.Add(new SidebarNode(SidebarKind.WorkspaceFilter, filter.Id, filter.Name, 1,
+                    Key: SidebarKeys.For(SidebarKind.WorkspaceFilter, filter.Id), IsFavorite: filter.IsFavorite, Colour: TodoistPalette.Of(filter.Color),
+                    Team: team.Name));
+            }
         }
 
         return nodes;
@@ -4554,7 +4594,20 @@ public sealed class MainPresenter
             return Both(item => item.Labels.Contains(label, StringComparer.OrdinalIgnoreCase));
 
         if (Selection.FilterId is { } filterId)
-            return FilterPredicates(snapshot, filterId);
+        {
+            return FilterPredicates(
+                snapshot,
+                snapshot.Filters.FirstOrDefault(f => f.Id == filterId),
+                f => Links.TodoistFilter(f.Id, f.Name));
+        }
+
+        if (Selection.WorkspaceFilterId is { } sharedId)
+        {
+            return FilterPredicates(
+                snapshot,
+                snapshot.WorkspaceFilters.FirstOrDefault(f => f.Id == sharedId),
+                _ => Links.TodoistFilters);
+        }
 
         if (Selection.View is not { } view)
             return Both(_ => true);
@@ -4567,13 +4620,16 @@ public sealed class MainPresenter
     /// <summary>One test that serves active and completed tasks alike.</summary>
     private static (Func<TaskItem, bool>, Func<TaskItem, bool>) Both(Func<TaskItem, bool> test) => (test, test);
 
-    private (Func<TaskItem, bool> Active, Func<TaskItem, bool> Completed) FilterPredicates(ModelSnapshot snapshot, string filterId)
+    /// <summary>The tests a saved filter's query makes, or ones nothing passes when it can't be read.</summary>
+    /// <param name="snapshot">The account as it stands</param>
+    /// <param name="filter">The filter, or null when it's no longer held</param>
+    /// <param name="link">Where in Todoist to send someone to see one that can't be read here</param>
+    private (Func<TaskItem, bool> Active, Func<TaskItem, bool> Completed) FilterPredicates(ModelSnapshot snapshot, Filter? filter, Func<Filter, string> link)
     {
-        var filter = snapshot.Filters.FirstOrDefault(f => f.Id == filterId);
         if (filter is null)
             return Both(_ => false);
 
-        var vocabulary = FilterVocabulary.From(snapshot.Projects, snapshot.Labels, snapshot.Sections);
+        var vocabulary = FilterVocabulary.From(snapshot.Projects, snapshot.Labels, snapshot.Sections, snapshot.Workspaces);
         var parsed = FilterParser.Parse(filter.Query, vocabulary);
 
         // Some terms need the account itself — who "me" is, or which day it calls "next week" — and
@@ -4591,7 +4647,7 @@ public sealed class MainPresenter
             // broadly, which is the mistake this whole path exists to avoid.
             _unsupportedFilter = new UnreadableFilter(
                 ForDisplay(filter.Query),
-                Links.TodoistFilter(filter.Id, filter.Name));
+                link(filter));
             return Both(_ => false);
         }
 
@@ -4601,7 +4657,8 @@ public sealed class MainPresenter
             snapshot.TimeZone,
             snapshot.Sections,
             snapshot.UserId,
-            snapshot.NextWeek);
+            snapshot.NextWeek,
+            snapshot.Workspaces);
         return (
             item => FilterEvaluator.Matches(parsed.Expression!, item, context),
             item => FilterEvaluator.MatchesCompleted(parsed.Expression!, item, context));
@@ -4719,7 +4776,7 @@ public sealed class MainPresenter
     /// parent's project and section, so those have every sub-task already.
     /// </remarks>
     private bool PicksTasks
-        => Selection.View is SmartView.Today or SmartView.Upcoming || Selection.LabelName is not null || Selection.FilterId is not null;
+        => Selection.View is SmartView.Today or SmartView.Upcoming || Selection.LabelName is not null || Selection.FilterId is not null || Selection.WorkspaceFilterId is not null;
 
     /// <summary>Whether the open view shows sub-tasks, read under <see cref="_publishing"/>.</summary>
     private bool WithSubtasks => PicksTasks && _subtaskViews.Contains(Selection.Key);
@@ -6156,6 +6213,12 @@ public sealed class MainPresenter
                     => new PaletteEntry(PaletteKind.Label, node.Label, Strings.PaletteHintLabel, ViewSelection.OfLabel(node.Id)),
                 SidebarKind.Filter
                     => new PaletteEntry(PaletteKind.Filter, node.Label, Strings.PaletteHintFilter, ViewSelection.OfFilter(node.Id)),
+                SidebarKind.WorkspaceFilter
+                    => new PaletteEntry(
+                        PaletteKind.Filter,
+                        node.Label,
+                        string.Format(CultureInfo.CurrentCulture, Strings.PaletteHintWorkspaceFilter, node.Team),
+                        ViewSelection.OfWorkspaceFilter(node.Id)),
                 _ => null,
             };
 

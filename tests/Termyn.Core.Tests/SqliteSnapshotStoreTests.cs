@@ -307,6 +307,47 @@ public class SqliteSnapshotStoreTests
     }
 
     [Fact]
+    public void A_token_that_doesnt_cover_every_type_asked_for_isnt_used()
+    {
+        // A sync from it would never bring what was already there of a type added since.
+        var path = TempDbPath();
+        try
+        {
+            using (var store = new SqliteSnapshotStore(path))
+            {
+                store.SaveSync([new StoredResource("items", "i1", """{"id":"i1"}""")], [], "token-1");
+            }
+
+            Sql(path, "UPDATE meta SET value = replace(value, ',workspace_filters', '') WHERE key = 'sync_coverage';");
+            Assert.Equal("*", Token());
+
+            // Saved again by this build, it's good for the next start.
+            using (var store = new SqliteSnapshotStore(path))
+            {
+                store.SaveSync([], [], "token-2");
+            }
+
+            Assert.Equal("token-2", Token());
+
+            // An older build run since saves a token of its own and knows nothing of what it covers.
+            Sql(path, "UPDATE meta SET value = 'token-3' WHERE key = 'sync_token';");
+            Assert.Equal("*", Token());
+        }
+        finally
+        {
+            Cleanup(path);
+        }
+
+        string Token()
+        {
+            using var store = new SqliteSnapshotStore(path);
+            var snapshot = store.Load();
+            Assert.Single(snapshot.Resources);
+            return snapshot.SyncToken;
+        }
+    }
+
+    [Fact]
     public void A_batch_never_committed_leaves_nothing_behind()
     {
         var path = TempDbPath();

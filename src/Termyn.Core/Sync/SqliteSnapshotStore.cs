@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Termyn.Core.Model;
 
 namespace Termyn.Core.Sync;
 
@@ -17,6 +18,9 @@ namespace Termyn.Core.Sync;
 public sealed class SqliteSnapshotStore : ISnapshotStore
 {
     private const string SyncTokenKey = "sync_token";
+
+    /// <summary>What the sync token covers: see <see cref="Coverage"/>.</summary>
+    private const string SyncCoverageKey = "sync_coverage";
 
     /// <summary>
     /// The shape of the tables this build writes, kept in <c>PRAGMA user_version</c>.
@@ -554,21 +558,47 @@ public sealed class SqliteSnapshotStore : ISnapshotStore
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// The token to sync from, or "*" for everything when the one stored doesn't cover all this
+    /// build asks for.
+    /// </summary>
     private string ReadSyncToken()
+        => ReadMeta(SyncTokenKey) is { } token && ReadMeta(SyncCoverageKey) == Coverage(token) ? token : "*";
+
+    private void SetSyncToken(string token, SqliteTransaction tx)
+    {
+        SetMeta(SyncTokenKey, token, tx);
+        SetMeta(SyncCoverageKey, Coverage(token), tx);
+    }
+
+    /// <summary>
+    /// The types a token was saved for, along with the token itself.
+    /// </summary>
+    /// <remarks>
+    /// A sync from a token returns only what's changed since, so a type first asked for later would
+    /// never arrive with it: the things already there haven't changed. The token goes in too, since
+    /// a build from before this was kept saves a new one and leaves this as it was.
+    /// </remarks>
+    /// <param name="token">The token</param>
+    /// <returns>What to store beside it, and to compare with what's stored</returns>
+    private static string Coverage(string token)
+        => $"{token} {string.Join(',', ResourceType.All.Order(StringComparer.Ordinal))}";
+
+    private string? ReadMeta(string key)
     {
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = "SELECT value FROM meta WHERE key = $key";
-        cmd.Parameters.AddWithValue("$key", SyncTokenKey);
-        return cmd.ExecuteScalar() as string ?? "*";
+        cmd.Parameters.AddWithValue("$key", key);
+        return cmd.ExecuteScalar() as string;
     }
 
-    private void SetSyncToken(string token, SqliteTransaction tx)
+    private void SetMeta(string key, string value, SqliteTransaction tx)
     {
         using var cmd = _conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "INSERT INTO meta (key, value) VALUES ($key, $value) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
-        cmd.Parameters.AddWithValue("$key", SyncTokenKey);
-        cmd.Parameters.AddWithValue("$value", token);
+        cmd.Parameters.AddWithValue("$key", key);
+        cmd.Parameters.AddWithValue("$value", value);
         cmd.ExecuteNonQuery();
     }
 

@@ -154,7 +154,9 @@ public class CorruptCacheTests : IDisposable
         var snapshot = store.Load();
 
         Assert.False(store.Rebuilt);
-        Assert.Equal("s1", snapshot.SyncToken);
+
+        // Not the token it held, which was for whatever types were asked for then.
+        Assert.Equal("*", snapshot.SyncToken);
         var queued = Assert.Single(snapshot.Outbox);
         Assert.Equal("u1", queued.Uuid);
         Assert.Equal(2, queued.Attempts);

@@ -250,7 +250,10 @@ public sealed class Label
     public string? Color { get; init; }
 }
 
-/// <summary>A saved filter: a stored query string, evaluated locally where the grammar allows.</summary>
+/// <summary>
+/// A saved filter, the account's own or a team's: a stored query string, evaluated locally where the
+/// grammar allows.
+/// </summary>
 public sealed class Filter
 {
     public required string Id { get; init; }
@@ -258,6 +261,15 @@ public sealed class Filter
     public string Query { get; init; } = string.Empty;
     public bool IsFavorite { get; init; }
     public int ItemOrder { get; init; }
+
+    /// <summary>
+    /// Where a team's filter goes among the workspace's others, compared character by character, or
+    /// null when Todoist hasn't said. It's what takes over from <see cref="ItemOrder"/>.
+    /// </summary>
+    public string? OrderKey { get; init; }
+
+    /// <summary>The workspace it belongs to, or null for one of the account's own.</summary>
+    public string? WorkspaceId { get; init; }
 
     /// <summary>The colour Todoist gives it, by name (see <c>TodoistPalette</c>), or null for none.</summary>
     public string? Color { get; init; }

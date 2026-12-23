@@ -11,8 +11,10 @@ public sealed class FilterContext
 {
     private readonly IReadOnlyList<Project> _projects;
     private readonly IReadOnlyList<Section> _sections;
+    private readonly IReadOnlyList<Workspace> _workspaces;
     private readonly Dictionary<(string Name, bool IncludeSubProjects), HashSet<string>> _resolved = new();
     private readonly Dictionary<string, HashSet<string>> _resolvedSections = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (HashSet<string> Projects, bool Own)> _resolvedWorkspaces = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Wildcard> _labels = new(StringComparer.Ordinal);
     private HashSet<string>? _shared;
 
@@ -22,10 +24,12 @@ public sealed class FilterContext
         TimeZoneInfo zone,
         IReadOnlyList<Section>? sections = null,
         string? userId = null,
-        DayOfWeek? nextWeek = null)
+        DayOfWeek? nextWeek = null,
+        IReadOnlyList<Workspace>? workspaces = null)
     {
         _projects = projects;
         _sections = sections ?? [];
+        _workspaces = workspaces ?? [];
         Today = today;
         Zone = zone;
         UserId = userId;
@@ -120,6 +124,34 @@ public sealed class FilterContext
     }
 
     /// <summary>
+    /// Whether a task is in a workspace a <c>workspace: name</c> refers to.
+    /// </summary>
+    /// <remarks>
+    /// A task naming no project is in the Inbox, which is one of the account's own. One in a project
+    /// that isn't held is in nothing this can name.
+    /// </remarks>
+    /// <param name="projectId">The project the task is filed in, or null for the Inbox</param>
+    /// <param name="name">The workspace's name</param>
+    /// <returns>Whether it's in one of them</returns>
+    public bool InWorkspace(string? projectId, string name)
+    {
+        if (!_resolvedWorkspaces.TryGetValue(name, out var found))
+        {
+            var named = _workspaces.Where(w => w.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+            var own = name.Equals(FilterVocabulary.OwnProjects, StringComparison.OrdinalIgnoreCase);
+
+            var projects = _projects
+                .Where(p => p.WorkspaceId is { } workspace ? named.Contains(workspace) : own)
+                .Select(p => p.Id)
+                .ToHashSet(StringComparer.Ordinal);
+
+            _resolvedWorkspaces[name] = found = (projects, own);
+        }
+
+        return projectId is null ? found.Own : found.Projects.Contains(projectId);
+    }
+
+    /// <summary>
     /// What a <c>%name</c> stands for, read once rather than for every label of every task.
     /// </summary>
     /// <remarks>
@@ -170,6 +202,8 @@ public static class FilterEvaluator
         // account hasn't sent yet still counts.
         FilterExpression.InSection e =>
             item.SectionId is { } id && (Wildcard.FitsAnything(e.Name) || context.SectionIds(e.Name).Contains(id)),
+
+        FilterExpression.InWorkspace e => context.InWorkspace(item.ProjectId, e.Name),
 
         FilterExpression.HasLabel e => item.Labels.Any(context.Label(e.Name).Matches),
 

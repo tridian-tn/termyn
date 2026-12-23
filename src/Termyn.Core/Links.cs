@@ -38,6 +38,15 @@ public static class Links
     }
 
     /// <summary>
+    /// The page listing every filter and label in the Todoist app, a team's among them.
+    /// </summary>
+    /// <remarks>
+    /// For a team's filter. It has a page of its own, but the address isn't documented, and one
+    /// that's guessed at could open one of the account's own filters with the same id.
+    /// </remarks>
+    public const string TodoistFilters = "https://app.todoist.com/app/filters-labels";
+
+    /// <summary>
     /// The page for one task in the Todoist app.
     /// </summary>
     /// <remarks>

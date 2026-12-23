@@ -271,6 +271,8 @@ public static class Projections
         Query = JsonRead.String(o, "query") ?? string.Empty,
         IsFavorite = JsonRead.Bool(o, "is_favorite"),
         ItemOrder = JsonRead.Int(o, "item_order"),
+        OrderKey = JsonRead.String(o, "order_key"),
+        WorkspaceId = JsonRead.String(o, "workspace_id"),
         Color = JsonRead.String(o, "color"),
     };
 

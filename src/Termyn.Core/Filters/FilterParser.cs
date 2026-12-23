@@ -12,11 +12,25 @@ namespace Termyn.Core.Filters;
 /// </remarks>
 public sealed class FilterVocabulary
 {
-    public FilterVocabulary(IEnumerable<string> projects, IEnumerable<string> labels, IEnumerable<string>? sections = null)
+    /// <summary>
+    /// What Todoist calls the account's own projects where a query names a workspace, as though
+    /// they were in one.
+    /// </summary>
+    public const string OwnProjects = "My projects";
+
+    public FilterVocabulary(
+        IEnumerable<string> projects,
+        IEnumerable<string> labels,
+        IEnumerable<string>? sections = null,
+        IEnumerable<string>? workspaces = null)
     {
         Projects = projects.ToHashSet(StringComparer.OrdinalIgnoreCase);
         Labels = labels.ToHashSet(StringComparer.OrdinalIgnoreCase);
         Sections = (sections ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var teams = (workspaces ?? []).ToList();
+        HasTeams = teams.Count > 0;
+        Workspaces = teams.Append(OwnProjects).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     public IReadOnlySet<string> Projects { get; }
@@ -25,11 +39,22 @@ public sealed class FilterVocabulary
 
     public IReadOnlySet<string> Sections { get; }
 
+    /// <summary>The account's team workspaces, and <see cref="OwnProjects"/>.</summary>
+    public IReadOnlySet<string> Workspaces { get; }
+
+    /// <summary>Whether the account is in any team workspace, and so can have folders of projects.</summary>
+    public bool HasTeams { get; }
+
     public static FilterVocabulary From(
         IEnumerable<Project> projects,
         IEnumerable<Label> labels,
-        IEnumerable<Section>? sections = null)
-        => new(projects.Select(p => p.Name), labels.Select(l => l.Name), sections?.Select(s => s.Name));
+        IEnumerable<Section>? sections = null,
+        IEnumerable<Workspace>? workspaces = null)
+        => new(
+            projects.Select(p => p.Name),
+            labels.Select(l => l.Name),
+            sections?.Select(s => s.Name),
+            workspaces?.Select(w => w.Name).Where(name => name.Length > 0));
 }
 
 /// <summary>
@@ -65,6 +90,9 @@ public sealed record FilterParse(FilterExpression? Expression, string? Unsupport
 /// others</c> (or <c>:to_others:</c>), <c>assigned by: me</c>, <c>added by: me</c>, and
 /// <c>shared</c>.
 ///
+/// Whose it is: <c>workspace: name</c> for a team workspace's tasks, and <c>workspace: My
+/// projects</c> for those in the account's own projects.
+///
 /// Days are written as <c>today</c>, a weekday, <c>yyyy-MM-dd</c>, or a count like <c>-30 days</c>.
 /// Two more are named by something other than the query: <c>next week</c> — the day the account
 /// puts things off until, with <c>N weeks after next week</c> closing a week-long window — and
@@ -75,12 +103,14 @@ public sealed record FilterParse(FilterExpression? Expression, string? Unsupport
 /// operator between them are an implicit <c>&amp;</c>, which is how "#Work today" reads.
 ///
 /// Left out, and refused by name rather than guessed at: naming a person rather than yourself,
-/// which needs the account's collaborators, whether it's written in full or with an asterisk;
-/// which workspace a task is in; and <c>uncompletable</c>, which no field here is known to answer.
+/// which needs the account's collaborators, whether it's written in full or with an asterisk; a
+/// workspace the account isn't known to be in, or one written with an asterisk; what may be a team's
+/// folder of projects; and <c>uncompletable</c>, which no field here is known to answer.
 /// </remarks>
 public static class FilterParser
 {
     private const string SearchPrefix = "search:";
+    private const string WorkspacePrefix = "workspace:";
 
     /// <summary>The days of the week, indexed the way <see cref="DayOfWeek"/> counts them.</summary>
     private static readonly string[] Weekdays =
@@ -231,9 +261,9 @@ public static class FilterParser
         var word = tokens[at];
 
         if (word.StartsWith("##", StringComparison.Ordinal))
-            return ReadName(tokens, vocabulary.Projects, ref at, 2, out failed) is { } sub
-                ? new FilterExpression.InProject(sub, IncludeSubProjects: true)
-                : null;
+        {
+            return ReadTree(tokens, vocabulary, ref at, out failed);
+        }
 
         if (word.StartsWith('#'))
             return ReadName(tokens, vocabulary.Projects, ref at, 1, out failed) is { } project
@@ -254,6 +284,11 @@ public static class FilterParser
 
         if (word.StartsWith(SearchPrefix, StringComparison.OrdinalIgnoreCase))
             return ReadSearch(tokens, ref at, out failed);
+
+        if (Word(tokens, at, WorkspacePrefix))
+        {
+            return ReadWorkspace(tokens, vocabulary.Workspaces, ref at, out failed);
+        }
 
         if (TryReadPriority(tokens, ref at, out var priority))
             return new FilterExpression.HasPriority(priority);
@@ -521,6 +556,78 @@ public static class FilterParser
         at += consumed;
         return name;
     }
+
+    /// <summary>
+    /// Reads <c>workspace: name</c>, whose name can run to several words as a project's can.
+    /// </summary>
+    /// <remarks>
+    /// A name the account isn't known to have is refused, where a project's or a label's matches
+    /// nothing. There are only ever a few workspaces, so the likeliest reason for not knowing one is
+    /// that it hasn't synced yet, and an empty list would say it had no tasks.
+    ///
+    /// Nor is an asterisk read as a wildcard, which Todoist's help offers for the other names and not
+    /// for this one. It'd have to be settled whether "M*" takes in "My projects" along with a team
+    /// called Marketing, and either guess could be the wrong list.
+    /// </remarks>
+    /// <param name="tokens">The query</param>
+    /// <param name="known">The workspaces' names, the account's own projects' among them</param>
+    /// <param name="at">Where to read from, advanced past what was read</param>
+    /// <param name="failed">The term and the name it gave, when it couldn't be read</param>
+    /// <returns>The term, or null when it names no workspace the account is known to be in</returns>
+    private static FilterExpression? ReadWorkspace(List<string> tokens, IReadOnlySet<string> known, ref int at, out string? failed)
+    {
+        var start = at;
+        failed = ToOperator(tokens, start);
+
+        if (start + 1 >= tokens.Count || IsOperator(tokens[start + 1])) return null;
+
+        at++;
+        if (ReadName(tokens, known, ref at, 0, out _) is not { } written
+            || Wildcard.Of(written) is not { IsPattern: false } name
+            || !known.Contains(name.Name))
+        {
+            at = start;
+            return null;
+        }
+
+        failed = null;
+        return new FilterExpression.InWorkspace(name.Name);
+    }
+
+    /// <summary>
+    /// Reads <c>##name</c>, a project and everything beneath it.
+    /// </summary>
+    /// <remarks>
+    /// Todoist writes a team's folder of projects the same way, and folders aren't synced here. So
+    /// with a team in the account, a name no project has is refused as what may be one of those,
+    /// where it would otherwise match nothing and look like an empty folder.
+    /// </remarks>
+    /// <param name="tokens">The query</param>
+    /// <param name="vocabulary">The account's names</param>
+    /// <param name="at">Where to read from, advanced past what was read</param>
+    /// <param name="failed">The fragment that couldn't be read, when it couldn't</param>
+    /// <returns>The term, or null when it names nothing, or may name a folder</returns>
+    private static FilterExpression? ReadTree(List<string> tokens, FilterVocabulary vocabulary, ref int at, out string? failed)
+    {
+        var start = at;
+        if (ReadName(tokens, vocabulary.Projects, ref at, 2, out failed) is not { } name) return null;
+
+        if (vocabulary.HasTeams && !vocabulary.Projects.Any(Wildcard.Of(name).Matches))
+        {
+            at = start;
+            failed = ToOperator(tokens, start);
+            return null;
+        }
+
+        return new FilterExpression.InProject(name, IncludeSubProjects: true);
+    }
+
+    /// <summary>The words from one place in a query up to the next operator, for saying what couldn't be read.</summary>
+    /// <param name="tokens">The query</param>
+    /// <param name="start">Where to start</param>
+    /// <returns>The words, with a space between them</returns>
+    private static string ToOperator(List<string> tokens, int start)
+        => string.Join(' ', tokens.Skip(start).TakeWhile(t => !IsOperator(t)));
 
     /// <summary>Takes the rest of the run as the search text — spaces and all, up to an operator.</summary>
     private static FilterExpression? ReadSearch(List<string> tokens, ref int at, out string? failed)

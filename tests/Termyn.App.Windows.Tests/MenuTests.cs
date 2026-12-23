@@ -838,6 +838,24 @@ public class MenuTests
     }
 
     [WinFormsFact]
+    public void Opening_a_teams_filter_in_Todoist_says_where_it_is_there()
+    {
+        // Not that only a saved filter can be opened, which is what's just been tried.
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Acme Ltd"}""");
+        store.PutResource("workspace_filters", "7", """{"id":"7","workspace_id":"ws1","name":"Ours","query":"p1"}""");
+
+        using var window = TestWindow.Build("termyn-team-filter-page.json", store, out _, out _);
+        TestWindow.ShowOffScreen(window);
+        Application.DoEvents();
+        TestWindow.Click(window, "workspace-filter:7");
+
+        window.Run(AppCommand.ShowSelectionInTodoist);
+
+        Assert.Equal("Termyn can't open a team's filter in Todoist. It's under Filters & Labels there.", TestWindow.StatusLine(window).Text);
+    }
+
+    [WinFormsFact]
     public void A_right_click_on_a_project_selects_it_and_offers_its_page()
     {
         // The tree leaves its selection where it was on a right-click, and the commands act on the

@@ -705,6 +705,10 @@
     <value>Filters</value>
     <comment>Heading in the sidebar over the account's saved filters.</comment>
   </data>
+  <data name="SidebarWorkspaceFilters" xml:space="preserve">
+    <value>{0} filters</value>
+    <comment>Heading in the sidebar over the filters a team workspace shares. {0} is the workspace's name.</comment>
+  </data>
   <data name="SmartViewToday" xml:space="preserve">
     <value>Today</value>
     <comment>The built-in view of what's due today or overdue. At the top of the sidebar and in the path above the list.</comment>
@@ -758,6 +762,10 @@
   <data name="PaletteHintFilter" xml:space="preserve">
     <value>filter</value>
     <comment>In the command palette, beside one of the account's saved filters.</comment>
+  </data>
+  <data name="PaletteHintWorkspaceFilter" xml:space="preserve">
+    <value>{0} filter</value>
+    <comment>Beside a filter a team workspace shares, in the command palette. {0} is the workspace's name.</comment>
   </data>
 
   <!-- The panel under the list: its heading, and the comments in it. -->

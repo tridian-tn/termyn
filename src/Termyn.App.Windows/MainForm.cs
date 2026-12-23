@@ -4203,9 +4203,12 @@ internal sealed class MainForm : Form
         {
             if (_presenter.TodoistLinkForSelection(node) is not { } link)
             {
-                _status.Text = node.Kind is SidebarKind.Project
-                    ? Strings.ShowProjectInTodoistNotYet
-                    : Strings.ShowRowInTodoistNowhere;
+                _status.Text = node.Kind switch
+                {
+                    SidebarKind.Project => Strings.ShowProjectInTodoistNotYet,
+                    SidebarKind.WorkspaceFilter => Strings.ShowTeamFilterInTodoistNowhere,
+                    _ => Strings.ShowRowInTodoistNowhere,
+                };
             }
             else if (!AppVersion.OpenLink(link))
             {
