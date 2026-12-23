@@ -106,8 +106,9 @@ and remembered folded.
   allows](docs/project-permissions.md).
 
 Saved filters are evaluated locally against as much of Todoist's grammar as a task can answer on
-its own. Anything outside that — who a task is assigned to, which workspace it is in — is refused
-by name rather than answered wrongly.
+its own. Anything outside that, such as somebody's name in `assigned to:`, is refused by name rather
+than answered wrongly. The filters a team shares work the same way, and are listed under the team's
+name.
 
 ## Layout
 

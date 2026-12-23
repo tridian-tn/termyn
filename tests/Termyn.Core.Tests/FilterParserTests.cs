@@ -12,7 +12,7 @@ public class FilterParserTests
     /// there is nothing for it to prefer.
     /// </summary>
     private static readonly FilterVocabulary Vocabulary =
-        new(["Work", "Work Learning", "My Project"], ["home", "deep work"], ["Later", "Next Up"]);
+        new(["Work", "Work Learning", "My Project"], ["home", "deep work"], ["Later", "Next Up"], ["Doist", "Design Team", "R & D", "A*B"]);
 
     // ---- Terms -------------------------------------------------------------------------------------
 
@@ -543,7 +543,15 @@ public class FilterParserTests
     [InlineData("assigned by: others")] // Todoist has no such term, and inventing one is a fiction
     [InlineData("added by: others")]
     [InlineData("added")]               // half a term
-    [InlineData("workspace: Home")]
+    [InlineData("workspace: Home")]     // a project here, and not a workspace
+    [InlineData("workspace: D*")]       // Todoist's help has no wildcard here, and M* could mean My projects
+    [InlineData("workspace: *")]
+    [InlineData("workspace: Design T*")]
+    [InlineData("##Marketing")]         // may be a team's folder of projects
+    [InlineData("##Mark*")]
+    [InlineData("workspace:")]          // names nothing
+    [InlineData("workspace: & today")]
+    [InlineData("workspace")]
     [InlineData("next fortnight")]      // not a term, and "next" alone must not become one
     [InlineData("first")]
     [InlineData("first week")]
@@ -675,6 +683,39 @@ public class FilterParserTests
 
         Assert.False(parsed.IsSupported);
     }
+
+    [Theory]
+    [InlineData("workspace: Doist", "Doist")]
+    [InlineData("WORKSPACE: doist", "doist")]
+    [InlineData("workspace: Design Team", "Design Team")]
+    [InlineData("workspace: A\\*B", "A*B")]
+    [InlineData("workspace: \"R & D\"", "R & D")]
+    [InlineData("workspace: My projects", "My projects")]
+    public void A_workspace_term_reads_its_name(string query, string name)
+        => Assert.Equal(name, Assert.IsType<FilterExpression.InWorkspace>(Parse(query).Expression).Name);
+
+    [Fact]
+    public void A_workspaces_name_ends_where_the_next_term_begins()
+    {
+        var both = Assert.IsType<FilterExpression.And>(Parse("workspace: Design Team today").Expression);
+
+        Assert.Equal("Design Team", Assert.IsType<FilterExpression.InWorkspace>(both.Left).Name);
+        Assert.IsType<FilterExpression.DueToday>(both.Right);
+    }
+
+    [Fact]
+    public void What_may_be_a_folder_is_refused_by_its_whole_name_and_only_in_an_account_with_a_team()
+    {
+        Assert.Equal("##Design Assets", Parse("today & ##Design Assets").Unsupported);
+
+        // Nothing but a project can be written this way without a team, so it's one that's gone.
+        var own = new FilterVocabulary(["Work"], []);
+        Assert.IsType<FilterExpression.InProject>(FilterParser.Parse("##Marketing", own).Expression);
+    }
+
+    [Fact]
+    public void A_workspace_that_isnt_known_is_refused_by_its_whole_name()
+        => Assert.Equal("workspace: Sales Team", Parse("today & workspace: Sales Team & p1").Unsupported);
 
     [Fact]
     public void The_refused_fragment_is_reported()

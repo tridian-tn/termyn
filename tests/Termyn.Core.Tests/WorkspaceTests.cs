@@ -38,6 +38,40 @@ public class WorkspaceTests
     }
 
     [Fact]
+    public async Task A_teams_filters_arrive_apart_from_the_accounts_own_and_a_tombstone_takes_one_away()
+    {
+        var api = new FakeApi
+        {
+            Response = new SyncResponse
+            {
+                SyncToken = "s2",
+                Changes =
+                [
+                    // The same id twice, since the two are numbered apart.
+                    new ResourceChange("filters", "7", false, Json.Object("""{"id":"7","name":"Mine","query":"today"}""")),
+                    new ResourceChange("workspace_filters", "7", false, Json.Object("""{"id":"7","workspace_id":"ws1","name":"Ours","query":"p1","order_key":"a1V","is_favorite":true,"color":"red"}""")),
+                ],
+            },
+        };
+        var engine = Loaded(new InMemorySnapshotStore(), api);
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("Mine", engine.Snapshot().Filters.Single().Name);
+        var ours = engine.Snapshot().WorkspaceFilters.Single();
+        Assert.Equal(("Ours", "p1", "ws1", "a1V", true, "red"), (ours.Name, ours.Query, ours.WorkspaceId, ours.OrderKey, ours.IsFavorite, ours.Color));
+
+        api.Response = new SyncResponse
+        {
+            SyncToken = "s3",
+            Changes = [new ResourceChange("workspace_filters", "7", true, Json.Object("""{"id":"7"}"""))],
+        };
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(engine.Snapshot().WorkspaceFilters);
+        Assert.Single(engine.Snapshot().Filters);
+    }
+
+    [Fact]
     public void A_workspace_project_with_no_workspace_held_means_the_cache_predates_them()
     {
         // The project came in with the ordinary projects before workspaces were asked for, and an

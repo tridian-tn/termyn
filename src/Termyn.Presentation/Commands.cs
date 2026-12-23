@@ -512,7 +512,7 @@ public static class Commands
             // greyed and named for a project over anything else, and over a project that hasn't
             // synced yet.
             AppCommand.ShowSelectionInTodoist => new CommandState(
-                context.Selection?.Kind is SidebarKind.Filter
+                context.Selection?.Kind is SidebarKind.Filter or SidebarKind.WorkspaceFilter
                     ? Strings.CommandShowFilterInTodoist
                     : Strings.CommandShowProjectInTodoist,
                 context.SelectionCan.CanShowInTodoist),

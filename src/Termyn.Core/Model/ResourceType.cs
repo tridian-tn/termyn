@@ -29,9 +29,15 @@ public static class ResourceType
     /// </summary>
     public const string Workspaces = "workspaces";
 
+    /// <summary>
+    /// The filters a team shares, one list for each workspace. Apart from <see cref="Filters"/>,
+    /// which are the account's own, and numbered apart from them too.
+    /// </summary>
+    public const string WorkspaceFilters = "workspace_filters";
+
     /// <summary>Resource types fetched on every sync.</summary>
     public static readonly IReadOnlyList<string> All =
-        [Items, Projects, Sections, Labels, Filters, Reminders, Notes, ProjectNotes, User, UserPlanLimits, Workspaces];
+        [Items, Projects, Sections, Labels, Filters, Reminders, Notes, ProjectNotes, User, UserPlanLimits, Workspaces, WorkspaceFilters];
 
     /// <summary>Whether a resource type holds comments, whichever thing they hang off.</summary>
     public static bool IsComments(string type)

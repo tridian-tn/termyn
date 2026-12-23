@@ -11,6 +11,9 @@ public enum SidebarKind
     Label,
     Filter,
 
+    /// <summary>A filter a team shares, which Todoist numbers apart from the account's own.</summary>
+    WorkspaceFilter,
+
     /// <summary>A group label such as "Favourites". Not selectable.</summary>
     Header,
 }
@@ -54,7 +57,13 @@ public sealed record SidebarNode(
     /// Whether the row is the account's Inbox project, which Todoist won't let be renamed or
     /// deleted, and keeps at the top whatever its order says.
     /// </summary>
-    bool IsInbox = false)
+    bool IsInbox = false,
+
+    /// <summary>
+    /// The name of the team a shared filter belongs to, for saying whose it is where there's no
+    /// heading over it. Null on everything else.
+    /// </summary>
+    string? Team = null)
 {
     /// <summary>
     /// Whether the row sits in the dot column, and so starts where a dot would leave it.
@@ -83,6 +92,7 @@ public static class SidebarKeys
         SidebarKind.Section => "section:" + id,
         SidebarKind.Label => "label:" + id,
         SidebarKind.Filter => "filter:" + id,
+        SidebarKind.WorkspaceFilter => "workspace-filter:" + id,
         _ => "header:" + id,
     };
 
@@ -101,6 +111,11 @@ public static class SidebarKeys
     public static bool IsWorkspaceHeading(SidebarNode node)
         => node.Kind == SidebarKind.Header && node.Id.StartsWith(WorkspacePrefix, StringComparison.Ordinal);
 
+    /// <summary>The id of the heading a team's filters sit under, by the workspace's id as above.</summary>
+    /// <param name="workspaceId">The workspace's id</param>
+    /// <returns>The heading's id, which isn't the one over the workspace's projects</returns>
+    public static string WorkspaceFiltersHeading(string workspaceId) => "workspace-filters:" + workspaceId;
+
     private const string WorkspacePrefix = "workspace:";
 }
 
@@ -113,7 +128,8 @@ public sealed record ViewSelection(
     string? ProjectId = null,
     string? SectionId = null,
     string? LabelName = null,
-    string? FilterId = null)
+    string? FilterId = null,
+    string? WorkspaceFilterId = null)
 {
     public static readonly ViewSelection Default = new();
 
@@ -127,6 +143,9 @@ public sealed record ViewSelection(
 
     public static ViewSelection OfFilter(string filterId) => new(null, null, null, null, filterId);
 
+    /// <summary>A filter a team shares.</summary>
+    public static ViewSelection OfWorkspaceFilter(string filterId) => new(View: null, WorkspaceFilterId: filterId);
+
     /// <summary>The sidebar row this selection corresponds to.</summary>
     public string Key => this switch
     {
@@ -135,6 +154,7 @@ public sealed record ViewSelection(
         { SectionId: { } section } => SidebarKeys.For(SidebarKind.Section, section),
         { LabelName: { } label } => SidebarKeys.For(SidebarKind.Label, label),
         { FilterId: { } filter } => SidebarKeys.For(SidebarKind.Filter, filter),
+        { WorkspaceFilterId: { } filter } => SidebarKeys.For(SidebarKind.WorkspaceFilter, filter),
         _ => string.Empty,
     };
 }

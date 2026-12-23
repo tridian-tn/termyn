@@ -17,6 +17,15 @@ public class FilterEvaluatorTests
         new() { Id = "work2", Name = "Work" }, // Todoist allows two projects to share a name
         new() { Id = "team", Name = "Team", IsShared = true },
         new() { Id = "welcome", Name = "Welcome 👋" }, // an emoji after a space, as Todoist names its own
+        new() { Id = "launch", Name = "Launch", WorkspaceId = "ws1" },
+        new() { Id = "brand", Name = "Brand", WorkspaceId = "ws2" },
+        new() { Id = "ghost", Name = "Ghost", WorkspaceId = "ws-unknown" }, // its workspace hasn't synced
+    ];
+
+    private static readonly Workspace[] Workspaces =
+    [
+        new() { Id = "ws1", Name = "Doist" },
+        new() { Id = "ws2", Name = "Design Team" },
     ];
 
     /// <summary>The account these tests run as. Everyone else is somebody else.</summary>
@@ -46,6 +55,29 @@ public class FilterEvaluatorTests
         // Two projects called Work are both "Work" to the user; matching one would hide the other.
         Assert.True(Matches("#Work", Item(projectId: "work")));
         Assert.True(Matches("#Work", Item(projectId: "work2")));
+    }
+
+    [Fact]
+    public void A_workspace_term_matches_the_tasks_in_its_projects_and_no_others()
+    {
+        Assert.True(Matches("workspace: Doist", Item(projectId: "launch")));
+        Assert.False(Matches("workspace: Doist", Item(projectId: "brand")));
+        Assert.False(Matches("workspace: Doist", Item(projectId: "home")));
+        Assert.False(Matches("workspace: Doist", Item(projectId: "ghost")));
+        Assert.False(Matches("workspace: Doist", Item()));
+
+        Assert.True(Matches("(workspace: Doist | workspace: Design Team)", Item(projectId: "brand")));
+        Assert.True(Matches("!workspace: Doist", Item(projectId: "home")));
+    }
+
+    [Fact]
+    public void My_projects_is_the_accounts_own_and_the_Inbox()
+    {
+        Assert.True(Matches("workspace: My projects", Item(projectId: "home")));
+        Assert.True(Matches("workspace: my Projects", Item())); // no project yet, so the Inbox
+        Assert.False(Matches("workspace: My projects", Item(projectId: "launch")));
+        Assert.False(Matches("workspace: My projects", Item(projectId: "ghost")));
+        Assert.False(Matches("workspace: My projects", Item(projectId: "never-heard-of-it")));
     }
 
     [Fact]
@@ -768,7 +800,7 @@ public class FilterEvaluatorTests
         var parsed = FilterParser.Parse(query, Vocabulary());
         Assert.True(parsed.IsSupported, $"query not supported: {query}");
 
-        var context = new FilterContext(Projects, today, TimeZoneInfo.Utc, Sections, userId, nextWeek);
+        var context = new FilterContext(Projects, today, TimeZoneInfo.Utc, Sections, userId, nextWeek, Workspaces);
         return completed
             ? FilterEvaluator.MatchesCompleted(parsed.Expression!, item, context)
             : FilterEvaluator.Matches(parsed.Expression!, item, context);
@@ -778,7 +810,7 @@ public class FilterEvaluatorTests
         => Matches(query, item, Today, DayOfWeek.Monday, completed: true);
 
     private static FilterVocabulary Vocabulary()
-        => new(Projects.Select(p => p.Name), ["home"], Sections.Select(s => s.Name));
+        => new(Projects.Select(p => p.Name), ["home"], Sections.Select(s => s.Name), Workspaces.Select(w => w.Name));
 
     private static TaskItem Item(
         string content = "Task",

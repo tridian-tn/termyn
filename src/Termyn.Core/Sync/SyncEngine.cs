@@ -22,6 +22,7 @@ public sealed record ModelSnapshot(
     IReadOnlyList<Section> Sections,
     IReadOnlyList<Label> Labels,
     IReadOnlyList<Filter> Filters,
+    IReadOnlyList<Filter> WorkspaceFilters,
     IReadOnlyList<Reminder> Reminders,
     PlanLimits? PlanLimits,
     DateOnly Today,
@@ -348,6 +349,7 @@ public sealed class SyncEngine
                 Model.Sections().ToList(),
                 Model.Labels().ToList(),
                 Model.Filters().ToList(),
+                Model.WorkspaceFilters().ToList(),
                 Model.Reminders().ToList(),
                 Model.PlanLimits(),
                 DayIn(zone),
@@ -6144,6 +6146,9 @@ public sealed class SyncEngine
     /// Workspaces aren't singletons, and plenty of accounts have none, so their tell is a workspace
     /// project held with no workspace at all to put it under. Not one workspace missing: a
     /// workspace the server doesn't send would then mean a full sync on every start.
+    ///
+    /// The store on disk catches a type added since by itself, whether or not it leaves a tell like
+    /// these: it doesn't hand back a token saved while fewer types were asked for.
     /// </remarks>
     private void ResyncIfResourcesAreMissing()
     {

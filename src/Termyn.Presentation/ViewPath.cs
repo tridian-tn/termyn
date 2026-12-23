@@ -115,6 +115,14 @@ public static class ViewPath
                 if (snapshot.Filters.FirstOrDefault(f => f.Id == filterId) is { } filter)
                     steps.Add(new Crumb(filter.Name, ViewSelection.OfFilter(filter.Id)));
                 break;
+
+            case { WorkspaceFilterId: { } filterId }:
+                if (snapshot.WorkspaceFilters.FirstOrDefault(f => f.Id == filterId) is { } shared)
+                {
+                    steps.Add(new Crumb(shared.Name, ViewSelection.OfWorkspaceFilter(shared.Id)));
+                }
+
+                break;
         }
 
         // Where you already are, so it leads nowhere. Everything above it stays a way back up.

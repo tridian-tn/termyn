@@ -96,7 +96,7 @@ internal sealed class SidebarCommands(MainPresenter presenter, TaskCommands task
             AppCommand.ToggleFavourite => node is { IsFavorite: true } ? Strings.RemoveFromFavourites : Strings.AddToFavourites,
             AppCommand.MoveSelectionUp => section ? Strings.MoveSectionUp : Strings.MoveProjectUp,
             AppCommand.MoveSelectionDown => section ? Strings.MoveSectionDown : Strings.MoveProjectDown,
-            AppCommand.ShowSelectionInTodoist => node?.Kind == SidebarKind.Filter ? Strings.ShowFilterInTodoist : Strings.ShowProjectInTodoist,
+            AppCommand.ShowSelectionInTodoist => node?.Kind is SidebarKind.Filter or SidebarKind.WorkspaceFilter ? Strings.ShowFilterInTodoist : Strings.ShowProjectInTodoist,
             AppCommand.NewProject => Strings.MenuNewProject,
             AppCommand.NewSection => Strings.MenuNewSection,
             _ => state.Label,

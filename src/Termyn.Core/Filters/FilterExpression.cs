@@ -141,6 +141,13 @@ public abstract record FilterExpression
     /// </remarks>
     public sealed record InSection(string Name) : FilterExpression;
 
+    /// <summary>
+    /// Tasks in a named team workspace's projects, or in the account's own when the name is
+    /// <see cref="FilterVocabulary.OwnProjects"/>. Todoist writes this <c>workspace: name</c>.
+    /// </summary>
+    /// <remarks>Always the one name, and as it reads rather than as the query escaped it.</remarks>
+    public sealed record InWorkspace(string Name) : FilterExpression;
+
     public sealed record HasLabel(string Name) : FilterExpression;
 
     /// <summary>Tasks carrying no labels at all.</summary>

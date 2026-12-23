@@ -208,6 +208,9 @@ public sealed class TodoistModel
 
     public IEnumerable<Filter> Filters() => All(ResourceType.Filters).Select(Projections.ToFilter);
 
+    /// <summary>The filters each of the account's teams shares.</summary>
+    public IEnumerable<Filter> WorkspaceFilters() => All(ResourceType.WorkspaceFilters).Select(Projections.ToFilter);
+
     public IEnumerable<Reminder> Reminders() => All(ResourceType.Reminders).Select(Projections.ToReminder);
 
     public IEnumerable<Workspace> Workspaces() => All(ResourceType.Workspaces).Select(Projections.ToWorkspace);
