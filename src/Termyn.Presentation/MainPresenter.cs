@@ -1685,7 +1685,7 @@ public sealed class MainPresenter
         return true;
     }
 
-    /// <summary>The view a sidebar row opens.</summary>
+    /// <summary>The view a sidebar row opens. Only for a row that <see cref="SidebarNode.Opens"/>.</summary>
     public static ViewSelection SelectionOf(SidebarNode node) => node.Kind switch
     {
         SidebarKind.SmartView => ViewSelection.Of(node.View ?? SmartView.Today),

@@ -868,10 +868,42 @@ public class MenuTests
         // The menu is for the folder, and the view that was open stays open.
         Assert.Equal("w1", presenter.Selection.ProjectId);
 
-        window.RenameStructure((SidebarNode)folder.Tag!, "Releases");
+        Assert.False(window.RenameStructure((SidebarNode)folder.Tag!, "Launches"));
+        Assert.Empty(presenter.History.Recent());
+
+        Assert.True(window.RenameStructure((SidebarNode)folder.Tag!, "Releases"));
         Application.DoEvents();
         Assert.Equal("Releases", Flatten(sidebar.Nodes).Single(n => n.Tag is SidebarNode { Kind: SidebarKind.Folder }).Text);
         Assert.Equal("project:w1", TestWindow.Highlighted(window));
+    }
+
+    [WinFormsFact]
+    public void Folding_a_folder_over_the_open_project_leaves_new_tasks_and_the_panel_with_the_project()
+    {
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Acme Ltd"}""");
+        store.PutResource("folders", "f1", """{"id":"f1","name":"Launches","workspace_id":"ws1"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Spring","workspace_id":"ws1","folder_id":"f1"}""");
+
+        using var window = TestWindow.Build("termyn-folder-folded.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        Application.DoEvents();
+        TestWindow.Click(window, "project:w1");
+
+        var sidebar = TestWindow.Find<SidebarTree>(window);
+        Flatten(sidebar.Nodes).Single(n => n.Tag is SidebarNode { Kind: SidebarKind.Folder }).Collapse();
+
+        // A change that has the tree built again, which folds the folder and selects it again.
+        presenter.AddProject("Errands");
+        Application.DoEvents();
+        Assert.Equal("folder:f1", TestWindow.Highlighted(window));
+        Assert.Equal("w1", presenter.Selection.ProjectId);
+
+        var context = window.NewContext((SidebarNode)sidebar.SelectedNode!.Tag!);
+        Assert.Equal("#Spring", context.NewTaskText?.Trim());
+        Assert.True(Commands.StateOf(AppCommand.NewTask, context).Enabled);
+        Assert.True(Commands.StateOf(AppCommand.NewSection, context).Enabled);
+        Assert.True(context.CanWriteDescription);
     }
 
     [WinFormsFact]

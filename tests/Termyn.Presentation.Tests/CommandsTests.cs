@@ -415,6 +415,21 @@ public class CommandsTests
     }
 
     [Fact]
+    public void Something_new_goes_by_the_open_view_when_the_row_selected_isnt_one()
+    {
+        var folder = new CommandContext(Selection: Node(SidebarKind.Folder), OpenView: Node(SidebarKind.Project), NewTaskText: "#Spring");
+
+        Assert.True(State(AppCommand.NewSection, folder).Enabled);
+        Assert.True(State(AppCommand.NewTask, folder).Enabled);
+        Assert.Equal("Rename folder", State(AppCommand.RenameSelection, folder).Label);
+
+        // And by what the account may do there, rather than to the folder.
+        var readOnly = folder with { OpenViewAbilities = new TaskAbilities(Allowed: ProjectActions.Comment) };
+        Assert.False(State(AppCommand.NewSection, readOnly).Enabled);
+        Assert.False(State(AppCommand.NewTask, readOnly).Enabled);
+    }
+
+    [Fact]
     public void A_section_can_be_renamed_but_has_no_star()
     {
         var section = new CommandContext(Selection: Node(SidebarKind.Section));
