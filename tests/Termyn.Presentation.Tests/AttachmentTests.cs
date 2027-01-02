@@ -194,40 +194,31 @@ public sealed class AttachmentTests : IDisposable
     // ---- Taking a file off ---------------------------------------------------------------------------
 
     [Fact]
-    public async Task Taking_a_file_off_says_nothing_when_the_upload_goes_with_it()
+    public void Taking_a_file_off_works_offline_and_leaves_the_upload_for_the_sync()
     {
-        var presenter = Seeded(WithFile);
-
-        Assert.Null(await presenter.DetachFileAsync("n1", TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
-    public async Task Taking_a_file_off_offline_says_the_upload_is_still_on_Todoist()
-    {
-        // The comment's change waits in the outbox like any other, but Todoist has no command for
-        // deleting an upload, so that half needs the connection there and then.
         var presenter = Seeded(WithFile);
         _api.TransferThrow = new TodoistNetworkException("no route");
 
-        var said = await presenter.DetachFileAsync("n1", TestContext.Current.CancellationToken);
+        Assert.Null(presenter.DetachFile("n1"));
 
-        Assert.Equal("The file was taken off the comment, but Todoist couldn't be reached to delete the upload itself.", said);
         Assert.Null(Assert.Single(presenter.CommentsOn("i1")).Attachment);
+        Assert.Empty(_api.DeletedUploads);
     }
 
     [Fact]
-    public async Task Taking_a_file_off_while_the_token_is_out_of_reach_leaves_it_on_to_try_again()
+    public async Task A_file_taken_off_while_the_token_is_out_of_reach_goes_once_its_back()
     {
-        // Taken off first, the comment had let go of the upload by the time its delete found the
-        // token out of reach, and the file was left on Todoist with nothing to try again from.
         var presenter = Seeded(WithFile);
         _secrets.Unreachable = true;
 
-        var thrown = await Assert.ThrowsAsync<TodoistAuthException>(() => presenter.DetachFileAsync("n1", TestContext.Current.CancellationToken));
-
-        Assert.True(thrown.Unreachable);
-        Assert.NotNull(Assert.Single(presenter.CommentsOn("i1")).Attachment);
+        Assert.Null(presenter.DetachFile("n1"));
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
         Assert.Empty(_api.DeletedUploads);
+
+        _secrets.Unreachable = false;
+        _api.Next = commands => new SyncResponse { SyncToken = "s1", SyncStatus = commands.ToDictionary(c => c.Uuid, _ => new CommandResult(true, null, null)) };
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Single(_api.DeletedUploads);
     }
 
     // ---- Emptying the cache -----------------------------------------------------------------------

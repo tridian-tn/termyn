@@ -140,6 +140,36 @@ public sealed class SyncEngine
     private readonly List<ResourceKey> _deferredDeletes = [];
 
     /// <summary>
+    /// Uploads to delete once Todoist has accepted the comment change that let go of them, by address.
+    /// </summary>
+    /// <remarks>
+    /// Todoist has no command for deleting an upload, so it can't wait in the outbox, and deleting one
+    /// can't be undone. Deleted any sooner, a change that was then refused would put back an
+    /// attachment whose file had gone. Kept in the store too, so a restart doesn't forget one.
+    /// </remarks>
+    private readonly Dictionary<string, HeldUpload> _heldUploads = new(StringComparer.Ordinal);
+
+    /// <summary>What <see cref="_heldUploads"/> is filed under in the store. Not one of Todoist's own types.</summary>
+    private const string HeldUploadType = "termyn_held_upload";
+
+    /// <summary>An upload waiting to be deleted.</summary>
+    /// <param name="Write">The uuid of the comment change it's waiting on</param>
+    /// <param name="Accepted">Whether Todoist has accepted that change, so the upload can go</param>
+    /// <param name="Tries">How many times deleting it has failed since Termyn started</param>
+    /// <param name="RetryAt">When to try again, or null when it can be tried at once</param>
+    /// <remarks>
+    /// The tries and the wait aren't stored, as <see cref="OutboxCommand.RetryAt"/> isn't. A restart
+    /// tries again straight away, which is one try sooner than it would have been and no more.
+    /// </remarks>
+    private sealed record HeldUpload(string Write, bool Accepted, int Tries = 0, DateTimeOffset? RetryAt = null)
+    {
+        public StoredResource ToStored(string url) => new(
+            HeldUploadType,
+            url,
+            new JsonObject { ["write"] = Write, ["accepted"] = Accepted }.ToJsonString());
+    }
+
+    /// <summary>
     /// Completed tasks fetched on demand, keyed by id. Held only for as long as the user is looking
     /// at them: incremental sync never mentions completed tasks, so there would be nothing to tell
     /// this copy when it went stale, and nothing to tombstone it when the task was deleted.
@@ -510,6 +540,7 @@ public sealed class SyncEngine
             _outbox.Clear();
             _deferredDeletes.Clear();
             _deferredDeletes.AddRange(snapshot.DeferredDeletes);
+            _heldUploads.Clear();
             _undoStack.Clear();
             _undoable.Clear();
             _undoBatch.Clear();
@@ -520,7 +551,16 @@ public sealed class SyncEngine
             foreach (var r in snapshot.Resources)
             {
                 if (TryParse(r.Json) is { } o)
-                    Model.Upsert(r.Type, r.Id, o);
+                {
+                    if (r.Type == HeldUploadType)
+                    {
+                        _heldUploads[r.Id] = new HeldUpload(JsonRead.String(o, "write") ?? string.Empty, JsonRead.Bool(o, "accepted"));
+                    }
+                    else
+                    {
+                        Model.Upsert(r.Type, r.Id, o);
+                    }
+                }
                 else
                     unreadable++;
             }
@@ -665,6 +705,117 @@ public sealed class SyncEngine
                 return;
 
             Settle(response, pending);
+            generation = _generation;
+        }
+
+        await DeleteHeldUploadsAsync(token, generation, ct);
+    }
+
+    /// <summary>
+    /// Deletes the uploads whose comment changes Todoist has accepted.
+    /// </summary>
+    /// <remarks>
+    /// After the round's been saved, so a round the store loses can't have deleted anything. One that
+    /// can't be deleted now is tried again on a later sync. Nothing's thrown for it, since the sync
+    /// itself landed: a connection that's gone is for the next one to find and report. A token that's
+    /// turned away here puts the account on hold, as it does anywhere else.
+    /// </remarks>
+    /// <param name="token">The token the sync went out with</param>
+    /// <param name="generation">The cache the sync was for, so a wipe meanwhile stops it</param>
+    private async Task DeleteHeldUploadsAsync(string token, int generation, CancellationToken ct)
+    {
+        while (true)
+        {
+            string url;
+            HeldUpload held;
+            lock (_gate)
+            {
+                if (generation != _generation) return;
+
+                var now = _clock.UtcNow;
+                var due = _heldUploads.FirstOrDefault(u => u.Value.Accepted && !(u.Value.RetryAt > now));
+                if (due.Key is null) return;
+
+                (url, held) = (due.Key, due.Value);
+            }
+
+            try
+            {
+                await _api.DeleteUploadAsync(token, url, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (TodoistAuthException)
+            {
+                lock (_gate)
+                {
+                    ForgetRejectedToken(token);
+                }
+
+                return;
+            }
+            catch (TodoistNetworkException ex) when (ex.Status is null or 408 or 429 or >= 500)
+            {
+                lock (_gate)
+                {
+                    if (generation == _generation)
+                    {
+                        _heldUploads[url] = held with { Tries = held.Tries + 1, RetryAt = RetryAfter(held.Tries + 1) };
+                    }
+                }
+
+                _log?.Warn("An upload taken off a comment couldn't be deleted from Todoist; it'll be tried again.", ex);
+                return;
+            }
+            catch (TodoistNetworkException ex)
+            {
+                // Refused outright, which asking again won't change.
+                _log?.Warn("Todoist wouldn't delete an upload taken off a comment, so it's been left there.", ex);
+            }
+
+            lock (_gate)
+            {
+                if (generation != _generation) return;
+
+                LetGoOfHeldUpload(url);
+            }
+        }
+    }
+
+    /// <summary>Stops waiting to delete an upload.</summary>
+    /// <param name="url">The upload's address</param>
+    private void LetGoOfHeldUpload(string url)
+    {
+        _store.DeleteResource(HeldUploadType, url);
+        _heldUploads.Remove(url);
+    }
+
+    /// <summary>
+    /// Marks an upload as ready to delete, now the comment change that let go of it has been accepted.
+    /// </summary>
+    /// <param name="write">The uuid of the change that was accepted</param>
+    private void AcceptHeldUpload(string write)
+    {
+        foreach (var (url, held) in _heldUploads.Where(u => u.Value.Write == write).ToList())
+        {
+            var accepted = held with { Accepted = true };
+            var row = accepted.ToStored(url);
+            _store.PutResource(row.Type, row.Id, row.Json);
+            _heldUploads[url] = accepted;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the uploads whose comment changes were never accepted and aren't waiting any more: the
+    /// change was given up on, and the comment has its file back.
+    /// </summary>
+    private void KeepUploadsOfDroppedWrites()
+    {
+        foreach (var (url, held) in _heldUploads.Where(u => !u.Value.Accepted).ToList())
+        {
+            if (QueuedCommand(held.Write) is not { State: OutboxState.Pending }) LetGoOfHeldUpload(url);
         }
     }
 
@@ -706,6 +857,7 @@ public sealed class SyncEngine
                 () =>
                 {
                     ProcessCommandResults(response.SyncStatus, sent);
+                    KeepUploadsOfDroppedWrites();
                     ApplyServerChanges(response);
                 },
                 sent.Count);
@@ -3093,6 +3245,29 @@ public sealed class SyncEngine
         }
     }
 
+    /// <summary>
+    /// Why a comment can't be changed, deleted or have its file taken off, when that's because
+    /// somebody else posted it.
+    /// </summary>
+    /// <remarks>
+    /// Todoist only lets a comment be deleted by whoever posted it. Left to the server to refuse, the
+    /// change would be on screen as though it had been made, and then undone.
+    ///
+    /// One that names nobody hasn't synced yet, so it's the account's own. One that names somebody
+    /// while the cache can't say whose account this is counts as somebody else's: a cache like that
+    /// is synced afresh, which settles it, and a file deleted meanwhile couldn't be got back.
+    /// </remarks>
+    /// <param name="comment">The comment</param>
+    /// <returns>The reason, or null when it's the account's own</returns>
+    public string? CommentChangeRefusal(Comment comment)
+    {
+        lock (_gate)
+        {
+            var me = Projections.ToUserId(Model.Get(ResourceType.User, ResourceType.User));
+            return comment.PostedUid is { } poster && poster != me ? Strings.RefusedOthersComment : null;
+        }
+    }
+
     /// <summary>A project, and what the account may do in it.</summary>
     /// <param name="id">The project, or null for the Inbox</param>
     private (Project? Project, ProjectActions Allowed) InProject(string? id)
@@ -3234,6 +3409,7 @@ public sealed class SyncEngine
                 if ((Model.Get(ResourceType.Notes, Named("id")) ?? Model.Get(ResourceType.ProjectNotes, Named("id"))) is { } comment)
                 {
                     Require(CommentedProject(comment), ProjectActions.Comment);
+                    if (CommentChangeRefusal(Projections.ToComment(comment)) is { } why) throw new NotPermittedException(why);
                 }
 
                 break;
@@ -3600,40 +3776,31 @@ public sealed class SyncEngine
     }
 
     /// <summary>
-    /// Takes the file off a comment, leaving what was said.
+    /// Takes the file off a comment, leaving what was said, and has the upload deleted once Todoist has
+    /// accepted that.
     /// </summary>
     /// <remarks>
-    /// Two steps that can't be one: the comment is updated through the outbox like any other write,
-    /// and the upload itself is deleted directly, because Todoist has no command for it. The upload
-    /// delete is not reversible, which is why the caller confirms first.
+    /// The comment's change goes through the outbox like any other write, and works offline. The
+    /// upload's delete can't be undone, which is why the caller confirms first and why it waits: see
+    /// <see cref="_heldUploads"/>.
     /// </remarks>
-    /// <returns>The url of the upload to delete, or null when there was no file to take off</returns>
-    /// <exception cref="TodoistAuthException">
-    /// The token's stored but can't be read just now, so the upload couldn't be deleted. Nothing's
-    /// been changed.
-    /// </exception>
-    public string? DetachFile(string commentId)
+    /// <param name="commentId">The comment</param>
+    /// <returns>False when there was no file to take off</returns>
+    /// <exception cref="NotPermittedException">The comment isn't the account's to change</exception>
+    public bool DetachFile(string commentId)
     {
         lock (_gate)
         {
             var id = Promoted(commentId);
-            if (CommentTypeOf(id) is not { } type || Model.Get(type, id) is not { } existing)
-                return null;
-
-            if (existing["file_attachment"] is not JsonObject file)
-                return null;
-
-            var url = JsonRead.String(file, "file_url");
-
-            // Before the comment's touched. Once it's let go of the file there's nothing to try the
-            // upload's delete again from, and a token out of reach is worth waiting a moment for.
-            if (url is not null && _secrets.ReadToken().Unreachable) throw OutOfReach();
+            if (CommentTypeOf(id) is not { } type || Model.Get(type, id)?["file_attachment"] is not JsonObject file)
+            {
+                return false;
+            }
 
             // Null rather than removed: the field has to reach the server as cleared, and a command
             // that simply omits it is a command that changes nothing.
-            UpdateResource(type, "note_update", id, new JsonObject { ["file_attachment"] = null });
-
-            return url;
+            UpdateResource(type, "note_update", id, new JsonObject { ["file_attachment"] = null }, JsonRead.String(file, "file_url"));
+            return true;
         }
     }
 
@@ -3642,8 +3809,9 @@ public sealed class SyncEngine
     /// </summary>
     /// <remarks>
     /// Straight to the server, because Todoist has no command for it and so the outbox has nowhere
-    /// to put it. That makes it the one write here that simply fails when there's no connection,
-    /// rather than waiting for one — and it is not reversible even when it succeeds.
+    /// to put it. It fails when there's no connection, rather than waiting for one, and it isn't
+    /// reversible when it succeeds. For an upload no comment ever had; one being taken off a comment
+    /// goes through <see cref="DetachFile"/>, which waits for the comment's change first.
     /// </remarks>
     /// <exception cref="TodoistNetworkException">Todoist was unreachable, timed out, or returned an error status.</exception>
     /// <exception cref="TodoistAuthException">The token was rejected, there's none, or it can't be read just now.</exception>
@@ -3949,7 +4117,8 @@ public sealed class SyncEngine
     }
 
     /// <summary>Applies changed fields to a non-task resource and queues its update command.</summary>
-    private void UpdateResource(string type, string commandType, string id, JsonObject changes)
+    /// <param name="upload">An upload to delete once the change is accepted, or null for none</param>
+    private void UpdateResource(string type, string commandType, string id, JsonObject changes, string? upload = null)
     {
         lock (_gate)
         {
@@ -3966,7 +4135,7 @@ public sealed class SyncEngine
             var args = changes.DeepClone().AsObject();
             args["id"] = id;
 
-            Persist(commandType, args, null, prior, [new StoredResource(type, id, updated.ToJsonString())], []);
+            Persist(commandType, args, null, prior, [new StoredResource(type, id, updated.ToJsonString())], [], upload: upload);
             Model.Upsert(type, id, updated);
         }
     }
@@ -5523,6 +5692,7 @@ public sealed class SyncEngine
                     reordered.Add(cmd);
 
                 PassBack(cmd);
+                AcceptHeldUpload(cmd.Uuid);
                 RemoveCommand(cmd);
                 continue;
             }
@@ -6259,6 +6429,7 @@ public sealed class SyncEngine
         Model.SyncToken = "*";
         _outbox.Clear();
         _deferredDeletes.Clear();
+        _heldUploads.Clear();
         _undoStack.Clear();
         _undoable.Clear();
         _undoBatch.Clear();
@@ -6717,6 +6888,7 @@ public sealed class SyncEngine
     /// <param name="resending">
     /// Whether it's the sync sending something already done again, which isn't asked whether it's allowed
     /// </param>
+    /// <param name="upload">An upload to delete once this is accepted, or null for none</param>
     /// <returns>The queued command</returns>
     /// <exception cref="NotPermittedException">The account isn't allowed to make the change</exception>
     private OutboxCommand Persist(
@@ -6726,7 +6898,8 @@ public sealed class SyncEngine
         string? prior,
         IReadOnlyList<StoredResource> upserts,
         IReadOnlyList<ResourceKey> deletes,
-        bool resending = false)
+        bool resending = false,
+        string? upload = null)
     {
         var cmd = new OutboxCommand
         {
@@ -6746,7 +6919,12 @@ public sealed class SyncEngine
         // Here for the same reasons, and because the model still holds what's about to change.
         if (!resending) RequireAllowed(type, args);
 
+        // Saved with the write it waits on, so a crash can't keep one without the other.
+        var held = upload is null ? null : new HeldUpload(cmd.Uuid, Accepted: false);
+        if (held is not null) upserts = [.. upserts, held.ToStored(upload!)];
+
         _store.ApplyLocalWrite(cmd, upserts, deletes);
+        if (held is not null) _heldUploads[upload!] = held;
         _outbox.Add(cmd);
         _writesTo = null;
 

@@ -167,16 +167,14 @@ public class AttachmentWriteTests
     // ---- Taking one off ---------------------------------------------------------------------------
 
     [Fact]
-    public void Detaching_leaves_what_was_said_and_names_the_upload_to_delete()
+    public void Detaching_leaves_what_was_said()
     {
         var (engine, _) = Seeded((
             "notes",
             "n1",
             """{"id":"n1","item_id":"i1","content":"see attached","file_attachment":{"file_name":"a.pdf","file_url":"https://files.todoist.test/a"}}"""));
 
-        var url = engine.DetachFile("n1");
-
-        Assert.Equal("https://files.todoist.test/a", url);
+        Assert.True(engine.DetachFile("n1"));
 
         var comment = Assert.Single(engine.CommentsFor("i1"));
         Assert.Equal("see attached", comment.Content);
@@ -205,8 +203,163 @@ public class AttachmentWriteTests
     {
         var (engine, _) = Seeded(("notes", "n1", """{"id":"n1","item_id":"i1","content":"words only"}"""));
 
-        Assert.Null(engine.DetachFile("n1"));
+        Assert.False(engine.DetachFile("n1"));
         Assert.Empty(engine.Outbox);
+    }
+
+    /// <summary>A comment with an uploaded file on it.</summary>
+    private static readonly (string Type, string Id, string Json) WithFile = (
+        "notes",
+        "n1",
+        """{"id":"n1","item_id":"i1","content":"see attached","file_attachment":{"file_name":"a.pdf","file_url":"https://files.todoist.test/a"}}""");
+
+    /// <summary>A server that gives every write the same verdict.</summary>
+    private static Func<IReadOnlyList<Command>, SyncResponse> Answering(CommandResult verdict)
+        => commands => new SyncResponse { SyncToken = "s1", SyncStatus = commands.ToDictionary(c => c.Uuid, _ => verdict) };
+
+    private static readonly CommandResult Ok = new(true, null, null);
+
+    [Fact]
+    public async Task The_upload_goes_only_once_the_comments_change_has_been_accepted()
+    {
+        var (engine, api) = Seeded(WithFile);
+        engine.DetachFile("n1");
+
+        // No verdict on it yet, which isn't a yes.
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(api.DeletedUploads);
+
+        api.Next = Answering(new CommandResult(false, null, "busy") { HttpCode = 503 });
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(api.DeletedUploads);
+
+        api.Next = Answering(Ok);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["https://files.todoist.test/a"], api.DeletedUploads);
+
+        // And once only.
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Single(api.DeletedUploads);
+    }
+
+    [Fact]
+    public async Task A_refused_change_puts_the_file_back_and_its_upload_is_kept()
+    {
+        // Deleted straight away, as it was, the attachment came back with its file already gone.
+        var store = new InMemorySnapshotStore();
+        var (engine, api) = Seeded(store, WithFile);
+        engine.DetachFile("n1");
+        api.Next = Answering(new CommandResult(false, null, "not allowed") { HttpCode = 403 });
+
+        for (var i = 0; i < 20 && engine.Outbox.Any(c => c.State == OutboxState.Pending); i++)
+            await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(OutboxState.Failed, Assert.Single(engine.Outbox).State);
+        Assert.NotNull(Assert.Single(engine.CommentsFor("i1")).Attachment);
+        Assert.Empty(api.DeletedUploads);
+        Assert.Single(store.Load().Resources, r => r.Type == "notes");
+        Assert.DoesNotContain(store.Load().Resources, r => r.Id == "https://files.todoist.test/a");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_restart_still_deletes_the_upload(bool accepted)
+    {
+        var store = new InMemorySnapshotStore();
+        var (before, api) = Seeded(store, WithFile);
+        before.DetachFile("n1");
+
+        if (accepted)
+        {
+            // The change landed, and the connection went before the upload could.
+            api.Next = Answering(Ok);
+            api.TransferThrow = new TodoistNetworkException("no route");
+            await before.SyncAsync(TestContext.Current.CancellationToken);
+            Assert.Empty(before.Outbox);
+        }
+
+        var again = new FakeApi { Next = Answering(Ok) };
+        var engine = new SyncEngine(again, store, new FakeSecrets(), _clock);
+        engine.Load();
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["https://files.todoist.test/a"], again.DeletedUploads);
+        Assert.DoesNotContain(store.Load().Resources, r => r.Id == "https://files.todoist.test/a");
+    }
+
+    [Fact]
+    public async Task An_upload_that_couldnt_be_deleted_is_tried_again_later_and_the_sync_still_counts()
+    {
+        var (engine, api) = Seeded(WithFile);
+        engine.DetachFile("n1");
+        api.Next = Answering(Ok);
+        api.TransferThrow = new TodoistNetworkException("busy", 503);
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Single(api.DeletedUploads);
+
+        api.TransferThrow = null;
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, api.DeletedUploads.Count);
+    }
+
+    [Fact]
+    public async Task An_upload_Todoist_wont_delete_isnt_asked_about_for_ever()
+    {
+        var (engine, api) = Seeded(WithFile);
+        engine.DetachFile("n1");
+        api.Next = Answering(Ok);
+        api.TransferThrow = new TodoistNetworkException("no", 400);
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        _clock.Advance(TimeSpan.FromHours(1));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Single(api.DeletedUploads);
+    }
+
+    [Fact]
+    public async Task A_token_turned_away_at_the_upload_puts_the_account_on_hold_and_the_upload_goes_with_the_next_one()
+    {
+        var (engine, api) = Seeded(WithFile, ("user", "user", """{"id":"me"}"""));
+        engine.DetachFile("n1");
+        api.Next = Answering(Ok);
+        api.TransferThrow = new TodoistAuthException("rejected");
+
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(engine.Outbox);
+        Assert.True(engine.AwaitingToken);
+
+        api.TransferThrow = null;
+        engine.AcceptToken("fresh", "me");
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, api.DeletedUploads.Count);
+    }
+
+    [Fact]
+    public async Task Signing_out_forgets_an_upload_waiting_to_go()
+    {
+        var store = new InMemorySnapshotStore();
+        var (engine, api) = Seeded(store, WithFile);
+        engine.DetachFile("n1");
+        api.Next = Answering(Ok);
+        api.TransferThrow = new TodoistNetworkException("no route");
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        engine.SignOut();
+        engine.AcceptToken("other", "somebody else");
+        api.TransferThrow = null;
+        api.DeletedUploads.Clear();
+        _clock.Advance(TimeSpan.FromHours(1));
+        await engine.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(api.DeletedUploads);
+        Assert.Empty(store.Load().Resources);
     }
 
     [Fact]
@@ -242,12 +395,19 @@ public class AttachmentWriteTests
         ("items", "i2", """{"id":"i2","content":"Plan it","project_id":"w1"}"""),
     ];
 
-    private static (SyncEngine Engine, FakeApi Api) Seeded(params (string Type, string Id, string Json)[] resources)
+    private readonly FixedClock _clock = new(Today);
+
+    private (SyncEngine Engine, FakeApi Api) Seeded(params (string Type, string Id, string Json)[] resources)
         => Seeded("tok", resources);
 
-    private static (SyncEngine Engine, FakeApi Api) Seeded(string? token, params (string Type, string Id, string Json)[] resources)
+    private (SyncEngine Engine, FakeApi Api) Seeded(string? token, params (string Type, string Id, string Json)[] resources)
+        => Seeded(new InMemorySnapshotStore(), token, resources);
+
+    private (SyncEngine Engine, FakeApi Api) Seeded(InMemorySnapshotStore store, params (string Type, string Id, string Json)[] resources)
+        => Seeded(store, "tok", resources);
+
+    private (SyncEngine Engine, FakeApi Api) Seeded(InMemorySnapshotStore store, string? token, (string Type, string Id, string Json)[] resources)
     {
-        var store = new InMemorySnapshotStore();
         store.PutResource("items", "i1", """{"id":"i1","content":"Write it up","project_id":"p1"}""");
         store.PutResource("projects", "p1", """{"id":"p1","name":"Home"}""");
 
@@ -255,7 +415,7 @@ public class AttachmentWriteTests
             store.PutResource(type, id, json);
 
         var api = new FakeApi();
-        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = token }, new FixedClock(Today));
+        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = token }, _clock);
         engine.Load();
         return (engine, api);
     }

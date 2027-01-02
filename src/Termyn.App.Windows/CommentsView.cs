@@ -151,6 +151,9 @@ internal sealed class CommentsView : UserControl
     /// <summary>Raised when a comment is to be removed, with its id.</summary>
     public event Action<string>? Deleted;
 
+    /// <summary>Raised when a key or a double-click asks to change a comment that's somebody else's, with why it can't be.</summary>
+    public event Action<string>? ChangeRefused;
+
     /// <summary>Raised when a comment's file is to be opened, with the comment's id.</summary>
     public event Action<string>? OpenRequested;
 
@@ -431,15 +434,16 @@ internal sealed class CommentsView : UserControl
     {
         var comment = _list.SelectedItem as CommentRow;
         var attachment = comment?.Attachment;
+        var changeable = CanComment && comment is { ChangeRefusal: null };
 
         // A file still being processed has no url to fetch from yet, so neither opening it nor
         // saving it can work. Both are reading, though, so a comment that can't be written to still
         // offers them.
         _openItem.Enabled = attachment is { Pending: false, CanFetch: true };
         _downloadItem.Enabled = _openItem.Enabled;
-        _detachItem.Enabled = attachment is not null && CanComment;
-        _editItem.Enabled = comment is not null && CanComment;
-        _deleteItem.Enabled = comment is not null && CanComment;
+        _detachItem.Enabled = attachment is not null && changeable;
+        _editItem.Enabled = changeable;
+        _deleteItem.Enabled = changeable;
 
         e.Cancel = comment is null;
     }
@@ -538,9 +542,9 @@ internal sealed class CommentsView : UserControl
         {
             // Only where the menu would offer it: a conversation that can't be written to can't be
             // deleted from either.
-            case Keys.Delete when CanComment && SelectedId is { } id:
+            case Keys.Delete when CanComment && SelectedId is not null:
                 e.Handled = e.SuppressKeyPress = true;
-                Deleted?.Invoke(id);
+                if (ChangeableRow() is { } row) Deleted?.Invoke(row.Id);
                 break;
 
             case Keys.F2:
@@ -551,11 +555,27 @@ internal sealed class CommentsView : UserControl
         }
     }
 
+    /// <summary>
+    /// The selected comment, if it can be changed. Says why when it can't be because it's somebody
+    /// else's, since a key that did nothing would look broken.
+    /// </summary>
+    /// <returns>The comment, or null when there isn't one to change</returns>
+    private CommentRow? ChangeableRow()
+    {
+        if (!CanComment || _list.SelectedItem is not CommentRow row) return null;
+        if (row.ChangeRefusal is not { } why) return row;
+
+        ChangeRefused?.Invoke(why);
+        return null;
+    }
+
     /// <summary>Loads the selected comment into the box, which then saves rather than posts.</summary>
     private void BeginEdit()
     {
-        if (!CanComment || _list.SelectedItem is not CommentRow row)
+        if (ChangeableRow() is not { } row)
+        {
             return;
+        }
 
         _editing = row.Id;
         _compose.Text = row.Content;

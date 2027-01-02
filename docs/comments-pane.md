@@ -127,10 +127,21 @@ can take a second or more while Explorer starts. If neither the shell nor Explor
 the status bar says so. The setting's read when each download lands, so turning it off needs no
 restart.
 
-**Deleting a file is not undoable.** Taking one off a comment updates the comment through the outbox
-like any other write, and then deletes the upload directly, because Todoist has no command for it.
-The confirmation says so. If the delete fails, the file is orphaned on the account rather than lost
-from the comment — the better way round.
+**Deleting a file is not undoable,** so it waits. Taking one off a comment updates the comment through
+the outbox like any other write, and works offline. Todoist has no command for deleting the upload
+itself, so that's a direct request, and it's only sent once the comment's change has been accepted.
+Sent any sooner, a change Todoist then refused would put the attachment back on the comment with its
+file already gone.
+
+The upload's address is saved in the same store write as the comment's change, so a restart forgets
+neither. If the change is given up on, the upload is kept. If the delete fails because Todoist can't be
+reached, a later sync tries again. If Todoist refuses the delete outright, the file is left orphaned on
+the account, which is the better way round.
+
+**Only your own comments can be changed.** `SyncEngine` refuses an edit, a delete or a detach on a
+comment whose `posted_uid` is somebody else's before anything's queued. A comment that hasn't synced
+has no `posted_uid`, and counts as yours. If the cache can't say whose account it is, a comment that
+names a poster counts as somebody else's until the full sync that follows.
 
 **Plan limits** are read from `user_plan_limits` and an over-size file is refused *before* the upload
 rather than after. In a team workspace's project the limit is always the workspace's own, read from

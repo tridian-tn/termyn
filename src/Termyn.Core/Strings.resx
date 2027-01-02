@@ -100,6 +100,10 @@
     <value>You can't comment in {0}.</value>
     <comment>Shown when a comment is refused, and in place of the comments when there are none. {0} is the project's name.</comment>
   </data>
+  <data name="RefusedOthersComment" xml:space="preserve">
+    <value>Somebody else posted this comment, so only they can change or delete it.</value>
+    <comment>Shown when editing or deleting another person's comment, or taking the file off it, is refused.</comment>
+  </data>
   <data name="RefusedProject" xml:space="preserve">
     <value>Your role in {0} doesn't let you change the project.</value>
     <comment>Shown when renaming a project or changing its description is refused. {0} is the project's name.</comment>

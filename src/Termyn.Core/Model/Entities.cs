@@ -301,6 +301,9 @@ public sealed class Comment
     /// </summary>
     public string? PostedAt { get; init; }
 
+    /// <summary>Who posted it, or null on one this client has only just queued, which is the account's own.</summary>
+    public string? PostedUid { get; init; }
+
     /// <summary>The file hanging off this comment, or null when there is none.</summary>
     public FileAttachment? Attachment { get; init; }
 }

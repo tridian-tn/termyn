@@ -218,9 +218,42 @@ public class CommentTests
 
         Assert.Equal(
             "The file is still on the comment, as the comment can't be changed here now.",
-            await presenter.DetachFileAsync("n1", TestContext.Current.CancellationToken));
+            presenter.DetachFile("n1"));
         Assert.NotNull(Assert.Single(presenter.CommentsOn("i1")).Attachment);
         Assert.Empty(api.DeletedUploads);
+    }
+
+    [Fact]
+    public async Task Somebody_elses_file_stays_on_Todoist()
+    {
+        var store = new InMemorySnapshotStore();
+        store.PutResource("user", "user", """{"id":"me"}""");
+        store.PutResource("items", "i1", """{"id":"i1","content":"Write it up"}""");
+        store.PutResource("notes", "n1", """{"id":"n1","item_id":"i1","content":"see attached","posted_uid":"them","file_attachment":{"file_name":"a.pdf","file_url":"https://files/a","upload_state":"completed"}}""");
+        var api = new FakeApi();
+        var engine = new SyncEngine(api, store, new FakeSecrets { Stored = "tok" }, new FixedClock(Today));
+        engine.Load();
+        var presenter = new MainPresenter(engine, new QuickAddParser(new FixedClock(Today)));
+
+        Assert.Throws<NotPermittedException>(() => presenter.DetachFile("n1"));
+        await presenter.SyncAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(api.DeletedUploads);
+        Assert.NotNull(Assert.Single(presenter.CommentsOn("i1")).Attachment);
+    }
+
+    [Fact]
+    public void A_row_says_why_only_when_the_comment_is_somebody_elses()
+    {
+        var presenter = Seeded(
+            ("user", "user", """{"id":"me"}"""),
+            ("notes", "n1", """{"id":"n1","item_id":"i1","content":"theirs","posted_uid":"them"}"""),
+            ("notes", "n2", """{"id":"n2","item_id":"i1","content":"mine","posted_uid":"me"}"""));
+
+        var rows = presenter.CommentsOn("i1");
+
+        Assert.NotNull(rows.Single(r => r.Id == "n1").ChangeRefusal);
+        Assert.Null(rows.Single(r => r.Id == "n2").ChangeRefusal);
     }
 
     [Fact]
