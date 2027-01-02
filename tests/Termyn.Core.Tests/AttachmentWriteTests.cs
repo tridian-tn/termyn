@@ -324,17 +324,19 @@ public class AttachmentWriteTests
     }
 
     [Fact]
-    public async Task A_token_turned_away_at_the_upload_leaves_it_for_the_next_sync()
+    public async Task A_token_turned_away_at_the_upload_puts_the_account_on_hold_and_the_upload_goes_with_the_next_one()
     {
-        var (engine, api) = Seeded(WithFile);
+        var (engine, api) = Seeded(WithFile, ("user", "user", """{"id":"me"}"""));
         engine.DetachFile("n1");
         api.Next = Answering(Ok);
         api.TransferThrow = new TodoistAuthException("rejected");
 
         await engine.SyncAsync(TestContext.Current.CancellationToken);
         Assert.Empty(engine.Outbox);
+        Assert.True(engine.AwaitingToken);
 
         api.TransferThrow = null;
+        engine.AcceptToken("fresh", "me");
         await engine.SyncAsync(TestContext.Current.CancellationToken);
         Assert.Equal(2, api.DeletedUploads.Count);
     }

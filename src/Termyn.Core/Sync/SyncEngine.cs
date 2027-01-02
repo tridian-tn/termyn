@@ -157,6 +157,10 @@ public sealed class SyncEngine
     /// <param name="Accepted">Whether Todoist has accepted that change, so the upload can go</param>
     /// <param name="Tries">How many times deleting it has failed since Termyn started</param>
     /// <param name="RetryAt">When to try again, or null when it can be tried at once</param>
+    /// <remarks>
+    /// The tries and the wait aren't stored, as <see cref="OutboxCommand.RetryAt"/> isn't. A restart
+    /// tries again straight away, which is one try sooner than it would have been and no more.
+    /// </remarks>
     private sealed record HeldUpload(string Write, bool Accepted, int Tries = 0, DateTimeOffset? RetryAt = null)
     {
         public StoredResource ToStored(string url) => new(
@@ -713,8 +717,8 @@ public sealed class SyncEngine
     /// <remarks>
     /// After the round's been saved, so a round the store loses can't have deleted anything. One that
     /// can't be deleted now is tried again on a later sync. Nothing's thrown for it, since the sync
-    /// itself landed: a connection that's gone or a token that's been turned away is for the next one
-    /// to find and report.
+    /// itself landed: a connection that's gone is for the next one to find and report. A token that's
+    /// turned away here puts the account on hold, as it does anywhere else.
     /// </remarks>
     /// <param name="token">The token the sync went out with</param>
     /// <param name="generation">The cache the sync was for, so a wipe meanwhile stops it</param>
@@ -745,6 +749,11 @@ public sealed class SyncEngine
             }
             catch (TodoistAuthException)
             {
+                lock (_gate)
+                {
+                    ForgetRejectedToken(token);
+                }
+
                 return;
             }
             catch (TodoistNetworkException ex) when (ex.Status is null or 408 or 429 or >= 500)
