@@ -124,11 +124,13 @@ public sealed record TaskRow(
 /// <param name="Content">What it says, as the markdown the account stores</param>
 /// <param name="Posted">When it was posted, in the account's timezone, or empty when it hasn't reached the server</param>
 /// <param name="Attachment">The file hanging off it, or null when there is none</param>
+/// <param name="ChangeRefusal">Why it can't be changed or deleted, when somebody else posted it, or null when it can</param>
 public sealed record CommentRow(
     string Id,
     string Content,
     string Posted,
-    FileAttachment? Attachment)
+    FileAttachment? Attachment,
+    string? ChangeRefusal = null)
 {
     /// <summary>What the file is called, or null when there isn't one.</summary>
     public string? AttachmentName => Attachment?.FileName;
@@ -1822,7 +1824,7 @@ public sealed class MainPresenter
     {
         var zone = _engine.Snapshot().TimeZone;
         return _engine.CommentsFor(ownerId)
-            .Select(c => new CommentRow(c.Id, c.Content, Posted(c.PostedAt, zone), c.Attachment))
+            .Select(c => new CommentRow(c.Id, c.Content, Posted(c.PostedAt, zone), c.Attachment, _engine.CommentChangeRefusal(c)))
             .ToList();
     }
 
@@ -2026,40 +2028,23 @@ public sealed class MainPresenter
     }
 
     /// <summary>
-    /// Takes the file off a comment, leaving what was said, and deletes the upload behind it.
+    /// Takes the file off a comment, leaving what was said. The upload behind it is deleted once
+    /// Todoist has accepted the change, so it works offline like any other.
     /// </summary>
-    /// <remarks>
-    /// The comment's own change goes through the outbox and survives being offline. Deleting the
-    /// upload can't: it isn't a command, so it's attempted now and its failure is reported rather
-    /// than queued. The file is then orphaned on the account rather than lost from the comment,
-    /// which is the better way round.
-    /// </remarks>
+    /// <param name="commentId">The comment</param>
     /// <returns>
-    /// Null when it worked, or what to tell the user: the upload outlived the comment, or the
-    /// comment can't be changed now and still has its file
+    /// Null when it worked, or what to tell the user: the comment can't be changed now and still has
+    /// its file
     /// </returns>
-    public async Task<string?> DetachFileAsync(string commentId, CancellationToken ct = default)
+    public string? DetachFile(string commentId)
     {
         // On the same terms as an edit or a delete. The pane asks before it gets here, but the token
         // can be turned away while its question is up, and the comment would change regardless.
-        if (!CanChangeComment(commentId))
-            return Strings.FileNotRemoved;
+        if (!CanChangeComment(commentId)) return Strings.FileNotRemoved;
 
-        var url = _engine.DetachFile(commentId);
+        _engine.DetachFile(commentId);
         Publish();
-
-        if (url is null)
-            return null;
-
-        try
-        {
-            await _engine.DeleteUploadAsync(url, ct);
-            return null;
-        }
-        catch (Exception ex) when (ex is TodoistNetworkException or TodoistAuthException)
-        {
-            return Strings.UploadOutlivedComment;
-        }
+        return null;
     }
 
     /// <summary>A gentle list of what has been done to the account this session.</summary>

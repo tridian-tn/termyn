@@ -19,6 +19,10 @@ its workspace:
 - **`is_frozen`** marks a project left over from a cancelled plan. It can be looked at and deleted,
   and nothing else: no reminders on its tasks either. The account's own projects can be frozen too.
 - **`can_comment: false`** takes comments away whatever the role.
+- **Somebody else's comment** can't be edited or deleted, or have its file taken off, whatever the
+  role. Todoist's help page says only the person who posted a comment can delete it. It doesn't
+  mention editing, which is refused here as well. This is the one rule that refuses when Termyn
+  can't tell: see [comments-pane.md](comments-pane.md).
 - **Setting reminders** is open to every role, so only a frozen project refuses it.
 - **Starring a project** is about the account's own list, so it's never refused.
 

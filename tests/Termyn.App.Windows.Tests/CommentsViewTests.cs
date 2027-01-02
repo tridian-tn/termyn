@@ -295,6 +295,30 @@ public class CommentsViewTests
     }
 
     [WinFormsFact]
+    public void Somebody_elses_comment_offers_only_its_file_and_a_key_says_why()
+    {
+        using var view = Realised(WithFile("n1") with { ChangeRefusal = "Theirs." });
+        var deleted = new List<string>();
+        var said = new List<string>();
+        view.Deleted += deleted.Add;
+        view.ChangeRefused += said.Add;
+
+        Assert.True(MenuItem(view, "Open attachment").Enabled);
+        Assert.True(MenuItem(view, "Download attachment").Enabled);
+        Assert.False(MenuItem(view, "Remove attachment").Enabled);
+        Assert.False(view.OpenRowMenu()!.Items[^2].Enabled);
+        Assert.False(view.OpenRowMenu()!.Items[^1].Enabled);
+
+        view.PressInList(Keys.Delete);
+        view.PressInList(Keys.F2);
+        view.PressInList(Keys.Enter);
+
+        Assert.Empty(deleted);
+        Assert.Equal(string.Empty, view.Draft);
+        Assert.Equal(["Theirs.", "Theirs.", "Theirs."], said);
+    }
+
+    [WinFormsFact]
     public void A_comment_with_a_file_offers_to_download_it()
     {
         using var view = Realised(WithFile("n1"));

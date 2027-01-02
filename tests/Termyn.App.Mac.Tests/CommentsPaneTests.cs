@@ -339,6 +339,38 @@ public sealed class CommentsPaneTests : IDisposable
     }
 
     [AppKitFact]
+    public void Somebody_elses_comment_offers_only_its_file_and_a_key_says_why()
+    {
+        var (pane, presenter, window) = Pane(more: store =>
+        {
+            store.PutResource("user", "user", """{"id":"me"}""");
+            store.PutResource("notes", "n9", """{"id":"n9","item_id":"c","content":"theirs","posted_uid":"them","file_attachment":{"file_name":"a.pdf","file_url":"https://files.todoist.test/a.pdf","upload_state":"completed"}}""");
+        });
+        using var _ = window;
+        var asked = 0;
+        var said = new List<string>();
+        pane.Confirm = (_, _) => asked++;
+        pane.Say = said.Add;
+        pane.Show(TaskSubject(presenter, "c"));
+        pane.Select("n9");
+
+        var menu = pane.OpenRowMenu()!;
+        Assert.True(Item(menu, "Open Attachment").Enabled);
+        Assert.False(Item(menu, "Edit Comment").Enabled);
+        Assert.False(Item(menu, "Delete Comment…").Enabled);
+        Assert.False(Item(menu, "Remove Attachment…").Enabled);
+
+        Press(pane.List, "\u007f", 51);
+        Press(pane.List, "\r", 36);
+        pane.Detach("n9");
+
+        Assert.Equal(0, asked);
+        Assert.Null(pane.Editing);
+        Assert.Equal(3, said.Count);
+        Assert.All(said, s => Assert.StartsWith("Somebody else posted this comment", s));
+    }
+
+    [AppKitFact]
     public void The_row_menu_offers_files_only_on_a_comment_with_one()
     {
         var (pane, presenter, window) = Pane();
@@ -618,32 +650,6 @@ public sealed class CommentsPaneTests : IDisposable
     }
 
     [AppKitFact]
-    public async Task Removing_a_file_is_one_transfer_like_the_others()
-    {
-        var hold = new TaskCompletionSource();
-        var api = new FakeApi { TransferHold = hold.Task, FileBytes = [1] };
-        var (pane, presenter, window) = Pane(api);
-        using var _ = window;
-        var opened = 0;
-        pane.OpenFile = _ => { opened++; return true; };
-        pane.Show(TaskSubject(presenter, "b"));
-
-        var removing = pane.DetachAsync("n4");
-
-        Assert.True(pane.Transferring);
-        Assert.StartsWith("Removing setup.pkg", pane.Hint);
-        Assert.False(pane.CanAttach);
-        await pane.OpenAttachmentAsync("n4");
-        Assert.Equal(0, opened);
-
-        hold.SetResult();
-        await removing;
-
-        Assert.False(pane.Transferring);
-        Assert.True(pane.CanAttach);
-    }
-
-    [AppKitFact]
     public async Task A_file_agreed_to_go_after_the_token_was_turned_away_stays()
     {
         var api = new FakeApi();
@@ -660,34 +666,12 @@ public sealed class CommentsPaneTests : IDisposable
         var told = new List<string>();
         pane.Tell = (message, _) => told.Add(message);
         Assert.Single(asked)();
-        Assert.True(pane.WaitForTransfers(TimeSpan.FromSeconds(5)));
 
         // Turned down here, quietly, as the pane goes read-only, rather than by the presenter.
         Assert.Empty(told);
         Assert.False(pane.CanComment);
         Assert.NotNull(presenter.CommentsOn("a").Single(c => c.Id == "n2").Attachment);
         Assert.Empty(api.DeletedUploads);
-    }
-
-    [AppKitFact]
-    public void Stopping_the_pane_stops_a_file_being_taken_off_and_says_nothing_after()
-    {
-        // As the window goes, or the account's let go of: the upload's delete isn't carried across
-        // to whatever comes next.
-        var api = new FakeApi { TransferHold = new TaskCompletionSource().Task };
-        var (pane, presenter, window) = Pane(api);
-        using var _ = window;
-        var told = new List<string>();
-        pane.Tell = (message, _) => told.Add(message);
-        pane.Confirm = (_, go) => go();
-        pane.Show(TaskSubject(presenter, "a"));
-        pane.Detach("n2");
-        Assert.True(pane.Transferring);
-
-        pane.Stop();
-
-        Assert.True(pane.WaitForTransfers(TimeSpan.FromSeconds(5)));
-        Assert.Empty(told);
     }
 
     [AppKitFact]
@@ -714,7 +698,7 @@ public sealed class CommentsPaneTests : IDisposable
     }
 
     [AppKitFact]
-    public async Task Removing_a_file_asks_then_takes_it_off_and_deletes_the_upload()
+    public void Removing_a_file_asks_then_takes_it_off_and_leaves_the_upload_for_the_sync()
     {
         var api = new FakeApi();
         var (pane, presenter, window) = Pane(api);
@@ -725,16 +709,16 @@ public sealed class CommentsPaneTests : IDisposable
 
         pane.Detach("n2");
 
-        var (question, _) = Assert.Single(asked);
+        var (question, agreed) = Assert.Single(asked);
         Assert.Equal("Remove “a.pdf” from this comment?", question.Title);
         Assert.NotNull(presenter.CommentsOn("a").Single(c => c.Id == "n2").Attachment);
 
-        await pane.DetachAsync("n2");
+        agreed();
 
         var kept = presenter.CommentsOn("a").Single(c => c.Id == "n2");
         Assert.Null(kept.Attachment);
         Assert.Equal("see attached", kept.Content);
-        Assert.Equal(["https://files.todoist.test/a.pdf"], api.DeletedUploads);
+        Assert.Empty(api.DeletedUploads);
     }
 
     // ---- The inspector -------------------------------------------------------------------------

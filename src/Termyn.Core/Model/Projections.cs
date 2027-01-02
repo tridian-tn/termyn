@@ -283,6 +283,7 @@ public static class Projections
         ProjectId = JsonRead.String(o, "project_id"),
         Content = JsonRead.String(o, "content") ?? string.Empty,
         PostedAt = JsonRead.String(o, "posted_at"),
+        PostedUid = JsonRead.String(o, "posted_uid"),
 
         Attachment = o["file_attachment"] is JsonObject file ? ToAttachment(file) : null,
     };

@@ -74,13 +74,7 @@ internal sealed class CommentsPane : NSViewController
     /// </summary>
     private bool _uploading;
 
-    /// <summary>
-    /// Set while a file is being taken off a comment. Not a transfer Esc can stop, since the comment
-    /// has already changed by then, but one at a time all the same, and stopped with the window.
-    /// </summary>
-    private CancellationTokenSource? _removal;
-
-    /// <summary>What the pane has going: a file moving or being taken off, for the window to wait on as it goes.</summary>
+    /// <summary>What the pane has going: a file moving, for the window to wait on as it goes.</summary>
     private Task _work = Task.CompletedTask;
 
     /// <summary>
@@ -173,14 +167,14 @@ internal sealed class CommentsPane : NSViewController
     /// <summary>The list, for a test that presses keys in it.</summary>
     internal NSTableView List => _table;
 
-    /// <summary>Whether a file is on its way, or being taken off.</summary>
-    internal bool Transferring => _transfer is not null || _removal is not null;
+    /// <summary>Whether a file is on its way.</summary>
+    internal bool Transferring => _transfer is not null;
 
     /// <summary>Whether the box takes typing.</summary>
     internal bool BoxEditable => _compose.Editable;
 
-    /// <summary>Whether a file is moving or being removed, which is one at a time.</summary>
-    private bool Busy => _stopped || _transfer is not null || _removal is not null;
+    /// <summary>Whether a file is moving, which is one at a time.</summary>
+    private bool Busy => _stopped || _transfer is not null;
 
     /// <summary>Selects a comment, as a click would.</summary>
     internal void Select(string id)
@@ -557,11 +551,26 @@ internal sealed class CommentsPane : NSViewController
         }
     }
 
+    /// <summary>
+    /// Whether a comment can't be changed because it's somebody else's, saying so when it can't: a key
+    /// that did nothing would look broken.
+    /// </summary>
+    /// <param name="row">The comment</param>
+    private bool Refused(CommentRow row)
+    {
+        if (row.ChangeRefusal is not { } why) return false;
+
+        Say?.Invoke(why);
+        return true;
+    }
+
     /// <summary>Loads the selected comment into the box, which then saves rather than posts.</summary>
     internal void BeginEdit()
     {
-        if (!_canComment || _uploading || SelectedRow is not { } row)
+        if (!_canComment || _uploading || SelectedRow is not { } row || Refused(row))
+        {
             return;
+        }
 
         _editing = row.Id;
         _compose.Value = row.Content;
@@ -650,8 +659,10 @@ internal sealed class CommentsPane : NSViewController
     /// </remarks>
     internal void Delete(string id)
     {
-        if (!_canComment)
+        if (!_canComment || _comments.FirstOrDefault(c => c.Id == id) is not { } row || Refused(row))
+        {
             return;
+        }
 
         Confirm?.Invoke(
             new SidebarCommands.Question(Strings.DeleteCommentTitle, Strings.DeleteCommentDetail, Strings.DeleteCommentGo),
@@ -683,12 +694,13 @@ internal sealed class CommentsPane : NSViewController
         var comment = SelectedRow;
         var file = comment?.Attachment;
         var idle = !Busy;
+        var changeable = _canComment && comment is { ChangeRefusal: null };
 
         _openItem.Enabled = file is { Pending: false, CanFetch: true } && idle;
         _saveItem.Enabled = _openItem.Enabled;
-        _detachItem.Enabled = file is not null && _canComment && idle;
-        _editItem.Enabled = comment is not null && _canComment && !_uploading;
-        _deleteItem.Enabled = comment is not null && _canComment;
+        _detachItem.Enabled = file is not null && changeable && idle;
+        _editItem.Enabled = changeable && !_uploading;
+        _deleteItem.Enabled = changeable;
 
         _openItem.Hidden = file is null;
         _saveItem.Hidden = file is null;
@@ -931,67 +943,41 @@ internal sealed class CommentsPane : NSViewController
     /// <summary>Takes a file off a comment, leaving what was said, having asked first.</summary>
     /// <remarks>
     /// The question says what can't be undone: the upload is deleted from Todoist, which has no
-    /// undelete for it.
+    /// undelete for it, once the comment's change has synced.
     /// </remarks>
     internal void Detach(string id)
     {
         if (Busy || !_canComment)
             return;
 
-        if (_presenter.CommentsOn(_owner).FirstOrDefault(c => c.Id == id)?.Attachment is not { } file)
+        if (_presenter.CommentsOn(_owner).FirstOrDefault(c => c.Id == id) is not { Attachment: { } file } row || Refused(row))
+        {
             return;
+        }
 
         Confirm?.Invoke(
             new SidebarCommands.Question(
                 string.Format(CultureInfo.CurrentCulture, Strings.RemoveAttachmentTitle, DownloadName.Safe(file.FileName)),
                 Strings.RemoveAttachmentDetail,
                 Strings.RemoveAttachmentGo),
-            () => Track(DetachAsync(id)));
+            () => TakeOff(id));
     }
 
-    /// <summary>Takes the file off, once it's been agreed to, for a test to wait on.</summary>
-    internal async Task DetachAsync(string id)
+    /// <summary>Takes the file off, once it's been agreed to.</summary>
+    private void TakeOff(string id)
     {
-        if (Busy || _presenter.CommentsOn(_owner).FirstOrDefault(c => c.Id == id)?.Attachment is not { } file)
-            return;
+        if (Busy) return;
 
         // Asked again now it's been agreed to: the token can have been turned away while the
         // question was up, and the pane gone read-only under it.
-        if (_owner is null || !_presenter.CanCommentOn(_owner))
+        if (_owner is not null && _presenter.CanCommentOn(_owner))
         {
-            Refill();
-            return;
+            string? trouble = null;
+            _guarded(() => trouble = _presenter.DetachFile(id));
+            if (trouble is not null) Tell?.Invoke(trouble, string.Empty);
         }
 
-        using var removal = new CancellationTokenSource();
-        _removal = removal;
-        Progress = string.Format(CultureInfo.CurrentCulture, Strings.RemovingAttachment, DownloadName.Safe(file.FileName));
-
-        string? trouble = null;
-        try
-        {
-            trouble = await _presenter.DetachFileAsync(id, removal.Token);
-        }
-        catch (Exception ex) when (_stopped && ex is not OutOfMemoryException)
-        {
-            // Stopped with the window: the comment's change is queued, and the upload's delete was
-            // given up on rather than taken across to whatever account comes next.
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Report(ex);
-        }
-        finally
-        {
-            _removal = null;
-            Progress = null;
-
-            if (!_stopped)
-                Refill();
-        }
-
-        if (trouble is not null && !_stopped)
-            Tell?.Invoke(trouble, string.Empty);
+        Refill();
     }
 
     /// <summary>
@@ -1002,7 +988,6 @@ internal sealed class CommentsPane : NSViewController
     {
         _stopped = true;
         _transfer?.Cancel();
-        _removal?.Cancel();
     }
 
     /// <summary>

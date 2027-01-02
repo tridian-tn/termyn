@@ -539,6 +539,7 @@ internal sealed class MainForm : Form
         _comments.Post = OnCommentPosted;
         _comments.Edit = OnCommentEdited;
         _comments.Deleted += OnCommentDeleted;
+        _comments.ChangeRefused += OnCommentChangeRefused;
         _comments.OpenRequested += OnAttachmentOpened;
         _comments.DownloadRequested += OnAttachmentDownloaded;
         _comments.DetachRequested += OnAttachmentRemoved;
@@ -2949,6 +2950,10 @@ internal sealed class MainForm : Form
         });
     }
 
+    /// <summary>Says why a comment can't be changed, when it's somebody else's.</summary>
+    /// <param name="why">The reason</param>
+    private void OnCommentChangeRefused(string why) => _status.Text = why;
+
     // ---- Attachments -------------------------------------------------------------------------------
 
     /// <summary>The transfer currently running, so a second can't start and this one can be called off.</summary>
@@ -3180,37 +3185,29 @@ internal sealed class MainForm : Form
     /// Takes a file off a comment, leaving what was said.
     /// </summary>
     /// <remarks>
-    /// Confirmed first, and the confirmation says what undo can't do: the comment can be brought
-    /// back, but Todoist has no undelete for the upload itself.
+    /// Confirmed first, since Todoist has no undelete for the upload, which goes once the comment's
+    /// change has synced.
     /// </remarks>
-    private async void OnAttachmentRemoved(string commentId)
+    private void OnAttachmentRemoved(string commentId)
     {
-        if (_transfer is not null)
-            return;
+        if (_transfer is not null) return;
 
-        // Guarded throughout, since nothing above an async void handler would catch it: taking the
-        // file off is a write, and can be refused, and the window can be gone by the time it lands.
-        await GuardedAsync(async () =>
+        Guarded(() =>
         {
             if (_presenter.CommentsOn(CommentsOwner).FirstOrDefault(c => c.Id == commentId)?.Attachment is not { } file)
-                return;
-
-            if (!Confirm(string.Format(CultureInfo.CurrentCulture, Strings.RemoveAttachmentConfirm, file.FileName)))
-                return;
-
-            string? trouble = null;
-            try
             {
-                trouble = await _presenter.DetachFileAsync(commentId);
-            }
-            finally
-            {
-                if (!IsDisposed)
-                    RefreshComments();
+                return;
             }
 
-            if (trouble is not null && !IsDisposed)
+            if (!Confirm(string.Format(CultureInfo.CurrentCulture, Strings.RemoveAttachmentConfirm, file.FileName))) return;
+
+            var trouble = _presenter.DetachFile(commentId);
+            RefreshComments();
+
+            if (trouble is not null)
+            {
                 MessageBox.Show(this, trouble, "Termyn", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         });
     }
 

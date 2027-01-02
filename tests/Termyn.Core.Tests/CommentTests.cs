@@ -152,6 +152,52 @@ public class CommentTests
         Assert.Equal("note_delete", Assert.Single(engine.Outbox).Type);
     }
 
+    [Theory]
+    [InlineData("notes", "item_id", "i1")]
+    [InlineData("project_notes", "project_id", "p1")]
+    public void Somebody_elses_comment_cant_be_changed_deleted_or_have_its_file_taken_off(string type, string field, string owner)
+    {
+        var engine = Seeded(
+            ("user", "user", """{"id":"me"}"""),
+            (type, "n1", $$$"""{"id":"n1","{{{field}}}":"{{{owner}}}","content":"theirs","posted_uid":"them","file_attachment":{"file_name":"a.pdf","file_url":"https://files.todoist.test/a"}}"""));
+
+        foreach (var change in new Action[] { () => engine.EditComment("n1", "mine now"), () => engine.DeleteComment("n1"), () => engine.DetachFile("n1") })
+        {
+            Assert.Equal("Somebody else posted this comment, so only they can change or delete it.", Assert.Throws<NotPermittedException>(change).Message);
+        }
+
+        var comment = Assert.Single(engine.CommentsFor(owner));
+        Assert.Equal("theirs", comment.Content);
+        Assert.NotNull(comment.Attachment);
+        Assert.Empty(engine.Outbox);
+    }
+
+    [Fact]
+    public void A_comment_naming_its_poster_is_left_alone_while_the_account_isnt_known()
+    {
+        var engine = Seeded(("notes", "n1", """{"id":"n1","item_id":"i1","content":"whose?","posted_uid":"them"}"""));
+
+        Assert.Throws<NotPermittedException>(() => engine.DeleteComment("n1"));
+        Assert.Single(engine.CommentsFor("i1"));
+    }
+
+    [Fact]
+    public void The_accounts_own_comments_can_be_changed_synced_or_not()
+    {
+        var engine = Seeded(
+            ("user", "user", """{"id":"me"}"""),
+            ("notes", "n1", """{"id":"n1","item_id":"i1","content":"synced","posted_uid":"me"}"""));
+        var unsent = engine.AddComment("i1", "not sent yet")!;
+
+        engine.EditComment("n1", "synced, changed");
+        engine.EditComment(unsent, "not sent, changed");
+        Assert.Equal(["not sent, changed", "synced, changed"], engine.CommentsFor("i1").Select(c => c.Content).Order());
+
+        engine.DeleteComment("n1");
+        engine.DeleteComment(unsent);
+        Assert.Empty(engine.CommentsFor("i1"));
+    }
+
     [Fact]
     public void Editing_or_deleting_something_that_is_not_a_comment_does_nothing()
     {
