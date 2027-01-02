@@ -213,6 +213,10 @@
     <value>Rename project</value>
     <comment>Also shown, greyed, over a sidebar row that can't be renamed — so it says what the entry is for.</comment>
   </data>
+  <data name="CommandRenameFolder" xml:space="preserve">
+    <value>Rename folder</value>
+    <comment>Renames the team's folder selected in the sidebar.</comment>
+  </data>
   <data name="CommandRenameSection" xml:space="preserve">
     <value>Rename section</value>
     <comment>Renames the section selected in the sidebar, where it sits.</comment>
@@ -635,6 +639,10 @@
     <value>Reordering sections</value>
     <comment>In the failed changes window, a change Todoist turned down: what was being done when it was made.</comment>
   </data>
+  <data name="FailureFolderUpdate" xml:space="preserve">
+    <value>Renaming a folder</value>
+    <comment>In the failed changes window, a change Todoist turned down: what was being done when it was made.</comment>
+  </data>
   <data name="FailureProjectAdd" xml:space="preserve">
     <value>Adding a project</value>
     <comment>In the failed changes window, a change Todoist turned down: what was being done when it was made.</comment>
@@ -966,6 +974,10 @@
   <data name="HistoryProjectAdded" xml:space="preserve">
     <value>Added the project “{0}”</value>
     <comment>A project made. {0} is its name.</comment>
+  </data>
+  <data name="HistoryFolderRenamed" xml:space="preserve">
+    <value>Renamed a folder to “{0}”</value>
+    <comment>A team's folder renamed. {0} is its new name.</comment>
   </data>
   <data name="HistoryProjectRenamed" xml:space="preserve">
     <value>Renamed a project to “{0}”</value>

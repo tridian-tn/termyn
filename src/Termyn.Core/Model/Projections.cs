@@ -54,6 +54,8 @@ public static class Projections
         ChildOrder = JsonRead.Int(o, "child_order"),
         Color = JsonRead.String(o, "color"),
         WorkspaceId = JsonRead.String(o, "workspace_id"),
+        FolderId = JsonRead.String(o, "folder_id"),
+        TeamOrder = ToTeamOrder(o),
         Role = JsonRead.String(o, "role"),
         IsFrozen = JsonRead.Bool(o, "is_frozen"),
         CanComment = o["can_comment"] is null || JsonRead.Bool(o, "can_comment"),
@@ -65,7 +67,26 @@ public static class Projections
         Name = JsonRead.String(o, "name") ?? string.Empty,
         Limits = o["limits"] is JsonObject limits ? ToPlanLimits(limits) : null,
         Role = JsonRead.String(o, "role"),
+        Sort = JsonRead.String(o, "project_sort_preference") switch
+        {
+            "A_TO_Z" => WorkspaceSort.ByName,
+            "Z_TO_A" => WorkspaceSort.ByNameReversed,
+            _ => WorkspaceSort.Manual,
+        },
+        HasOwnOrder = JsonRead.Bool(o, "user_sorting_applied"),
     };
+
+    public static Folder ToFolder(JsonObject o) => new()
+    {
+        Id = JsonRead.String(o, "id") ?? string.Empty,
+        Name = JsonRead.String(o, "name") ?? string.Empty,
+        WorkspaceId = JsonRead.String(o, "workspace_id"),
+        ChildOrder = JsonRead.Int(o, "child_order"),
+        TeamOrder = ToTeamOrder(o),
+    };
+
+    private static TeamOrder ToTeamOrder(JsonObject o)
+        => new(JsonRead.String(o, "default_order_key"), JsonRead.Int(o, "default_order"));
 
     /// <summary>
     /// Reads the account's own user id, which is the whole of what "me" means in a filter.

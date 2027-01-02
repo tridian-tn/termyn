@@ -162,10 +162,16 @@ public sealed class Project
 
     /// <summary>The team workspace it belongs to, or null for one of the account's own.</summary>
     /// <remarks>
-    /// Todoist orders a workspace's projects apart from the account's own, through the workspace's
-    /// folders, so the two sets aren't put in one order.
+    /// Todoist orders a workspace's projects apart from the account's own, along with the
+    /// workspace's folders, so the two sets aren't put in one order.
     /// </remarks>
     public string? WorkspaceId { get; init; }
+
+    /// <summary>The workspace's folder it's in, or null when it isn't in one.</summary>
+    public string? FolderId { get; init; }
+
+    /// <summary>Where a workspace's project goes in the order the team shares.</summary>
+    public TeamOrder TeamOrder { get; init; }
 
     /// <summary>The account's role in it, as Todoist names it, or null when it hasn't said.</summary>
     /// <remarks>What it amounts to is <see cref="ProjectAccess"/>'s to say.</remarks>
@@ -176,6 +182,41 @@ public sealed class Project
 
     /// <summary>Whether the account can comment in it. True until Todoist says otherwise.</summary>
     public bool CanComment { get; init; } = true;
+}
+
+/// <summary>
+/// Where a workspace's project or folder goes in the order everyone in the team sees. The two are
+/// placed among each other, by the same measure.
+/// </summary>
+/// <param name="Key">Its place, compared character by character, or null when Todoist hasn't given it one</param>
+/// <param name="Number">Its place as a number, which the key is taking over from</param>
+public readonly record struct TeamOrder(string? Key, int Number);
+
+/// <summary>A folder a team workspace keeps some of its projects in. The account's own nest instead.</summary>
+public sealed class Folder
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public string? WorkspaceId { get; init; }
+
+    /// <summary>Where it goes in the account's own order, for a workspace the account has put in one.</summary>
+    public int ChildOrder { get; init; }
+
+    /// <summary>Where it goes in the order the team shares.</summary>
+    public TeamOrder TeamOrder { get; init; }
+}
+
+/// <summary>How the account has a workspace's projects and folders sorted.</summary>
+public enum WorkspaceSort
+{
+    /// <summary>In the order they've been put in.</summary>
+    Manual,
+
+    /// <summary>By name.</summary>
+    ByName,
+
+    /// <summary>By name, from the end of the alphabet.</summary>
+    ByNameReversed,
 }
 
 /// <summary>A team workspace the account belongs to.</summary>
@@ -195,6 +236,14 @@ public sealed class Workspace
 
     /// <summary>The account's role in it, as Todoist names it, or null when it hasn't said.</summary>
     public string? Role { get; init; }
+
+    /// <summary>How its projects and folders are sorted.</summary>
+    public WorkspaceSort Sort { get; init; }
+
+    /// <summary>
+    /// Whether the account has put them in an order of its own, which then stands in for the team's.
+    /// </summary>
+    public bool HasOwnOrder { get; init; }
 }
 
 /// <summary>Walks the project tree, which several callers need and none can assume is ordered.</summary>

@@ -311,6 +311,7 @@ internal sealed class SidebarController : NSViewController
         SidebarKind.Project => ("circle.fill", Tint(node)),
         SidebarKind.Section => ("rectangle.split.3x1", NSColor.SecondaryLabel),
         SidebarKind.Label => ("tag", Tint(node)),
+        SidebarKind.Folder => ("folder", NSColor.SecondaryLabel),
         _ => ("line.3.horizontal.decrease.circle", Tint(node)),
     };
 
@@ -418,7 +419,7 @@ internal sealed class SidebarController : NSViewController
             => ((Item)item).Node.Kind == SidebarKind.Header;
 
         public override bool ShouldSelectItem(NSOutlineView outlineView, NSObject item)
-            => ((Item)item).Node.Kind != SidebarKind.Header;
+            => ((Item)item).Node.Opens;
 
         public override NSView GetView(NSOutlineView outlineView, NSTableColumn? tableColumn, NSObject item)
         {

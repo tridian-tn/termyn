@@ -24,6 +24,8 @@ its workspace:
   mention editing, which is refused here as well. This is the one rule that refuses when Termyn
   can't tell: see [comments-pane.md](comments-pane.md).
 - **Setting reminders** is open to every role, so only a frozen project refuses it.
+- **Renaming a team's folder** isn't refused, since Todoist doesn't say which roles may. If it turns
+  one down, the old name comes back.
 - **Starring a project** is about the account's own list, so it's never refused.
 
 **Anything Todoist hasn't said is allowed**, and so is a role Termyn doesn't know. Allowing too much

@@ -1399,8 +1399,10 @@ public sealed class MainPresenter
     /// <returns>False when nothing in the sidebar has that key, so the caller can leave things be.</returns>
     public bool SelectByKey(string? key)
     {
-        if (key is null || Sidebar.FirstOrDefault(n => n.Key == key) is not { } node || node.Kind == SidebarKind.Header)
+        if (key is null || Sidebar.FirstOrDefault(n => n.Key == key) is not { Opens: true } node)
+        {
             return false;
+        }
 
         Open(SelectionOf(node), node.Key);
         return true;
@@ -1659,7 +1661,7 @@ public sealed class MainPresenter
             : key;
 
     /// <summary>
-    /// Moves to the next or previous view, skipping the group labels and stopping at either end.
+    /// Moves to the next or previous view, skipping the headings and folders and stopping at either end.
     /// </summary>
     /// <remarks>
     /// Stepped by key rather than by selection, so the Favourites copy of a project is a row of its
@@ -1669,7 +1671,7 @@ public sealed class MainPresenter
     /// <returns>False when there was nowhere to move to.</returns>
     public bool SelectAdjacent(int offset)
     {
-        var rows = Sidebar.Where(n => n.Kind != SidebarKind.Header).ToList();
+        var rows = Sidebar.Where(n => n.Opens).ToList();
         if (rows.Count == 0)
             return false;
 
@@ -1683,7 +1685,7 @@ public sealed class MainPresenter
         return true;
     }
 
-    /// <summary>The view a sidebar row opens.</summary>
+    /// <summary>The view a sidebar row opens. Only for a row that <see cref="SidebarNode.Opens"/>.</summary>
     public static ViewSelection SelectionOf(SidebarNode node) => node.Kind switch
     {
         SidebarKind.SmartView => ViewSelection.Of(node.View ?? SmartView.Today),
@@ -3624,6 +3626,17 @@ public sealed class MainPresenter
         Publish();
     }
 
+    /// <summary>Renames a team's folder.</summary>
+    /// <param name="id">The folder</param>
+    /// <param name="name">Its new name</param>
+    public void RenameFolder(string id, string name)
+    {
+        _engine.RenameFolder(id, name);
+
+        History.Note(string.Format(CultureInfo.CurrentCulture, Strings.HistoryFolderRenamed, name), $"folder:rename:{id}");
+        Publish();
+    }
+
     public void ToggleProjectFavorite(string id)
     {
         var current = _engine.Snapshot().Projects.FirstOrDefault(p => p.Id == id);
@@ -4094,6 +4107,27 @@ public sealed class MainPresenter
             .DistinctBy(w => w.Id, StringComparer.Ordinal)
             .ToDictionary(w => w.Id, w => w.Name, StringComparer.Ordinal);
 
+        // Every workspace's top level, laid out once: the favourites go in the same order as the tree.
+        var workspaceTrees = projects
+            .Where(p => p.ParentId is null && p.WorkspaceId is not null)
+            .GroupBy(p => p.WorkspaceId!, StringComparer.Ordinal)
+            .Select(g => (
+                Id: g.Key,
+                Name: WorkspaceName(g.Key),
+                Entries: WorkspaceTree.Of(snapshot.Workspaces.FirstOrDefault(w => w.Id == g.Key), g, snapshot.Folders.Where(f => f.WorkspaceId == g.Key))))
+            .OrderBy(w => w.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(w => w.Id, StringComparer.Ordinal)
+            .ToList();
+
+        // Projects nest, and each carries its sections beneath it.
+        var byParent = projects
+            .GroupBy(p => p.ParentId ?? string.Empty)
+            .ToDictionary(g => g.Key, g => g.OrderBy(p => p.ChildOrder).ThenBy(p => p.Id, StringComparer.Ordinal).ToList());
+
+        // How far down the tree each of a workspace's projects is, sub-projects included.
+        var teamPlaces = new Dictionary<string, int>(StringComparer.Ordinal);
+        Place(workspaceTrees.SelectMany(w => w.Entries).SelectMany(e => e.Projects));
+
         // Todoist is moving the order from a number to a key, and sends the number until it has. With
         // none sent they're all nought, which leaves it to the key.
         var workspaceFilters = snapshot.WorkspaceFilters
@@ -4116,6 +4150,7 @@ public sealed class MainPresenter
             .OrderBy(p => p.WorkspaceId is not null)
             .ThenBy(p => p.WorkspaceId is { } id ? WorkspaceName(id) : string.Empty, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(p => p.WorkspaceId, StringComparer.Ordinal)
+            .ThenBy(p => teamPlaces.GetValueOrDefault(p.Id, int.MaxValue))
             .ThenBy(p => p.ChildOrder)
             .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
@@ -4153,27 +4188,23 @@ public sealed class MainPresenter
 
         nodes.Add(Header("Projects", Strings.SidebarProjects));
 
-        // Projects nest, and each carries its sections beneath it.
-        var byParent = projects
-            .GroupBy(p => p.ParentId ?? string.Empty)
-            .ToDictionary(g => g.Key, g => g.OrderBy(p => p.ChildOrder).ThenBy(p => p.Id, StringComparer.Ordinal).ToList());
-
         var listed = new HashSet<string>();
-        AddProjects(string.Empty, 1, workspaceId: null);
+        AddProjects(byParent.GetValueOrDefault(string.Empty, []).Where(p => p.WorkspaceId is null), 1);
 
-        // Each workspace under a heading of its own.
-        var workspaces = projects
-            .Where(p => p.ParentId is null && p.WorkspaceId is not null)
-            .Select(p => p.WorkspaceId!)
-            .Distinct(StringComparer.Ordinal)
-            .Select(id => (Id: id, Name: WorkspaceName(id)))
-            .OrderBy(w => w.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(w => w.Id, StringComparer.Ordinal);
-
-        foreach (var workspace in workspaces)
+        // Each workspace under a heading of its own, with the projects in a folder set in under it.
+        foreach (var workspace in workspaceTrees)
         {
             nodes.Add(Header(SidebarKeys.WorkspaceHeading(workspace.Id), workspace.Name));
-            AddProjects(string.Empty, 1, workspace.Id);
+
+            foreach (var entry in workspace.Entries)
+            {
+                if (entry.Folder is { } folder)
+                {
+                    nodes.Add(new SidebarNode(SidebarKind.Folder, folder.Id, folder.Name, 1, Key: SidebarKeys.For(SidebarKind.Folder, folder.Id)));
+                }
+
+                AddProjects(entry.Projects, entry.Folder is null ? 1 : 2);
+            }
         }
 
         if (labels.Count > 0)
@@ -4217,25 +4248,26 @@ public sealed class MainPresenter
 
         return nodes;
 
-        /// <summary>
-        /// Lists the projects under a parent, each with its sections and sub-projects beneath it.
-        /// </summary>
-        /// <remarks>
-        /// At the top level only the projects of the one tree being listed: the account's own, or
-        /// one workspace's. Below that a project goes wherever its parent is.
-        /// </remarks>
-        /// <param name="parentKey">The parent's id, or empty for the top level</param>
-        /// <param name="depth">The indent the projects found sit at</param>
-        /// <param name="workspaceId">The workspace being listed, or null for the account's own projects</param>
-        void AddProjects(string parentKey, int depth, string? workspaceId = null)
+        /// <summary>Notes where some projects come in the tree, each followed by its sub-projects.</summary>
+        /// <param name="level">The projects, in order</param>
+        void Place(IEnumerable<Project> level)
         {
-            if (!byParent.TryGetValue(parentKey, out var children))
-                return;
-
-            foreach (var project in children)
+            foreach (var project in level)
             {
-                if (parentKey.Length == 0 && project.WorkspaceId != workspaceId) continue;
+                // One already placed is a parent cycle in the data, which would never end.
+                if (teamPlaces.TryAdd(project.Id, teamPlaces.Count)) Place(byParent.GetValueOrDefault(project.Id, []));
+            }
+        }
 
+        /// <summary>
+        /// Lists some projects, each with its sections and sub-projects beneath it.
+        /// </summary>
+        /// <param name="level">The projects, in order</param>
+        /// <param name="depth">The indent they sit at</param>
+        void AddProjects(IEnumerable<Project> level, int depth)
+        {
+            foreach (var project in level)
+            {
                 // A parent cycle in the data would otherwise recurse until the stack goes.
                 if (!listed.Add(project.Id))
                     continue;
@@ -4253,7 +4285,7 @@ public sealed class MainPresenter
                     nodes.Add(new SidebarNode(SidebarKind.Section, section.Id, section.Name, depth + 1,
                         Key: SidebarKeys.For(SidebarKind.Section, section.Id), Count: bySection.GetValueOrDefault(section.Id)));
 
-                AddProjects(project.Id, depth + 1);
+                AddProjects(byParent.GetValueOrDefault(project.Id, []), depth + 1);
             }
         }
 
@@ -4614,7 +4646,7 @@ public sealed class MainPresenter
         if (filter is null)
             return Both(_ => false);
 
-        var vocabulary = FilterVocabulary.From(snapshot.Projects, snapshot.Labels, snapshot.Sections, snapshot.Workspaces);
+        var vocabulary = FilterVocabulary.From(snapshot.Projects, snapshot.Labels, snapshot.Sections, snapshot.Workspaces, snapshot.Folders);
         var parsed = FilterParser.Parse(filter.Query, vocabulary);
 
         // Some terms need the account itself — who "me" is, or which day it calls "next week" — and
@@ -4643,7 +4675,8 @@ public sealed class MainPresenter
             snapshot.Sections,
             snapshot.UserId,
             snapshot.NextWeek,
-            snapshot.Workspaces);
+            snapshot.Workspaces,
+            snapshot.Folders);
         return (
             item => FilterEvaluator.Matches(parsed.Expression!, item, context),
             item => FilterEvaluator.MatchesCompleted(parsed.Expression!, item, context));

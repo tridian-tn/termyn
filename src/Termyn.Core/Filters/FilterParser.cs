@@ -22,9 +22,11 @@ public sealed class FilterVocabulary
         IEnumerable<string> projects,
         IEnumerable<string> labels,
         IEnumerable<string>? sections = null,
-        IEnumerable<string>? workspaces = null)
+        IEnumerable<string>? workspaces = null,
+        IEnumerable<string>? folders = null)
     {
         Projects = projects.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Trees = Projects.Concat(folders ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Labels = labels.ToHashSet(StringComparer.OrdinalIgnoreCase);
         Sections = (sections ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -34,6 +36,12 @@ public sealed class FilterVocabulary
     }
 
     public IReadOnlySet<string> Projects { get; }
+
+    /// <summary>
+    /// What <c>##name</c> can name: a project, for it and everything beneath it, or a team's folder,
+    /// for every project in it.
+    /// </summary>
+    public IReadOnlySet<string> Trees { get; }
 
     public IReadOnlySet<string> Labels { get; }
 
@@ -49,12 +57,14 @@ public sealed class FilterVocabulary
         IEnumerable<Project> projects,
         IEnumerable<Label> labels,
         IEnumerable<Section>? sections = null,
-        IEnumerable<Workspace>? workspaces = null)
+        IEnumerable<Workspace>? workspaces = null,
+        IEnumerable<Folder>? folders = null)
         => new(
             projects.Select(p => p.Name),
             labels.Select(l => l.Name),
             sections?.Select(s => s.Name),
-            workspaces?.Select(w => w.Name).Where(name => name.Length > 0));
+            workspaces?.Select(w => w.Name).Where(name => name.Length > 0),
+            folders?.Select(f => f.Name).Where(name => name.Length > 0));
 }
 
 /// <summary>
@@ -104,8 +114,8 @@ public sealed record FilterParse(FilterExpression? Expression, string? Unsupport
 ///
 /// Left out, and refused by name rather than guessed at: naming a person rather than yourself,
 /// which needs the account's collaborators, whether it's written in full or with an asterisk; a
-/// workspace the account isn't known to be in, or one written with an asterisk; what may be a team's
-/// folder of projects; and <c>uncompletable</c>, which no field here is known to answer.
+/// workspace the account isn't known to be in, or one written with an asterisk; what may be a folder
+/// that hasn't synced; and <c>uncompletable</c>, which no field here is known to answer.
 /// </remarks>
 public static class FilterParser
 {
@@ -595,24 +605,23 @@ public static class FilterParser
     }
 
     /// <summary>
-    /// Reads <c>##name</c>, a project and everything beneath it.
+    /// Reads <c>##name</c>, a project and everything beneath it, or the projects in a team's folder.
     /// </summary>
     /// <remarks>
-    /// Todoist writes a team's folder of projects the same way, and folders aren't synced here. So
-    /// with a team in the account, a name no project has is refused as what may be one of those,
-    /// where it would otherwise match nothing and look like an empty folder.
+    /// With a team in the account, a name neither has is refused as what may be a folder that hasn't
+    /// synced, where it would otherwise match nothing and look like an empty one.
     /// </remarks>
     /// <param name="tokens">The query</param>
     /// <param name="vocabulary">The account's names</param>
     /// <param name="at">Where to read from, advanced past what was read</param>
     /// <param name="failed">The fragment that couldn't be read, when it couldn't</param>
-    /// <returns>The term, or null when it names nothing, or may name a folder</returns>
+    /// <returns>The term, or null when it names nothing, or may name a folder that isn't held</returns>
     private static FilterExpression? ReadTree(List<string> tokens, FilterVocabulary vocabulary, ref int at, out string? failed)
     {
         var start = at;
-        if (ReadName(tokens, vocabulary.Projects, ref at, 2, out failed) is not { } name) return null;
+        if (ReadName(tokens, vocabulary.Trees, ref at, 2, out failed) is not { } name) return null;
 
-        if (vocabulary.HasTeams && !vocabulary.Projects.Any(Wildcard.Of(name).Matches))
+        if (vocabulary.HasTeams && !vocabulary.Trees.Any(Wildcard.Of(name).Matches))
         {
             at = start;
             failed = ToOperator(tokens, start);

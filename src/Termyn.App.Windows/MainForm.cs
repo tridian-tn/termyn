@@ -174,7 +174,7 @@ internal sealed class MainForm : Form
         get
         {
             var rows = _outline.SelectedRows;
-            return PanelSubject.Of(rows is [var only] ? only : null, _sidebar.SelectedNode?.Tag as SidebarNode, rows.Count);
+            return PanelSubject.Of(rows is [var only] ? only : null, ViewRow(_sidebar.SelectedNode?.Tag as SidebarNode), rows.Count);
         }
     }
 
@@ -1954,6 +1954,9 @@ internal sealed class MainForm : Form
                     tree.ForeColor = _theme.Muted;
                 }
 
+                // Quiet like a heading, since it isn't a view either, but not as loud as one.
+                if (node.Kind == SidebarKind.Folder) tree.ForeColor = _theme.Muted;
+
                 if (node.Depth > 0 && parents.TryGetValue(node.Depth - 1, out var parent))
                     parent.Nodes.Add(tree);
                 else
@@ -2051,6 +2054,15 @@ internal sealed class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// The sidebar row whose view is on screen, which a heading or a folder being selected doesn't
+    /// change. Folding one selects it too, when the open view's row is inside.
+    /// </summary>
+    /// <param name="selected">The row selected, or null for none</param>
+    /// <returns>That row if it opens, and the open view's if it doesn't</returns>
+    private SidebarNode? ViewRow(SidebarNode? selected)
+        => selected is { Opens: false } ? FindByKey(_sidebar.Nodes, _sidebarKey)?.Tag as SidebarNode : selected;
+
     private static TreeNode? FindByKey(TreeNodeCollection nodes, string key)
     {
         foreach (TreeNode node in nodes)
@@ -2141,9 +2153,8 @@ internal sealed class MainForm : Form
         if (_syncingSidebar || e.Node?.Tag is not SidebarNode node)
             return;
 
-        // A group label isn't a view; leave the outline where it was.
-        if (node.Kind == SidebarKind.Header)
-            return;
+        // A group label or a folder isn't a view; leave the outline where it was.
+        if (!node.Opens) return;
 
         _sidebarKey = node.Key;
         FlushSearch();
@@ -2388,10 +2399,19 @@ internal sealed class MainForm : Form
 
     /// <returns>True when the rename went ahead</returns>
     private bool RenameStructure(SidebarNode node)
+        => RenameStructure(node, InputDialog.Ask(this, Strings.RenameTitle, Strings.RenamePrompt, node.Label));
+
+    /// <summary>Gives a sidebar row a new name.</summary>
+    /// <remarks>
+    /// Blank or unchanged is no rename, as it isn't on the Mac. Internal so a test can rename one
+    /// without the box that asks for the name.
+    /// </remarks>
+    /// <param name="node">The row</param>
+    /// <param name="name">Its new name, or null when the box was given up</param>
+    /// <returns>True when the rename went ahead</returns>
+    internal bool RenameStructure(SidebarNode node, string? name)
     {
-        var name = InputDialog.Ask(this, Strings.RenameTitle, Strings.RenamePrompt, node.Label);
-        if (string.IsNullOrWhiteSpace(name))
-            return false;
+        if (string.IsNullOrWhiteSpace(name) || name == node.Label) return false;
 
         Guarded(() =>
         {
@@ -2399,6 +2419,9 @@ internal sealed class MainForm : Form
             {
                 case SidebarKind.Project:
                     _presenter.RenameProject(node.Id, name);
+                    break;
+                case SidebarKind.Folder:
+                    _presenter.RenameFolder(node.Id, name);
                     break;
                 case SidebarKind.Section:
                     _presenter.RenameSection(node.Id, name);
@@ -3588,6 +3611,8 @@ internal sealed class MainForm : Form
     internal CommandContext NewContext(SidebarNode? selection)
     {
         var rows = _outline.SelectedRows;
+        var view = ViewRow(selection);
+        var elsewhere = view != selection;
 
         return new(
             rows is [var only] ? only : null,
@@ -3603,7 +3628,7 @@ internal sealed class MainForm : Form
             _presenter.CanExpandAll,
             _presenter.CanCollapseAll,
             _presenter.SelectionAbilitiesFor(selection),
-            NewTaskText(selection),
+            NewTaskText(view),
             _presenter.ReconnectNeeded,
             _presenter.ScheduleDays,
             rows.Count > 1 ? rows : null,
@@ -3616,14 +3641,16 @@ internal sealed class MainForm : Form
             _outline.ShownColumns,
             rows is [var shown] ? _presenter.ProjectToShow(shown.Id) : null,
             _presenter.ShowingSubtasks,
-            _presenter.CanShowSubtasks);
+            _presenter.CanShowSubtasks,
+            elsewhere ? view : null,
+            elsewhere ? _presenter.SelectionAbilitiesFor(view) : null);
     }
 
     /// <summary>What a task started from a sidebar row begins with, or null when it has nothing.</summary>
     /// <param name="selection">The row, or null for none</param>
     /// <returns>The words to put in the quick-add box</returns>
     private string? NewTaskText(SidebarNode? selection)
-        => selection is null ? null : _presenter.NewTaskText(MainPresenter.SelectionOf(selection));
+        => selection is not { Opens: true } ? null : _presenter.NewTaskText(MainPresenter.SelectionOf(selection));
 
     /// <summary>
     /// How a command's shortcut is written here. Quick-add is the odd one out: its keystroke is the
@@ -3966,7 +3993,7 @@ internal sealed class MainForm : Form
             case AppCommand.NewTask:
                 // Greyed in the menu, but Ctrl+N, Insert and the palette all reach this without it
                 // having been opened, so the reason still has to be said somewhere.
-                var over = _sidebar.SelectedNode?.Tag as SidebarNode;
+                var over = ViewRow(_sidebar.SelectedNode?.Tag as SidebarNode);
                 if (over is not null && _presenter.RefusalFor(command, over) is { } refused)
                 {
                     _status.Text = refused;
@@ -4642,7 +4669,7 @@ internal sealed class MainForm : Form
 
     /// <summary>The project the sidebar is sitting on, wherever the focus happens to be.</summary>
     private SidebarNode? SelectedProject()
-        => _sidebar.SelectedNode?.Tag is SidebarNode { Kind: SidebarKind.Project } node ? node : null;
+        => ViewRow(_sidebar.SelectedNode?.Tag as SidebarNode) is { Kind: SidebarKind.Project } node ? node : null;
 
     /// <returns>True when a project was created</returns>
     private bool AddProject()

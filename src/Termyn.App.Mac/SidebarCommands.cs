@@ -91,6 +91,7 @@ internal sealed class SidebarCommands(MainPresenter presenter, TaskCommands task
         {
             // Named for the kind of row, as the portable words are, and for a project when it's
             // greyed: what the entry is for, said over a row it can't be used on.
+            AppCommand.RenameSelection when node?.Kind == SidebarKind.Folder => Strings.RenameFolder,
             AppCommand.RenameSelection => section ? Strings.RenameSection : label ? Strings.RenameLabel : Strings.RenameProject,
             AppCommand.DeleteSelection => section ? Strings.DeleteSection : label ? Strings.DeleteLabel : Strings.DeleteProject,
             AppCommand.ToggleFavourite => node is { IsFavorite: true } ? Strings.RemoveFromFavourites : Strings.AddToFavourites,
@@ -192,6 +193,10 @@ internal sealed class SidebarCommands(MainPresenter presenter, TaskCommands task
             {
                 case SidebarKind.Project:
                     presenter.RenameProject(node.Id, name);
+                    break;
+
+                case SidebarKind.Folder:
+                    presenter.RenameFolder(node.Id, name);
                     break;
 
                 case SidebarKind.Section:

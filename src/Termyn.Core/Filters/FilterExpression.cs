@@ -129,7 +129,10 @@ public abstract record FilterExpression
     /// </summary>
     public sealed record Everything : FilterExpression;
 
-    /// <summary>Tasks in a named project, optionally including everything beneath it.</summary>
+    /// <summary>
+    /// Tasks in a named project, optionally including everything beneath it. With that, the name can
+    /// be a folder's as well, for the tasks in every project the folder holds.
+    /// </summary>
     public sealed record InProject(string Name, bool IncludeSubProjects) : FilterExpression;
 
     /// <summary>

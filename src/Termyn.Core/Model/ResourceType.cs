@@ -35,9 +35,15 @@ public static class ResourceType
     /// </summary>
     public const string WorkspaceFilters = "workspace_filters";
 
+    /// <summary>
+    /// The folders a team workspace keeps its projects in. Todoist's documentation leaves this off
+    /// its list of types, but its own client asks for it by this name.
+    /// </summary>
+    public const string Folders = "folders";
+
     /// <summary>Resource types fetched on every sync.</summary>
     public static readonly IReadOnlyList<string> All =
-        [Items, Projects, Sections, Labels, Filters, Reminders, Notes, ProjectNotes, User, UserPlanLimits, Workspaces, WorkspaceFilters];
+        [Items, Projects, Sections, Labels, Filters, Reminders, Notes, ProjectNotes, User, UserPlanLimits, Workspaces, WorkspaceFilters, Folders];
 
     /// <summary>Whether a resource type holds comments, whichever thing they hang off.</summary>
     public static bool IsComments(string type)

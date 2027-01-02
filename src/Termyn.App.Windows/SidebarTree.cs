@@ -208,8 +208,8 @@ internal sealed class SidebarTree : BufferedTreeView
     /// <remarks>
     /// The tree leaves its selection where it was on a right-click, and the sidebar's commands act
     /// on the selected row, so without this the menu would open over one project and rename
-    /// another. Selecting it opens its view, as a left click would. There's nothing to do to a
-    /// heading, so a click on one opens no menu. One below the last row opens the tree's own.
+    /// another. Selecting it opens its view, if it has one, as a left click would. There's nothing to
+    /// do to a heading, so a click on one opens no menu. One below the last row opens the tree's own.
     /// </remarks>
     /// <param name="client">Where the click was, in the tree's own coordinates</param>
     /// <returns>True when there was a row there to open the menu for</returns>

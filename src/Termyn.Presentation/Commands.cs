@@ -216,6 +216,11 @@ public sealed record ScheduleDays(DateOnly Today, DateOnly? Weekend, DateOnly? N
 /// </param>
 /// <param name="ShowingSubtasks">Whether the open view shows the sub-tasks of the tasks it picks</param>
 /// <param name="CanShowSubtasks">Whether the open view picks tasks by a date, a label or a query, which that setting changes</param>
+/// <param name="OpenView">
+/// The row of the view that's open, when the row selected is a heading or a folder, so that
+/// something new goes in the view. Null when the row selected is the view
+/// </param>
+/// <param name="OpenViewAbilities">What can be done in <paramref name="OpenView"/></param>
 public sealed record CommandContext(
     TaskRow? Task = null,
     TaskAbilities? Abilities = null,
@@ -243,7 +248,9 @@ public sealed record CommandContext(
     IReadOnlyCollection<TaskColumn>? ShownColumns = null,
     string? ProjectToShow = null,
     bool ShowingSubtasks = false,
-    bool CanShowSubtasks = false)
+    bool CanShowSubtasks = false,
+    SidebarNode? OpenView = null,
+    TaskAbilities? OpenViewAbilities = null)
 {
     /// <summary>Nothing selected anywhere — what a menu opened over an empty window would see.</summary>
     public static readonly CommandContext Empty = new();
@@ -403,6 +410,11 @@ public static class Commands
     /// <summary>How a command should be shown, given what is currently selected.</summary>
     public static CommandState StateOf(AppCommand command, CommandContext context)
     {
+        if (command is AppCommand.NewTask or AppCommand.NewSection && context.OpenView is { } view)
+        {
+            context = context with { Selection = view, SelectionAbilities = context.OpenViewAbilities };
+        }
+
         var state = Unguarded(command, context);
         var allowed = IsTaskCommand(command) ? context.Can.Allowed : context.SelectionCan.Allowed;
 
@@ -481,6 +493,10 @@ public static class Commands
             AppCommand.NewSubtask => new CommandState(
                 Strings.CommandNewSubtask,
                 task is { Completed: false } && can.CanAddSubtask),
+
+            // A folder can be renamed and nothing else, so it's only here that it's one of the kinds.
+            AppCommand.RenameSelection when context.Selection?.Kind is SidebarKind.Folder
+                => new CommandState(Strings.CommandRenameFolder, true),
 
             // Named for what is selected, because "Rename" over a sidebar holding projects,
             // sections and labels doesn't say which of the three is about to change.
@@ -694,7 +710,7 @@ public static class Commands
         string Structure(string project, string section)
             => context.Selection?.Kind is SidebarKind.Section ? section : project;
 
-        // Only the three kinds the sidebar lets you rename or delete; a smart view or a saved
+        // Only the three kinds the sidebar lets you rename and delete; a smart view or a saved
         // filter is not ours to change from here.
         //
         // Greyed over one of those, and named for a project while it is. "Rename item" left the

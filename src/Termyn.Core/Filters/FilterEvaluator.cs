@@ -12,6 +12,7 @@ public sealed class FilterContext
     private readonly IReadOnlyList<Project> _projects;
     private readonly IReadOnlyList<Section> _sections;
     private readonly IReadOnlyList<Workspace> _workspaces;
+    private readonly IReadOnlyList<Folder> _folders;
     private readonly Dictionary<(string Name, bool IncludeSubProjects), HashSet<string>> _resolved = new();
     private readonly Dictionary<string, HashSet<string>> _resolvedSections = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (HashSet<string> Projects, bool Own)> _resolvedWorkspaces = new(StringComparer.OrdinalIgnoreCase);
@@ -25,11 +26,13 @@ public sealed class FilterContext
         IReadOnlyList<Section>? sections = null,
         string? userId = null,
         DayOfWeek? nextWeek = null,
-        IReadOnlyList<Workspace>? workspaces = null)
+        IReadOnlyList<Workspace>? workspaces = null,
+        IReadOnlyList<Folder>? folders = null)
     {
         _projects = projects;
         _sections = sections ?? [];
         _workspaces = workspaces ?? [];
+        _folders = folders ?? [];
         Today = today;
         Zone = zone;
         UserId = userId;
@@ -78,6 +81,9 @@ public sealed class FilterContext
     /// The projects a <c>#name</c> refers to. Names aren't unique in Todoist, so every project of
     /// that name counts — matching only the first would drop tasks the user can see under the name.
     /// A name with an asterisk in it refers to every project it fits.
+    ///
+    /// With sub-projects it's a <c>##name</c>, which Todoist writes for a team's folder too, so the
+    /// projects in every folder of that name count as well.
     /// </summary>
     public HashSet<string> ProjectIds(string name, bool includeSubProjects)
     {
@@ -85,8 +91,12 @@ public sealed class FilterContext
             return cached;
 
         var written = Wildcard.Of(name);
+        var folders = includeSubProjects
+            ? _folders.Where(f => written.Matches(f.Name)).Select(f => f.Id).ToHashSet(StringComparer.Ordinal)
+            : [];
+
         var named = _projects
-            .Where(p => written.Matches(p.Name))
+            .Where(p => written.Matches(p.Name) || (p.FolderId is { } folder && folders.Contains(folder)))
             .Select(p => p.Id);
 
         var ids = includeSubProjects

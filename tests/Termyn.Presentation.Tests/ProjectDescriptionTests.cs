@@ -131,7 +131,7 @@ public class ProjectDescriptionTests
         // only ever names a task or a project — so nothing here has to know about them one by one.
         var kinds = new[]
         {
-            SidebarKind.SmartView, SidebarKind.Section, SidebarKind.Label, SidebarKind.Filter, SidebarKind.Header,
+            SidebarKind.SmartView, SidebarKind.Section, SidebarKind.Label, SidebarKind.Filter, SidebarKind.Header, SidebarKind.Folder,
         };
 
         foreach (var kind in kinds)

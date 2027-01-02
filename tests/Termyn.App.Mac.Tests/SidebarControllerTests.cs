@@ -84,6 +84,41 @@ public class SidebarControllerTests
     }
 
     [AppKitFact]
+    public void A_folder_is_a_row_with_its_projects_under_it_that_opens_nothing_and_can_be_renamed()
+    {
+        var (sidebar, edits, presenter) = Sidebar(prepare: store =>
+        {
+            store.PutResource("workspaces", "ws", """{"id":"ws","name":"Workspace","role":"MEMBER"}""");
+            store.PutResource("folders", "f", """{"id":"f","name":"Launches","workspace_id":"ws"}""");
+            store.PutResource("projects", "w", """{"id":"w","name":"Spring","workspace_id":"ws","folder_id":"f"}""");
+        });
+        using var window = new NSWindow(new CGRect(0, 0, 300, 900), NSWindowStyle.Titled, NSBackingStore.Buffered, deferCreation: false);
+        window.ContentView = sidebar.View;
+        sidebar.Render(presenter.Sidebar, presenter.SelectedKey);
+        sidebar.View.LayoutSubtreeIfNeeded();
+
+        var outline = (NSOutlineView)((NSScrollView)sidebar.View).DocumentView!;
+        var folder = presenter.Sidebar.ToList().FindIndex(n => n.Kind == SidebarKind.Folder);
+        var item = outline.ItemAtRow(folder)!;
+
+        Assert.Equal(1, (int)outline.LevelForRow(folder));
+        Assert.Equal(2, (int)outline.LevelForRow(folder + 1));
+        Assert.False(outline.Delegate!.ShouldSelectItem(outline, item));
+
+        var bounds = outline.RectForRow(folder);
+        var on = new CGPoint(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2));
+        var click = NSEvent.MouseEvent(
+            NSEventType.RightMouseDown, outline.ConvertPointToView(on, null), 0, 0, window.WindowNumber, null, 0, 1, 1);
+        Assert.NotNull(outline.MenuForEvent(click));
+
+        var node = presenter.Sidebar[folder];
+        Assert.Equal("Rename Folder", SidebarCommands.Label(AppCommand.RenameSelection, edits.State(AppCommand.RenameSelection, node), node));
+        Assert.True(edits.State(AppCommand.RenameSelection, node).Enabled);
+        edits.Rename(node, "Releases");
+        Assert.Equal("Releases", presenter.Sidebar[folder].Label);
+    }
+
+    [AppKitFact]
     public void The_delete_key_over_a_project_the_role_wont_let_go_says_why()
     {
         var said = new List<string>();
