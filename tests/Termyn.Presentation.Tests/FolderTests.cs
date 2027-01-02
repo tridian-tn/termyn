@@ -71,6 +71,20 @@ public class FolderTests
     }
 
     [Fact]
+    public void A_favourite_under_another_project_goes_where_the_tree_has_it_and_one_out_of_the_tree_goes_last()
+    {
+        var store = Account();
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Alpha","workspace_id":"ws1","default_order_key":"a1","is_favorite":true}""");
+        store.PutResource("projects", "w2", """{"id":"w2","name":"Zeta","workspace_id":"ws1","default_order_key":"a3","is_favorite":true}""");
+        store.PutResource("projects", "w5", """{"id":"w5","name":"Under Spring","workspace_id":"ws1","parent_id":"w3","is_favorite":true}""");
+        store.PutResource("projects", "w6", """{"id":"w6","name":"Astray","workspace_id":"ws1","parent_id":"gone","is_favorite":true}""");
+
+        Assert.Equal(
+            ["Alpha", "Under Spring", "Zeta", "Astray"],
+            NewPresenter(store).Sidebar.SkipWhile(n => n.Label != "Favourites").Skip(1).TakeWhile(n => n.Kind != SidebarKind.Header).Select(n => n.Label));
+    }
+
+    [Fact]
     public async Task Renaming_one_shows_at_once_goes_in_the_history_and_is_named_if_Todoist_turns_it_down()
     {
         var api = new FakeApi

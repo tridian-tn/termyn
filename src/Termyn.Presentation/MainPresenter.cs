@@ -4119,12 +4119,14 @@ public sealed class MainPresenter
             .ThenBy(w => w.Id, StringComparer.Ordinal)
             .ToList();
 
-        var teamPlaces = workspaceTrees
-            .SelectMany(w => w.Entries)
-            .SelectMany(e => e.Projects)
-            .Select((p, at) => (p.Id, at))
-            .DistinctBy(p => p.Id, StringComparer.Ordinal)
-            .ToDictionary(p => p.Id, p => p.at, StringComparer.Ordinal);
+        // Projects nest, and each carries its sections beneath it.
+        var byParent = projects
+            .GroupBy(p => p.ParentId ?? string.Empty)
+            .ToDictionary(g => g.Key, g => g.OrderBy(p => p.ChildOrder).ThenBy(p => p.Id, StringComparer.Ordinal).ToList());
+
+        // How far down the tree each of a workspace's projects is, sub-projects included.
+        var teamPlaces = new Dictionary<string, int>(StringComparer.Ordinal);
+        Place(workspaceTrees.SelectMany(w => w.Entries).SelectMany(e => e.Projects));
 
         // Todoist is moving the order from a number to a key, and sends the number until it has. With
         // none sent they're all nought, which leaves it to the key.
@@ -4148,7 +4150,7 @@ public sealed class MainPresenter
             .OrderBy(p => p.WorkspaceId is not null)
             .ThenBy(p => p.WorkspaceId is { } id ? WorkspaceName(id) : string.Empty, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(p => p.WorkspaceId, StringComparer.Ordinal)
-            .ThenBy(p => teamPlaces.GetValueOrDefault(p.Id))
+            .ThenBy(p => teamPlaces.GetValueOrDefault(p.Id, int.MaxValue))
             .ThenBy(p => p.ChildOrder)
             .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
@@ -4185,11 +4187,6 @@ public sealed class MainPresenter
         }
 
         nodes.Add(Header("Projects", Strings.SidebarProjects));
-
-        // Projects nest, and each carries its sections beneath it.
-        var byParent = projects
-            .GroupBy(p => p.ParentId ?? string.Empty)
-            .ToDictionary(g => g.Key, g => g.OrderBy(p => p.ChildOrder).ThenBy(p => p.Id, StringComparer.Ordinal).ToList());
 
         var listed = new HashSet<string>();
         AddProjects(byParent.GetValueOrDefault(string.Empty, []).Where(p => p.WorkspaceId is null), 1);
@@ -4250,6 +4247,17 @@ public sealed class MainPresenter
         }
 
         return nodes;
+
+        /// <summary>Notes where some projects come in the tree, each followed by its sub-projects.</summary>
+        /// <param name="level">The projects, in order</param>
+        void Place(IEnumerable<Project> level)
+        {
+            foreach (var project in level)
+            {
+                // One already placed is a parent cycle in the data, which would never end.
+                if (teamPlaces.TryAdd(project.Id, teamPlaces.Count)) Place(byParent.GetValueOrDefault(project.Id, []));
+            }
+        }
 
         /// <summary>
         /// Lists some projects, each with its sections and sub-projects beneath it.
