@@ -183,4 +183,20 @@ git diff <the commit below> -- src/Termyn.App.Windows
 What it finds is raised as issues, the way the table above was, and the commit below moves on to
 the one being tagged.
 
-**Last read through at:** `6e91958` (21 Sep 2026), the commit that wrote this up.
+**Last read through at:** `ebd08e2` (2 Jan 2027), before v0.14.0.
+
+### Before v0.14.0
+
+The step had been missed since September, so this covered everything from v0.6.0 on: 10,700 lines
+added. v0.14.0's own changes were read whole. The rest was read by picking out the methods that touch
+no control, drawing or window handle, and the command handlers, and setting them beside the Mac app's.
+The drawing code wasn't read line by line.
+
+There's a second client now, so what's portable shows up as the same rule written twice.
+
+| Issue | What it covers |
+|---|---|
+| [#374](https://github.com/tridian-tn/termyn/issues/374) | History on Windows doesn't say which day an entry is from, which the Mac's does |
+| [#375](https://github.com/tridian-tn/termyn/issues/375) | The reminder rules, in both apps and already drifted |
+| [#376](https://github.com/tridian-tn/termyn/issues/376) | The smaller rules both apps repeat |
+| [#377](https://github.com/tridian-tn/termyn/issues/377) | What only Windows has so far, but isn't about Windows |
