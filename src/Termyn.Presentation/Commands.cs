@@ -482,6 +482,10 @@ public static class Commands
                 Strings.CommandNewSubtask,
                 task is { Completed: false } && can.CanAddSubtask),
 
+            // A folder can be renamed and nothing else, so it's only here that it's one of the kinds.
+            AppCommand.RenameSelection when context.Selection?.Kind is SidebarKind.Folder
+                => new CommandState(Strings.CommandRenameFolder, true),
+
             // Named for what is selected, because "Rename" over a sidebar holding projects,
             // sections and labels doesn't say which of the three is about to change.
             AppCommand.RenameSelection => Selection(
@@ -694,7 +698,7 @@ public static class Commands
         string Structure(string project, string section)
             => context.Selection?.Kind is SidebarKind.Section ? section : project;
 
-        // Only the three kinds the sidebar lets you rename or delete; a smart view or a saved
+        // Only the three kinds the sidebar lets you rename and delete; a smart view or a saved
         // filter is not ours to change from here.
         //
         // Greyed over one of those, and named for a project while it is. "Rename item" left the

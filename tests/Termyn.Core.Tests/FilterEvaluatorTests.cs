@@ -18,6 +18,8 @@ public class FilterEvaluatorTests
         new() { Id = "team", Name = "Team", IsShared = true },
         new() { Id = "welcome", Name = "Welcome 👋" }, // an emoji after a space, as Todoist names its own
         new() { Id = "launch", Name = "Launch", WorkspaceId = "ws1" },
+        new() { Id = "print", Name = "Print", WorkspaceId = "ws2", FolderId = "f1" },
+        new() { Id = "web", Name = "Web", WorkspaceId = "ws2", FolderId = "f2" },
         new() { Id = "brand", Name = "Brand", WorkspaceId = "ws2" },
         new() { Id = "ghost", Name = "Ghost", WorkspaceId = "ws-unknown" }, // its workspace hasn't synced
     ];
@@ -26,6 +28,13 @@ public class FilterEvaluatorTests
     [
         new() { Id = "ws1", Name = "Doist" },
         new() { Id = "ws2", Name = "Design Team" },
+    ];
+
+    /// <summary>One folder on its own, and one sharing its name with projects of the account's.</summary>
+    private static readonly Folder[] Folders =
+    [
+        new() { Id = "f1", Name = "Campaigns", WorkspaceId = "ws2" },
+        new() { Id = "f2", Name = "Work", WorkspaceId = "ws2" },
     ];
 
     /// <summary>The account these tests run as. Everyone else is somebody else.</summary>
@@ -55,6 +64,23 @@ public class FilterEvaluatorTests
         // Two projects called Work are both "Work" to the user; matching one would hide the other.
         Assert.True(Matches("#Work", Item(projectId: "work")));
         Assert.True(Matches("#Work", Item(projectId: "work2")));
+    }
+
+    [Fact]
+    public void Two_hashes_and_a_folders_name_match_the_tasks_in_its_projects()
+    {
+        Assert.True(Matches("##Campaigns", Item(projectId: "print")));
+        Assert.True(Matches("##Camp*", Item(projectId: "print")));
+        Assert.False(Matches("##Campaigns", Item(projectId: "web")));
+        Assert.False(Matches("##Campaigns", Item(projectId: "brand")));
+
+        // A project and a folder of one name are both meant, as two projects of one name are.
+        Assert.True(Matches("##Work", Item(projectId: "web")));
+        Assert.True(Matches("##Work", Item(projectId: "admin")));
+
+        // One hash is only ever a project.
+        Assert.False(Matches("#Work", Item(projectId: "web")));
+        Assert.False(Matches("#Campaigns", Item(projectId: "print")));
     }
 
     [Fact]
@@ -800,7 +826,7 @@ public class FilterEvaluatorTests
         var parsed = FilterParser.Parse(query, Vocabulary());
         Assert.True(parsed.IsSupported, $"query not supported: {query}");
 
-        var context = new FilterContext(Projects, today, TimeZoneInfo.Utc, Sections, userId, nextWeek, Workspaces);
+        var context = new FilterContext(Projects, today, TimeZoneInfo.Utc, Sections, userId, nextWeek, Workspaces, Folders);
         return completed
             ? FilterEvaluator.MatchesCompleted(parsed.Expression!, item, context)
             : FilterEvaluator.Matches(parsed.Expression!, item, context);
@@ -810,7 +836,7 @@ public class FilterEvaluatorTests
         => Matches(query, item, Today, DayOfWeek.Monday, completed: true);
 
     private static FilterVocabulary Vocabulary()
-        => new(Projects.Select(p => p.Name), ["home"], Sections.Select(s => s.Name), Workspaces.Select(w => w.Name));
+        => new(Projects.Select(p => p.Name), ["home"], Sections.Select(s => s.Name), Workspaces.Select(w => w.Name), Folders.Select(f => f.Name));
 
     private static TaskItem Item(
         string content = "Task",

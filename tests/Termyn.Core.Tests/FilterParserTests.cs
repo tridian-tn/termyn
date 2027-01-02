@@ -12,7 +12,7 @@ public class FilterParserTests
     /// there is nothing for it to prefer.
     /// </summary>
     private static readonly FilterVocabulary Vocabulary =
-        new(["Work", "Work Learning", "My Project"], ["home", "deep work"], ["Later", "Next Up"], ["Doist", "Design Team", "R & D", "A*B"]);
+        new(["Work", "Work Learning", "My Project"], ["home", "deep work"], ["Later", "Next Up"], ["Doist", "Design Team", "R & D", "A*B"], ["Design Assets"]);
 
     // ---- Terms -------------------------------------------------------------------------------------
 
@@ -704,9 +704,19 @@ public class FilterParserTests
     }
 
     [Fact]
+    public void A_folders_name_is_read_after_two_hashes_and_not_after_one()
+    {
+        var both = Assert.IsType<FilterExpression.And>(Parse("##Design Assets today").Expression);
+        Assert.Equal(new FilterExpression.InProject("Design Assets", IncludeSubProjects: true), both.Left);
+
+        // One hash is a project's, so its name ends at the first word and the next isn't a term.
+        Assert.Equal("Assets", Parse("#Design Assets").Unsupported);
+    }
+
+    [Fact]
     public void What_may_be_a_folder_is_refused_by_its_whole_name_and_only_in_an_account_with_a_team()
     {
-        Assert.Equal("##Design Assets", Parse("today & ##Design Assets").Unsupported);
+        Assert.Equal("##Sales Assets", Parse("today & ##Sales Assets").Unsupported);
 
         // Nothing but a project can be written this way without a team, so it's one that's gone.
         var own = new FilterVocabulary(["Work"], []);

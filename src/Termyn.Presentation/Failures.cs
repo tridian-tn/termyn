@@ -144,6 +144,7 @@ public static class Failures
         "project_reorder" => Strings.FailureProjectReorder,
         "section_reorder" => Strings.FailureSectionReorder,
         "project_add" => Strings.FailureProjectAdd,
+        "folder_update" => Strings.FailureFolderUpdate,
         "section_add" => Strings.FailureSectionAdd,
         "label_add" => Strings.FailureLabelAdd,
         "label_delete" => Strings.FailureLabelDelete,
@@ -198,6 +199,7 @@ public static class Failures
         var named = family switch
         {
             "project" => snapshot.Projects.FirstOrDefault(p => p.Id == id)?.Name,
+            "folder" => snapshot.Folders.FirstOrDefault(f => f.Id == id)?.Name,
             "section" => snapshot.Sections.FirstOrDefault(s => s.Id == id)?.Name,
             "label" => snapshot.Labels.FirstOrDefault(l => l.Id == id)?.Name,
             _ => snapshot.Items.FirstOrDefault(i => i.Id == id)?.Content,

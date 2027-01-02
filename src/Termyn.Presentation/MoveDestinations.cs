@@ -39,7 +39,9 @@ public static class MoveDestinations
     /// depth-first, so whatever sits above a row at a shallower depth is what it's filed under.
     ///
     /// A workspace's projects start their paths with the workspace's name. Without it a project
-    /// of the account's own and a workspace's of the same name would read alike.
+    /// of the account's own and a workspace's of the same name would read alike. One in a folder has
+    /// the folder's name next, though it isn't set in from the rest: the folder isn't somewhere a task
+    /// can go, so there's no row here for it to sit under.
     /// </remarks>
     /// <param name="sidebar">The sidebar as the presenter last built it</param>
     /// <param name="task">The task about to move, or null when the account doesn't hold it</param>
@@ -53,12 +55,20 @@ public static class MoveDestinations
         var destinations = new List<MoveDestination>();
         var above = new List<string>();
         string? workspace = null;
+        SidebarNode? folder = null;
 
         foreach (var node in sidebar)
         {
             if (node.Kind == SidebarKind.Header)
             {
                 workspace = SidebarKeys.IsWorkspaceHeading(node) ? node.Label : null;
+                folder = null;
+                continue;
+            }
+
+            if (node.Kind == SidebarKind.Folder)
+            {
+                folder = node;
                 continue;
             }
 
@@ -68,13 +78,16 @@ public static class MoveDestinations
             if (node.Key != SidebarKeys.For(node.Kind, node.Id))
                 continue;
 
-            // Top-level projects sit at one in the sidebar, under the heading that holds them.
-            var depth = Math.Max(0, node.Depth - 1);
+            if (folder is not null && node.Depth <= folder.Depth) folder = null;
+
+            // Top-level projects sit at one in the sidebar, under the heading that holds them, and
+            // one further in when they're in a folder.
+            var depth = Math.Max(0, node.Depth - 1 - (folder is null ? 0 : 1));
             while (above.Count > depth)
                 above.RemoveAt(above.Count - 1);
 
-            var steps = above.Append(node.Label);
-            var path = string.Join(Separator, workspace is null ? steps : steps.Prepend(workspace));
+            var steps = new[] { workspace, folder?.Label }.OfType<string>().Concat(above).Append(node.Label);
+            var path = string.Join(Separator, steps);
             destinations.Add(new MoveDestination(node.Kind, node.Id, node.Label, path, depth, IsHere(task, node, inboxProjectId)));
 
             above.Add(node.Label);

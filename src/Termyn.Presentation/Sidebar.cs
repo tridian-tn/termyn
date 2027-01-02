@@ -14,6 +14,9 @@ public enum SidebarKind
     /// <summary>A filter a team shares, which Todoist numbers apart from the account's own.</summary>
     WorkspaceFilter,
 
+    /// <summary>A team's folder, with its projects beneath it. Not selectable, as a heading isn't.</summary>
+    Folder,
+
     /// <summary>A group label such as "Favourites". Not selectable.</summary>
     Header,
 }
@@ -76,6 +79,12 @@ public sealed record SidebarNode(
     /// Headings and the smart views above them are outside that column and keep the edge they had.
     /// </remarks>
     public bool SitsInDotColumn => Colour is not null || Kind == SidebarKind.Section;
+
+    /// <summary>
+    /// Whether the row is a view that can be opened, rather than a heading or a folder that's only
+    /// there to group the rows under it.
+    /// </summary>
+    public bool Opens => Kind is not (SidebarKind.Header or SidebarKind.Folder);
 }
 
 /// <summary>
@@ -93,6 +102,7 @@ public static class SidebarKeys
         SidebarKind.Label => "label:" + id,
         SidebarKind.Filter => "filter:" + id,
         SidebarKind.WorkspaceFilter => "workspace-filter:" + id,
+        SidebarKind.Folder => "folder:" + id,
         _ => "header:" + id,
     };
 

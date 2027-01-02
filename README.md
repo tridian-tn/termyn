@@ -101,9 +101,9 @@ and remembered folded.
 - **Find** by searching, by a saved filter, or through the command palette.
 - **Offline first.** Every change is applied locally and queued; the sync loop reconciles in the
   background and says what it couldn't land.
-- **Team workspaces.** Their projects are grouped under the workspace's name, and a change your role
-  in one doesn't allow is refused before it's made. [What each role
-  allows](docs/project-permissions.md).
+- **Team workspaces.** Their projects are grouped under the workspace's name, in the folders the team
+  keeps them in, and a change your role in one doesn't allow is refused before it's made. [What each
+  role allows](docs/project-permissions.md).
 
 Saved filters are evaluated locally against as much of Todoist's grammar as a task can answer on
 its own. Anything outside that, such as somebody's name in `assigned to:`, is refused by name rather

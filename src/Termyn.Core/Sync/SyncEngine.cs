@@ -19,6 +19,7 @@ public sealed record ModelSnapshot(
     IReadOnlyList<TaskItem> Items,
     IReadOnlyList<Project> Projects,
     IReadOnlyList<Workspace> Workspaces,
+    IReadOnlyList<Folder> Folders,
     IReadOnlyList<Section> Sections,
     IReadOnlyList<Label> Labels,
     IReadOnlyList<Filter> Filters,
@@ -376,6 +377,7 @@ public sealed class SyncEngine
                 items,
                 Model.Projects().ToList(),
                 Model.Workspaces().ToList(),
+                Model.Folders().ToList(),
                 Model.Sections().ToList(),
                 Model.Labels().ToList(),
                 Model.Filters().ToList(),
@@ -3091,6 +3093,28 @@ public sealed class SyncEngine
 
     public void RenameProject(string id, string name)
         => UpdateResource(ResourceType.Projects, "project_update", id, new JsonObject { ["name"] = name });
+
+    /// <summary>Renames a team's folder and queues a <c>folder_update</c>.</summary>
+    /// <remarks>
+    /// Todoist doesn't say which roles in a workspace may, so none is refused here. A rename it turns
+    /// down puts the old name back.
+    /// </remarks>
+    /// <param name="id">The folder</param>
+    /// <param name="name">Its new name</param>
+    public void RenameFolder(string id, string name)
+    {
+        lock (_gate)
+        {
+            if (Model.Get(ResourceType.Folders, Promoted(id)) is not { } folder) return;
+
+            // The workspace goes with it, since Todoist won't take the command without.
+            UpdateResource(ResourceType.Folders, "folder_update", id, new JsonObject
+            {
+                ["name"] = name,
+                ["workspace_id"] = JsonRead.String(folder, "workspace_id"),
+            });
+        }
+    }
 
     public void SetProjectFavorite(string id, bool favorite)
         => UpdateResource(ResourceType.Projects, "project_update", id, new JsonObject { ["is_favorite"] = favorite });
@@ -7046,6 +7070,7 @@ public sealed class SyncEngine
     private string ResourceTypeFor(OutboxCommand cmd) => cmd.Type.Split('_')[0] switch
     {
         "project" => ResourceType.Projects,
+        "folder" => ResourceType.Folders,
         "section" => ResourceType.Sections,
         "label" => ResourceType.Labels,
         "filter" => ResourceType.Filters,

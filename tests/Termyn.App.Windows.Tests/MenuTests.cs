@@ -838,6 +838,43 @@ public class MenuTests
     }
 
     [WinFormsFact]
+    public void A_folder_opens_nothing_and_its_menu_renames_it()
+    {
+        var store = new Termyn.Core.Sync.InMemorySnapshotStore();
+        store.PutResource("workspaces", "ws1", """{"id":"ws1","name":"Acme Ltd"}""");
+        store.PutResource("folders", "f1", """{"id":"f1","name":"Launches","workspace_id":"ws1"}""");
+        store.PutResource("projects", "w1", """{"id":"w1","name":"Spring","workspace_id":"ws1","folder_id":"f1"}""");
+
+        using var window = TestWindow.Build("termyn-folder-row.json", store, out _, out var presenter);
+        TestWindow.ShowOffScreen(window);
+        Application.DoEvents();
+        TestWindow.Click(window, "project:w1");
+
+        var sidebar = TestWindow.Find<SidebarTree>(window);
+        var folder = Flatten(sidebar.Nodes).Single(n => n.Tag is SidebarNode { Kind: SidebarKind.Folder });
+        Assert.Equal("Spring", Assert.Single(folder.Nodes.Cast<TreeNode>()).Text);
+
+        var menu = RightClick(sidebar, new Point(folder.Bounds.Left + (folder.Bounds.Width / 2), folder.Bounds.Top + (folder.Bounds.Height / 2)));
+        try
+        {
+            Assert.True(menu.Visible);
+            Assert.Equal(["Rename folder"], menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled).Select(i => i.Text));
+        }
+        finally
+        {
+            menu.Close();
+        }
+
+        // The menu is for the folder, and the view that was open stays open.
+        Assert.Equal("w1", presenter.Selection.ProjectId);
+
+        window.RenameStructure((SidebarNode)folder.Tag!, "Releases");
+        Application.DoEvents();
+        Assert.Equal("Releases", Flatten(sidebar.Nodes).Single(n => n.Tag is SidebarNode { Kind: SidebarKind.Folder }).Text);
+        Assert.Equal("project:w1", TestWindow.Highlighted(window));
+    }
+
+    [WinFormsFact]
     public void Opening_a_teams_filter_in_Todoist_says_where_it_is_there()
     {
         // Not that only a saved filter can be opened, which is what's just been tried.

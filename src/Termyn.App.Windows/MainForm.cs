@@ -1954,6 +1954,9 @@ internal sealed class MainForm : Form
                     tree.ForeColor = _theme.Muted;
                 }
 
+                // Quiet like a heading, since it isn't a view either, but not as loud as one.
+                if (node.Kind == SidebarKind.Folder) tree.ForeColor = _theme.Muted;
+
                 if (node.Depth > 0 && parents.TryGetValue(node.Depth - 1, out var parent))
                     parent.Nodes.Add(tree);
                 else
@@ -2141,9 +2144,8 @@ internal sealed class MainForm : Form
         if (_syncingSidebar || e.Node?.Tag is not SidebarNode node)
             return;
 
-        // A group label isn't a view; leave the outline where it was.
-        if (node.Kind == SidebarKind.Header)
-            return;
+        // A group label or a folder isn't a view; leave the outline where it was.
+        if (!node.Opens) return;
 
         _sidebarKey = node.Key;
         FlushSearch();
@@ -2390,15 +2392,26 @@ internal sealed class MainForm : Form
     private bool RenameStructure(SidebarNode node)
     {
         var name = InputDialog.Ask(this, Strings.RenameTitle, Strings.RenamePrompt, node.Label);
-        if (string.IsNullOrWhiteSpace(name))
-            return false;
+        if (string.IsNullOrWhiteSpace(name)) return false;
 
-        Guarded(() =>
+        RenameStructure(node, name);
+        return true;
+    }
+
+    /// <summary>Gives a sidebar row a new name.</summary>
+    /// <remarks>Internal so a test can rename one without the box that asks for the name.</remarks>
+    /// <param name="node">The row</param>
+    /// <param name="name">Its new name</param>
+    internal void RenameStructure(SidebarNode node, string name)
+        => Guarded(() =>
         {
             switch (node.Kind)
             {
                 case SidebarKind.Project:
                     _presenter.RenameProject(node.Id, name);
+                    break;
+                case SidebarKind.Folder:
+                    _presenter.RenameFolder(node.Id, name);
                     break;
                 case SidebarKind.Section:
                     _presenter.RenameSection(node.Id, name);
@@ -2408,9 +2421,6 @@ internal sealed class MainForm : Form
                     break;
             }
         });
-
-        return true;
-    }
 
     /// <summary>
     /// Asks before something that can't simply be typed again.

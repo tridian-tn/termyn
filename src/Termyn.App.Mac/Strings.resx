@@ -652,6 +652,10 @@
     <value>Rename Project</value>
     <comment>Sidebar menu item that renames the project on its row.</comment>
   </data>
+  <data name="RenameFolder" xml:space="preserve">
+    <value>Rename Folder</value>
+    <comment>Sidebar menu item that renames the team's folder on its row.</comment>
+  </data>
   <data name="RenameSection" xml:space="preserve">
     <value>Rename Section</value>
     <comment>Sidebar menu item that renames the section on its row.</comment>

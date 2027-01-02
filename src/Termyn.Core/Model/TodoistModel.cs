@@ -208,6 +208,9 @@ public sealed class TodoistModel
 
     public IEnumerable<Filter> Filters() => All(ResourceType.Filters).Select(Projections.ToFilter);
 
+    /// <summary>The folders each of the account's team workspaces keeps projects in.</summary>
+    public IEnumerable<Folder> Folders() => All(ResourceType.Folders).Select(Projections.ToFolder);
+
     /// <summary>The filters each of the account's teams shares.</summary>
     public IEnumerable<Filter> WorkspaceFilters() => All(ResourceType.WorkspaceFilters).Select(Projections.ToFilter);
 

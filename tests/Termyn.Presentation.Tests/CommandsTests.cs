@@ -250,6 +250,7 @@ public class CommandsTests
 
     [Theory]
     [InlineData(SidebarKind.Project, "Rename project")]
+    [InlineData(SidebarKind.Folder, "Rename folder")]
     [InlineData(SidebarKind.Section, "Rename section")]
     [InlineData(SidebarKind.Label, "Rename label")]
     public void Renaming_is_named_for_what_it_would_rename(SidebarKind kind, string expected)
@@ -401,6 +402,16 @@ public class CommandsTests
         Assert.Equal("Delete project", State(AppCommand.DeleteSelection, inbox).Label);
         Assert.True(State(AppCommand.ToggleFavourite, inbox).Enabled);
         Assert.True(State(AppCommand.NewSection, inbox).Enabled);
+    }
+
+    [Fact]
+    public void A_folder_can_be_renamed_and_nothing_else()
+    {
+        var folder = new CommandContext(Selection: Node(SidebarKind.Folder));
+
+        Assert.Equal([AppCommand.RenameSelection], Menus.Commands(Menus.SidebarContext).Where(c => State(c, folder).Enabled));
+        Assert.False(State(AppCommand.NewSection, folder).Enabled);
+        Assert.False(State(AppCommand.RenameSelection, folder with { ReconnectNeeded = true }).Enabled);
     }
 
     [Fact]
